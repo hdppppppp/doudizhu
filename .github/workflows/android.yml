@@ -18,6 +18,12 @@ jobs:
   android:
     runs-on: windows-2022
     timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    env:
+      ABI: ${{ matrix.abi }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -70,9 +76,16 @@ jobs:
           $ndk = Join-Path $env:ANDROID_HOME 'ndk/27.3.13750724'
           if (!(Test-Path "$ndk/source.properties")) { throw 'Android NDK 27d missing' }
           node cli/dist/cli.js create --project $project --type 2d
-          Get-ChildItem "$project/assets" -Recurse -Name
-          if (Test-Path client/assets) { Copy-Item 'client/assets/*' "$project/assets" -Recurse -Force }
-          node cli/dist/cli.js build --project $project --platform android --sdkPath $env:ANDROID_HOME --ndkPath $ndk --build-config "$PWD/client/android.json"
+          node ci/project.mjs $project $env:ABI
+          node cli/dist/cli.js build --project $project --platform android --sdkPath $env:ANDROID_HOME --ndkPath $ndk --build-config "$project/android.json"
+          $native = Join-Path $project 'native/engine/android'
+          $res = Join-Path $native 'res'
+          if (Test-Path $res) {
+            Get-ChildItem $res -Filter ic_launcher.png -Recurse | ForEach-Object { Copy-Item client/icon.png $_.FullName -Force }
+            '<resources><string name="app_name">榕下牌局</string></resources>' | Set-Content "$res/values/strings.xml" -Encoding utf8
+          }
+          $data = Join-Path $project 'build/android/data'
+          if (Test-Path $data) { Copy-Item cli/packages/engine/LICENSE "$data/LICENSE-Cocos.txt" }
       - name: Assemble debug APK
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -80,7 +93,7 @@ jobs:
           if (!$gradle) { throw 'Cocos did not export a Gradle project' }
           Set-Location $gradle.DirectoryName
           .\gradlew.bat assembleDebug --no-daemon --max-workers=4 --stacktrace
-      - name: Verify debug signature and ARM64 Cocos library
+      - name: Verify debug signature and native Cocos library
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $apk = Get-ChildItem table -File -Filter '*-debug.apk' -Recurse | Where-Object FullName -match 'outputs[\\/]apk' | Select-Object -First 1
@@ -90,16 +103,17 @@ jobs:
           $info = & "$bin/aapt.exe" dump badging $apk.FullName
           $info | Select-String '^package:|^native-code:|^launchable-activity:|^targetSdkVersion:'
           if (!($info -match "package: name='io.github.hdppppppp.doudizhu'")) { throw 'Wrong application ID' }
-          $so = jar tf $apk.FullName | Select-String '^lib/arm64-v8a/.*\.so$'
+          $so = jar tf $apk.FullName | Select-String "^lib/$env:ABI/.*\.so$"
           $so
           if (!($so -match 'libcocos')) { throw 'Native Cocos library missing' }
           New-Item -Type Directory out | Out-Null
-          Copy-Item $apk.FullName 'out/rongxia-arm64-debug.apk'
-          $hash = (Get-FileHash 'out/rongxia-arm64-debug.apk').Hash.ToLower()
-          "$hash  rongxia-arm64-debug.apk" | Tee-Object -FilePath 'out/SHA256SUMS'
+          $file = "rongxia-$env:ABI-debug.apk"
+          Copy-Item $apk.FullName "out/$file"
+          $hash = (Get-FileHash "out/$file").Hash.ToLower()
+          "$hash  $file" | Tee-Object -FilePath 'out/SHA256SUMS'
       - uses: actions/upload-artifact@v4
         with:
-          name: rongxia-android
+          name: rongxia-${{ matrix.abi }}
           path: out/
           if-no-files-found: error
           compression-level: 6

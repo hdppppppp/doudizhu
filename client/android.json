@@ -1,6 +1,10 @@
 {
   "platform": "android",
   "debug": true,
+  "startScene": "98497c49-6ae5-4b4c-b5b7-63c39e666872",
+  "scenes": [
+    { "url": "db://assets/Table.scene", "uuid": "98497c49-6ae5-4b4c-b5b7-63c39e666872" }
+  ],
   "packages": {
     "android": {
       "packageName": "io.github.hdppppppp.doudizhu",
