@@ -1,0 +1,134 @@
+import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import { randomInt, randomUUID } from 'node:crypto';
+import type { PoolClient } from 'pg';
+import type { User } from '../auth/auth.guard';
+import { DatabaseService } from '../database/database.service';
+import { advance } from '../game';
+import { change, fail, human, project, type Room, type Seat, seatOf } from './room';
+
+type StoredRoom = Omit<Room, 'seats'>;
+type Lookup = { id: string } | { code: string } | { userId: string };
+
+@Injectable()
+export class RoomsService implements OnApplicationBootstrap {
+  constructor(private readonly db: DatabaseService) {}
+
+  async onApplicationBootstrap() {
+    // Users already exist after DatabaseService.onModuleInit.
+    await this.db.withTransaction(async (client) => {
+      await client.query("SELECT pg_advisory_xact_lock(hashtext('rongxia:rooms-schema'))");
+      await client.query(`
+        CREATE TABLE IF NOT EXISTS rooms (
+          id uuid PRIMARY KEY,
+          code text NOT NULL UNIQUE CHECK (code ~ '^[0-9]{6}$'),
+          game jsonb
+        );
+        CREATE TABLE IF NOT EXISTS room_seats (
+          room_id uuid NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+          position smallint NOT NULL CHECK (position BETWEEN 0 AND 2),
+          user_id uuid UNIQUE REFERENCES users(id),
+          ready boolean NOT NULL,
+          PRIMARY KEY (room_id, position)
+        );
+      `);
+    });
+  }
+
+  // Lock one room, then read its lineup. A concurrent join, bot move or game
+  // command can only take effect before or after this entire transaction.
+  private async load(client: PoolClient, lookup: Lookup): Promise<Room | null> {
+    const [where, value] = 'id' in lookup ? ['id = $1', lookup.id] :
+      'code' in lookup ? ['code = $1', lookup.code] :
+        ['id = (SELECT room_id FROM room_seats WHERE user_id = $1)', lookup.userId];
+    const row = await client.query<StoredRoom>(
+      'SELECT id, code, game FROM rooms WHERE ' + where + ' FOR UPDATE', [value]);
+    if (!row.rows[0]) return null;
+    const { rows: seats } = await client.query<Seat>(`
+      SELECT s.user_id AS "userId", u.username, s.ready
+      FROM room_seats s LEFT JOIN users u ON u.id = s.user_id
+      WHERE s.room_id = $1 ORDER BY s.position`, [row.rows[0].id]);
+    if ('userId' in lookup && !seats.some(s => s.userId === lookup.userId)) return null;
+    return { ...row.rows[0], seats };
+  }
+
+  private async saveSeats(client: PoolClient, room: Room) {
+    await client.query('DELETE FROM room_seats WHERE room_id = $1', [room.id]);
+    for (const [position, seat] of room.seats.entries()) {
+      await client.query(
+        'INSERT INTO room_seats (room_id, position, user_id, ready) VALUES ($1, $2, $3, $4)',
+        [room.id, position, seat.userId, seat.ready],
+      );
+    }
+  }
+
+  private async snapshot(client: PoolClient, room: Room, user: User) {
+    const now = Date.now();
+    if (room.game && seatOf(room, user) >= 0) {
+      const version = room.game.version;
+      advance(room.game, now);
+      if (version !== room.game.version) {
+        await client.query('UPDATE rooms SET game = $2 WHERE id = $1', [room.id, room.game]);
+      }
+    }
+    return project(room, user, now);
+  }
+
+  create(user: User) {
+    return this.db.withTransaction(async (client) => {
+      await client.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [user.id]);
+      const active = await this.load(client, { userId: user.id });
+      if (active) {
+        if (seatOf(active, user) !== 0) fail('ALREADY_SEATED');
+        return this.snapshot(client, active, user);
+      }
+      for (let attempt = 0; attempt < 32; attempt++) {
+        const code = randomInt(1_000_000).toString().padStart(6, '0');
+        const id = randomUUID();
+        const result = await client.query(
+          'INSERT INTO rooms(id, code) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING', [id, code]);
+        if (result.rowCount) {
+          const room = { id, code, seats: [human(user)], game: null };
+          await this.saveSeats(client, room);
+          return project(room, user, Date.now());
+        }
+      }
+      return fail('LOBBY_FULL', 503);
+    });
+  }
+
+  read(user: User, code?: string) {
+    if (code !== undefined && !/^\d{6}$/.test(code)) fail('ROOM_NOT_FOUND', 404);
+    return this.db.withTransaction(async (client) => {
+      const room = await this.load(client, code ? { code } : { userId: user.id });
+      if (!room) fail('ROOM_NOT_FOUND', 404);
+      return this.snapshot(client, room, user);
+    });
+  }
+
+  command(user: User, id: string, action: string, body: unknown) {
+    if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(id)) fail('ROOM_NOT_FOUND', 404);
+    return this.db.withTransaction(async (client) => {
+      if (action === 'join') {
+        // A user may be seated at only one table, even across two devices.
+        await client.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [user.id]);
+        const existing = await client.query('SELECT room_id FROM room_seats WHERE user_id = $1', [user.id]);
+        if (existing.rows[0] && existing.rows[0].room_id !== id) fail('ALREADY_SEATED');
+      }
+      const room = await this.load(client, { id });
+      if (!room) fail('ROOM_NOT_FOUND', 404);
+      const now = Date.now();
+      const oldSeats = JSON.stringify(room.seats);
+      const version = room.game?.version;
+      change(room, user, action, body, now);
+      if (!room.seats.length) {
+        await client.query('DELETE FROM rooms WHERE id = $1', [id]);
+      } else {
+        if (JSON.stringify(room.seats) !== oldSeats) await this.saveSeats(client, room);
+        if (version !== room.game?.version) {
+          await client.query('UPDATE rooms SET game = $2 WHERE id = $1', [id, room.game]);
+        }
+      }
+      return project(room, user, now);
+    });
+  }
+}

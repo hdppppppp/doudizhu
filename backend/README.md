@@ -1,57 +1,130 @@
-# 榕下牌局 · Go 好友房服务
+# 榕下牌局 · 好友房服务
 
-当前版本可以验证三席好友房的等候流程。电脑只占位，`canStart` 表示已满三人且全员准备。发牌、出牌、计分和断线恢复仍在计划中。
+NestJS 11 + TypeScript + PostgreSQL，支持注册、登录、三人好友房、电脑补位、完整对局和断线回桌。服务端负责发牌、校验、超时操作与结算。**当前提供本机运行和 GitHub Actions 构建，没有部署公网服务。**
 
-## 直接运行
+## 运行准备
 
-解压适合系统的 amd64 压缩包。在解压目录打开终端，无需本机安装 Go、Java、数据库或容器。
+需要 Node.js 22.17 或更新版本和可连接的 PostgreSQL。CI 使用 Node.js 22 与 PostgreSQL 18。使用构建制品可以省去本机编译。以下命令在源码的 `backend/` 或制品解压后的 `package.json` 所在目录执行。
 
-- Windows PowerShell 运行 `.\rongxia.exe`。
-- Linux 运行 `./rongxia`。若解压工具丢失执行位，先运行 `chmod +x ./rongxia`。
-- 浏览器访问 [本机健康检查](http://127.0.0.1:8080/health) 应看到 `{"status":"ok"}`。按 Ctrl+C 停止。
+### 创建数据库
 
-服务默认仅监听本机。端口冲突时可设置环境变量 `PORT`。环境变量 `HOST` 可以调整监听地址。此技术验证使用内存，重启会清空全部会话和房间，每个进程最多创建 10,000 个游客。尚未提供会话过期、限流、持久化或 TLS 入口，请限制在测试环境内。手机的 127.0.0.1 指向手机自身。
+已有独立数据库时可跳过建库步骤。以管理员身份运行 `psql -h 127.0.0.1 -U postgres -d postgres`，逐行执行以下命令。`\password` 会交互式提示输入应用数据库口令。
 
-## 用 PowerShell 验证一桌两人一机
-
-在第二个终端运行以下片段。凭证只留在本次终端变量和请求头中，不要粘贴到日志或分享链接里。
-
-```powershell
-$api = 'http://127.0.0.1:8080/v1'
-$hostToken = (Invoke-RestMethod -Method Post "$api/guests").token
-$friendToken = (Invoke-RestMethod -Method Post "$api/guests").token
-$owner = @{ Authorization = "Bearer $hostToken" }
-$friend = @{ Authorization = "Bearer $friendToken" }
-$room = Invoke-RestMethod -Method Post "$api/rooms" -Headers $owner
-$preview = Invoke-RestMethod "$api/rooms/$($room.code)" -Headers $friend
-$table = "$api/rooms/$($preview.roomId)"
-Invoke-RestMethod -Method Post "$table/join" -Headers $friend
-Invoke-RestMethod -Method Post "$table/add-bot" -Headers $owner
-$result = Invoke-RestMethod -Method Post "$table/ready" -Headers $friend
-$result | ConvertTo-Json -Depth 4
+```sql
+CREATE ROLE rongxia LOGIN;
+\password rongxia
+CREATE DATABASE rongxia OWNER rongxia;
+\q
 ```
 
-最后应看到 `mySeat = 1`、`canStart = true` 和三席，其中第 2 号座位为电脑。座位编号从 0 开始。
+应用角色需能连接目标库并在默认 schema 中创建表、索引和外键。数据库应支持 UTF-8。无需授予集群超级用户权限。
 
-## 当前接口
+将 `.env.example` 复制为 `.env`，例如在 PowerShell 执行 `Copy-Item .env.example .env`。将 `REPLACE_WITH_URL_ENCODED_PASSWORD` 替换为实际口令，特殊字符需进行 URL 百分号编码。也可直接注入环境变量，进程已有变量优先。
 
-除健康检查和创建游客外，均要求请求头 `Authorization: Bearer <token>`。所有 POST 接口使用空请求体。成功返回 JSON。
+| 变量 | 说明 |
+| --- | --- |
+| `DATABASE_URL` | 必填，形如 `postgresql://rongxia:REPLACE_WITH_URL_ENCODED_PASSWORD@127.0.0.1:5432/rongxia` |
+| `HOST` | 默认 `127.0.0.1`，仅本机可访问 |
+| `PORT` | 默认 `8080`，取值 1 至 65535 |
 
-| 方法 | 路径 | 作用 |
+### 选一种启动方式
+
+**从 GitHub Actions 制品启动**。下载 **NestJS and PostgreSQL** 工作流生成的 `rongxia-nestjs-server`，其中包含 `rongxia-nestjs.zip`、校验清单 `SHA256SUMS` 和测试报告 `tests.txt`。核对 SHA-256 后解压内层 ZIP，按上文配置 `.env`，执行以下命令。
+
+```sh
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+npm start
+```
+
+**从源码启动**。在仓库的 `backend/` 目录配置 `.env`，执行以下命令。
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+npm start
+```
+
+首次启动自动在事务中建表和索引，重启保留数据。访问 [本机健康检查](http://127.0.0.1:8080/health)，返回 `{"status":"ok"}` 表示服务可查询数据库。使用 Ctrl+C 停止。安卓设备上的 `127.0.0.1` 指向设备自身，本地联调需让设备能访问这台电脑，例如通过指定设备的 ADB 端口反向转发。
+
+## HTTP 接口
+
+请求体使用 `Content-Type: application/json`，上限 8 KiB。除健康检查、注册和登录外，均要求 `Authorization: Bearer <token>`。成功默认返回 200 和 JSON。响应禁止缓存。
+
+### 账号
+
+| 方法与路径 | 请求与结果 |
+| --- | --- |
+| `GET /health` | 查询数据库，正常返回 `{"status":"ok"}` |
+| `POST /v1/auth/register` | 传 `username`、`password`，成功返回 201 并自动登录 |
+| `POST /v1/auth/login` | 传相同字段，每次成功创建独立会话 |
+| `GET /v1/auth/me` | 恢复会话，返回 `user` 和 `expiresAt` |
+| `POST /v1/auth/logout` | 仅撤销当前令牌，返回 `{"ok":true}`，保留账号、其他会话和房间座位 |
+
+用户名去掉首尾空白后为 3 至 20 个汉字、英文字母、数字或下划线，英文大小写不敏感。密码为 8 至 128 个 Unicode 字符，不能全为空白，首尾空格会保留。注册和登录返回 `{token, user: {id, username}, expiresAt}`。`id` 为 UUID，`expiresAt` 为 ISO 8601 UTC 时间，会话有效期固定 30 天。客户端重启时先调用 `me`，再调用 `/v1/rooms/current` 恢复所在房间。
+
+### 建房与加入
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `POST /v1/rooms` | 创建房间，房主重复请求返回当前房间 |
+| `GET /v1/rooms/current` | 按登录账号找回所在房间，未入座返回 404 |
+| `GET /v1/rooms/{code}` | 通过六位字符串预览房间，保留前导零 |
+| `POST /v1/rooms/{roomId}/{action}` | 用预览返回的 UUID 执行下列操作，避免旧请求误入复用房号的新房间 |
+
+房间响应含 `roomId`、`code`、`seats`、`mySeat`、`canStart`、`game`。座位从 0 编号，包含 `index`、`username`、`computer` 和 `ready`。未入座时 `mySeat` 为 `null`，进行中的对局仅显示阶段。每个账号只能同时坐一桌，多个设备共享同一座位。
+
+| `action` | 用途，以下操作无需请求体 |
+| --- | --- |
+| `join` | 确认加入，重复加入同桌保留原座位 |
+| `add-bot` / `remove-bot` | 房主每次增加或移除一名电脑 |
+| `ready` / `unready` | 非房主真人准备或取消准备 |
+| `start` | 三席已满且全员准备时由房主开局 |
+| `leave` | 主动退房，局中由电脑接替，最后一名真人离开后销毁房间 |
+
+等待阶段 0 号位是房主。房主和电脑自动准备，阵容变化后其他真人需重新准备。等待阶段房主退出会转让房主。主动退房会失去原座位，网络中断或退出登录则保留座位。添加、移除电脑等操作遇到网络超时时，应先查询当前房间确认结果。
+
+### 对局
+
+`game` 在等待阶段为 `null`，开局后依次经历 `bid`、`play`、`settled`。每人先发 17 张，确定地主后公开 3 张底牌并交给地主。玩家只收到自己的 `hand`、各席余牌数 `counts`、公开底牌 `kitty`、行动席 `turn`、当前需压过的牌 `target`、历史动作 `events` 等。轮到本人出牌时 `hint` 给出建议牌组。
+
+继续使用 `POST /v1/rooms/{roomId}/{action}`。以下四种操作必须提交最新快照中的 `gameId` 和 `version`。服务端校验局号和版本，过期时刷新快照再决定操作。
+
+| `action` | JSON 请求体示例 | 规则 |
 | --- | --- | --- |
-| GET | `/health` | 健康检查 |
-| POST | `/v1/guests` | 201 并返回一次性展示的游客凭证 |
-| POST | `/v1/rooms` | 创建房间，房主重复请求返回原房间 |
-| GET | `/v1/rooms/{code}` | 用六位字符串预览，保留前导零 |
-| POST | `/v1/rooms/{roomId}/join` | 按预览中的房间 ID 入座，重复加入同桌返回原座位 |
-| POST | `/v1/rooms/{roomId}/add-bot`、`remove-bot` | 房主添加或移除一名电脑，每次成功改变一席 |
-| POST | `/v1/rooms/{roomId}/ready`、`unready` | 非房主真人准备或取消 |
-| POST | `/v1/rooms/{roomId}/leave` | 离开，必要时转让房主或销毁空房 |
+| `bid` | `{"gameId":"<uuid>","version":1,"bid":3}` | 0 表示不叫，1 至 3 需高于当前分数，3 分直接确定地主 |
+| `play` | `{"gameId":"<uuid>","version":2,"cards":["2S","2H"]}` | 必须使用手牌中的实际牌 ID，如黑桃 2 与红桃 2 |
+| `pass` | `{"gameId":"<uuid>","version":3}` | 跟牌时过牌，首出不能过牌 |
+| `next` | `{"gameId":"<uuid>","version":40}` | 结算后任一在座真人可让全桌返回等待阶段，重新准备开局 |
 
-房间响应包含 `roomId`、`code`、`seats`、`mySeat` 和 `canStart`。其他玩家无法看到游客凭证。未入座时 `mySeat` 为空。房主固定在 0 号位，房主和电脑自动准备。阵容改变会清除其他真人的准备状态。最后一名真人退出时房间立即销毁。房号可重用，写操作只接受原房间 ID。
+普通牌的 ID 为点数 `3` 至 `10`、`J`、`Q`、`K`、`A`、`2` 加花色 `S/H/C/D`，大小王为 `大R` 和 `小B`。支持单张、对子、三张与带牌、顺子、连对、飞机及带牌、四带二、炸弹和王炸。炸弹、王炸和春天会翻倍，结算通过 `winner`、`scores`、`multiplier` 和 `spring` 返回本局结果。
 
-常见错误有 401 `LOGIN_REQUIRED`、403 `OWNER_ONLY` 或 `NOT_SEATED`、404 `ROOM_NOT_FOUND`、409 `ROOM_FULL`、`NO_BOT` 或 `ALREADY_SEATED`，以及 503 `DEMO_FULL`。添加和移除电脑暂未实现请求去重。超时后应先按房号刷新状态并确认房间 ID。
+**客户端需定期请求当前房间。** 服务器按在座玩家的查询和操作推进对局。`serverTime` 与 `deadline` 使用 Unix 毫秒时间戳。真人叫分限时 10 秒，出牌限时 20 秒。超时自动不叫、过牌或首出一张小牌。无人请求期间没有后台计时任务，下次查询会依次补算已过期的回合，包括电脑动作。即使服务重启，原截止时间仍有效。
 
-## 测试与构建
+### 常见错误
 
-改动 `backend/` 会触发 GitHub Actions 的 **Go room server**。流水线按 `go.mod` 选择 Go 版本，恢复模块与编译缓存，每次都重新跑格式检查、静态分析、竞态检测和 HTTP 测试。Linux、Windows 制品及校验清单在 `rongxia-go-server` 中，测试报告为 `tests.txt`。
+失败响应形如 `{"error":"STALE_GAME"}`。
+
+| HTTP | 错误码及处理 |
+| --- | --- |
+| 400 / 413 | `INVALID_USERNAME`、`INVALID_PASSWORD`、`BAD_REQUEST`、`BODY_TOO_LARGE`，检查请求格式和大小 |
+| 401 | `INVALID_CREDENTIALS` 为账号或密码错误，`LOGIN_REQUIRED` 需重新登录 |
+| 403 | `OWNER_ONLY` 仅房主可操作，`NOT_SEATED` 需先入座 |
+| 404 | `ROOM_NOT_FOUND` 未找到房间或没有当前房间，`UNKNOWN_ACTION` 未知操作 |
+| 409 | `USERNAME_TAKEN`、`ALREADY_SEATED`、`ROOM_FULL`、`NO_BOT`、`NOT_READY`，检查账号或房间状态 |
+| 409 | `STALE_GAME`、`NOT_YOUR_TURN`、`NO_GAME`、`GAME_IN_PROGRESS`、`GAME_OVER`，刷新当前房间 |
+| 409 | `INVALID_BID`、`INVALID_CARDS`、`CARDS_NOT_OWNED`、`INVALID_COMBO`、`CANNOT_BEAT`、`CANNOT_PASS`、`INVALID_ACTION`，检查出牌和阶段 |
+| 429 | `TOO_MANY_REQUESTS`，稍后再试 |
+| 500 / 503 | `INTERNAL_ERROR`、`DATABASE_UNAVAILABLE`、`LOBBY_FULL`，检查服务及数据库状态 |
+
+## 数据与部署
+
+- `users` 保存 UUID、用户名和每人独立随机盐的 scrypt 密码摘要。`sessions` 仅保存随机令牌的 SHA-256 摘要、用户关联及时间信息。签发新会话时分批清理过期记录。
+- `rooms` 通过 JSONB 保存完整牌局，`room_seats` 保存座位和准备状态。事务锁定房间行，唯一约束限制账号同时只占一个座位。开始下一局或删除房间会清除上一局数据，当前没有长期战绩表。
+- 注册与登录的限流在单进程内生效。同一来源 IP 每分钟最多 60 次有效格式的尝试，同一来源和用户名连续失败 6 次后需等待窗口重置。同时处理的认证任务上限为 8。反向代理环境需在可信入口按真实来源另做限流，多个实例间的内存计数独立。
+- 对外提供服务前配置 HTTPS、受限的数据库网络访问和备份。远程数据库使用校验证书的 TLS 连接。不要提交 `.env` 或记录密码、令牌、完整连接串、其他玩家手牌。六位房号用于查找房间，知道房号的已登录玩家可在有空位时加入。
+
+## 测试和构建
+
+使用独立测试库，避免在正式数据库运行测试。源码安装开发依赖后，设置测试用 `DATABASE_URL`，执行 `npm test`。测试会编译到 `dist-test/`，验证账号、并发入座、重启回桌、完整三人对局与牌型规则。只测试牌型和对局逻辑可在编译测试后执行 `node --test dist-test/test/game.test.js`。
+
+GitHub Actions 使用 `package-lock.json` 作为 npm 缓存依据。每次重新安装锁定依赖、编译并运行测试。流水线还会解压实际制品，仅安装运行依赖，启动服务后从源码目录执行 `node smoke.mjs`。脚本仅访问 `127.0.0.1:8080`，创建两个测试账号，验证建房、补位、发牌隔离、退出登录后回桌及离开。冒烟测试会保留这两个测试账号，请使用可丢弃的数据库。

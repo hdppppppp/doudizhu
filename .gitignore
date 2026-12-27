@@ -12,6 +12,10 @@
 *.pem
 .env
 .env.*
+!.env.example
+backend/dist/
+backend/dist-test/
+__pycache__/
 out/
 .tools/
 .work/

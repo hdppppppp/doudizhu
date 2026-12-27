@@ -1,0 +1,34 @@
+import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import { AuthGuard, CurrentUser, type User } from '../auth/auth.guard';
+import { RoomsService } from './rooms.service';
+
+@UseGuards(AuthGuard)
+@Controller('v1/rooms')
+export class RoomsController {
+  constructor(private readonly rooms: RoomsService) {}
+
+  @Post()
+  @HttpCode(200)
+  create(@CurrentUser() user: User) {
+    return this.rooms.create(user);
+  }
+
+  @Get('current')
+  current(@CurrentUser() user: User) {
+    return this.rooms.read(user);
+  }
+
+  @Get(':code')
+  preview(@CurrentUser() user: User, @Param('code') code: string) {
+    return this.rooms.read(user, code);
+  }
+
+  @Post(':id/:action')
+  @HttpCode(200)
+  command(
+    @CurrentUser() user: User, @Param('id') id: string, @Param('action') action: string,
+    @Body() body: unknown,
+  ) {
+    return this.rooms.command(user, id, action, body);
+  }
+}
