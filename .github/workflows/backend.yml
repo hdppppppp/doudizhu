@@ -1,4 +1,4 @@
-name: Kotlin room server
+name: Go room server
 
 on:
   push:
@@ -12,7 +12,7 @@ permissions:
 jobs:
   backend:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: backend
@@ -20,37 +20,49 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          java-version: '21'
-          distribution: temurin
-      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
-        with:
-          gradle-version: 9.9.4
-          cache-read-only: false
-      - name: Run room tests and package the server
-        run: gradle --no-daemon test distZip
-      - name: Start the distributed server and test the API
+          go-version-file: backend/go.mod
+          # Cache both GOMODCACHE and GOCACHE even for this stdlib-only project.
+          cache: true
+          cache-dependency-path: |
+            backend/go.mod
+            backend/go.sum
+      - name: Check formatting, static analysis and race conditions
         run: |
           set -euo pipefail
-          cd build/distributions
-          unzip -q rongxia.zip -d ../smoke
-          ../smoke/rongxia/bin/rongxia > ../server.log 2>&1 &
+          go version
+          go env GOCACHE GOMODCACHE
+          gofmt -d .
+          test -z "$(gofmt -l .)"
+          go vet ./...
+          go test -race -count=1 -v -cover ./... | tee tests.txt
+      - name: Build portable Linux and Windows servers
+        env:
+          CGO_ENABLED: '0'
+          GOARCH: amd64
+        run: |
+          set -euo pipefail
+          mkdir -p out
+          GOOS=linux go build -trimpath -ldflags="-s -w" -o rongxia .
+          GOOS=windows go build -trimpath -ldflags="-s -w" -o rongxia.exe .
+          zip -q out/rongxia-linux-amd64.zip rongxia
+          zip -q out/rongxia-windows-amd64.zip rongxia.exe
+      - name: Start the packaged server and verify both guest sessions
+        run: |
+          set -euo pipefail
+          unzip -q out/rongxia-linux-amd64.zip -d smoke
+          ./smoke/rongxia > server.log 2>&1 &
           pid=$!
           trap 'kill "$pid" || true' EXIT
-          curl --fail --retry 15 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/health || { cat ../server.log; exit 1; }
-          python3 ../../smoke.py
-          sha256sum rongxia.zip | tee SHA256SUMS
+          curl --fail --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/health || { cat server.log; exit 1; }
+          python3 smoke.py
+          cp tests.txt out/
+          cd out
+          sha256sum *.zip | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rongxia-server-jvm21
-          path: backend/build/distributions/
+          name: rongxia-go-server
+          path: backend/out/
           if-no-files-found: error
-          retention-days: 14
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: always()
-        with:
-          name: room-test-report
-          path: backend/build/reports/tests/test/
-          if-no-files-found: warn
           retention-days: 14
