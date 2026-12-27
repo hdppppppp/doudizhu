@@ -3,8 +3,14 @@ name: Cocos native Android
 on:
   push:
     branches: [main, experiment/cocos-android]
-    paths: ['.github/workflows/android.yml', 'client/**', 'ci/**']
+    paths: ['.github/workflows/android.yml', 'client/**', 'ci/**', 'backend/src/game/**']
   workflow_dispatch:
+    inputs:
+      variant:
+        description: Build type (release requires separate signing)
+        type: choice
+        default: debug
+        options: [debug, release]
 
 permissions:
   contents: read
@@ -14,6 +20,7 @@ env:
   COCOS_SKIP_POSTINSTALL_PREPARE: 'true'
   SDK_KEY: cocos-4.0.0-beta.4-cli-0.2.0-beta.4-node22-win-v1
   NDK: 27.3.13750724
+  ANDROID_VARIANT: ${{ inputs.variant || (contains(github.event.head_commit.message, '[android-release]') && 'release' || 'debug') }}
 
 jobs:
   # Prepare the SDK once, even on the first build of a new release.
@@ -146,28 +153,40 @@ jobs:
       - name: Verify and use prebuilt library instead of compiling C++
         if: steps.native.outputs.cache-hit == 'true'
         run: python ci/native-cache.py reuse
-      - name: Assemble debug APK
+      - name: Assemble native APK
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $gradle = Get-ChildItem table/build -File -Filter gradlew.bat -Recurse | Select-Object -First 1
           if (!$gradle) { throw 'Cocos did not export a Gradle project' }
           Set-Location $gradle.DirectoryName
-          .\gradlew.bat assembleDebug --build-cache --no-daemon --max-workers=4 --stacktrace
-      - name: Verify debug signature, package and native library
+          $task = if ($env:ANDROID_VARIANT -eq 'release') { 'assembleRelease' } else { 'assembleDebug' }
+          .\gradlew.bat $task --build-cache --no-daemon --max-workers=4 --stacktrace
+      - name: Verify build type, package and native library
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          $apk = Get-ChildItem table -File -Filter '*-debug.apk' -Recurse | Where-Object FullName -match 'outputs[\\/]apk' | Select-Object -First 1
-          if (!$apk) { throw 'APK not found' }
+          $release = $env:ANDROID_VARIANT -eq 'release'
+          $suffix = if ($release) { 'release-unsigned' } else { 'debug' }
+          $files = @(Get-ChildItem table -File -Filter "*-$suffix.apk" -Recurse | Where-Object FullName -match 'outputs[\\/]apk')
+          if ($files.Count -ne 1) { throw "Expected exactly one $suffix APK" }
+          $apk = $files[0]
           $bin = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
-          & "$bin/apksigner.bat" verify --verbose $apk.FullName
+          if (!$release) { & "$bin/apksigner.bat" verify --verbose $apk.FullName }
+          & "$bin/zipalign.exe" -c -P 16 4 $apk.FullName
           $info = & "$bin/aapt.exe" dump badging $apk.FullName
           $info | Select-String '^package:|^native-code:|^launchable-activity:|^targetSdkVersion:'
           if (!($info -match "package: name='io.github.hdppppppp.doudizhu'")) { throw 'Wrong application ID' }
           if (!($info -match "launchable-activity: name='com.cocos.game.RongxiaActivity'")) { throw 'Wrong launcher' }
+          if ($release) {
+            $version = Get-Content -Raw client/version.json | ConvertFrom-Json
+            if ($info -match '^application-debuggable' -or
+                !($info -match "versionCode='$($version.code)' versionName='$([regex]::Escape($version.name))'")) {
+              throw 'Expected a non-debuggable versioned release'
+            }
+          }
           python ci/native-cache.py inspect $apk.FullName
           python android/check-package.py $apk.FullName
           New-Item -Type Directory out | Out-Null
-          $file = "rongxia-$env:ABI-debug.apk"
+          $file = "rongxia-$env:ABI-$suffix.apk"
           Copy-Item $apk.FullName "out/$file"
           $hash = (Get-FileHash "out/$file").Hash.ToLower()
           "$hash  $file" | Tee-Object -FilePath 'out/SHA256SUMS'
@@ -187,7 +206,7 @@ jobs:
           key: ${{ steps.gradle.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: rongxia-${{ matrix.abi }}
+          name: rongxia-${{ matrix.abi }}${{ env.ANDROID_VARIANT == 'release' && '-release-unsigned' || '' }}
           path: out/
           if-no-files-found: error
           compression-level: 6

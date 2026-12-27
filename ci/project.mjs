@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 
 const [root, abi] = process.argv.slice(2);
 assert.ok(['arm64-v8a', 'x86_64'].includes(abi));
+const variant = process.env.ANDROID_VARIANT || 'debug';
+assert.ok(['debug', 'release'].includes(variant));
 const read = file => JSON.parse(readFileSync(file, 'utf8'));
 const write = (file, data) => writeFileSync(file, JSON.stringify(data, null, 2) + '\n');
 const settings = join(root, 'settings', 'v2', 'packages');
@@ -23,5 +25,9 @@ write(projectPath, project);
 cpSync('client/assets', join(root, 'assets'), { recursive: true });
 const build = read('client/android.json');
 assert.equal(build.startScene, read('client/assets/Table.scene.meta').uuid);
+build.debug = variant === 'debug';
+build.packages.android.useDebugKeystore = build.debug;
+build.sourceMaps = false;
+build.md5Cache = false;
 build.packages.android.appABIs = [abi];
 write(join(root, 'android.json'), build);

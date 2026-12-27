@@ -1,5 +1,6 @@
 """Check Kotlin and Cocos entry points on CI without starting any Android device."""
 import json
+import os
 from pathlib import Path
 import sys
 import zipfile
@@ -13,6 +14,9 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
         assert any(marker in apk.read(path) for path in classes), name
     settings = json.loads(apk.read("assets/src/settings.json"))
     assert settings["launch"]["launchScene"] == "db://assets/Table.scene"
+    assert settings["splashScreen"] == {"totalTime": 0}, "Unexpected engine splash screen"
+    if os.environ.get("ANDROID_VARIANT") == "release":
+        assert not settings["engine"].get("debug", False), "Cocos debug export"
     scripts = [p for p in apk.namelist() if p.startswith("assets/") and p.endswith(".js")]
     assert any(b"openRoom" in apk.read(p) and b"confirmPlay" in apk.read(p) for p in scripts)
     assert any(b"LiveBridge" in apk.read(p) for p in scripts)

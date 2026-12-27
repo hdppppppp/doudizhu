@@ -55,8 +55,18 @@ const notice = template.match(/\/\*[\s\S]*?\*\//)?.[0];
 assert.ok(notice?.includes('Copyright'));
 writeFileSync(join(licenses, 'Cocos-Android-template.txt'), notice);
 
-// The debug export otherwise draws counters on top of the player's leftmost cards.
-replace(join(output, 'data/application.js'), 'this.showFPS = true', 'this.showFPS = false');
+// Android shows the project logo until the game is ready. Don't render a second
+// launch screen or carry the engine's base64 splash art inside settings.json.
+const settingsFile = join(output, 'data/src/settings.json');
+const settings = JSON.parse(readFileSync(settingsFile, 'utf8'));
+assert.ok(settings.launch?.launchScene === 'db://assets/Table.scene');
+settings.splashScreen = { totalTime: 0 };
+writeFileSync(settingsFile, JSON.stringify(settings));
+const application = join(output, 'data/application.js');
+const script = readFileSync(application, 'utf8');
+const profiler = /this\.showFPS\s*=\s*(?:true|false|![01])/;
+assert.match(script, profiler);
+writeFileSync(application, script.replace(profiler, 'this.showFPS = false'));
 appendFileSync(join(gradle, 'cfg.cmake'), [
   '', 'set(USE_WEBVIEW OFF CACHE BOOL "Native rendering only" FORCE)',
   'set(USE_V8_DEBUGGER OFF CACHE BOOL "No remote inspector" FORCE)', '',
@@ -66,6 +76,26 @@ appendFileSync(join(gradle, 'cfg.cmake'), [
 replace(join(gradle, 'build.gradle'), /classpath 'com.android.tools.build:gradle:[^']+'/,
   "$&\n        classpath 'org.jetbrains.kotlin:kotlin-gradle-plugin:2.2.21'");
 const build = join(app, 'build.gradle');
+if (process.env.ANDROID_VARIANT === 'release') {
+  const version = JSON.parse(readFileSync('client/version.json', 'utf8'));
+  assert.ok(Number.isInteger(version.code) && version.code > 1 && version.code < 2100000000);
+  assert.match(version.name, /^\d+\.\d+\.\d+$/);
+  // Never let the exported template select a debug key or bind an empty key
+  // path. CI builds an unsigned release. The signing key stays off the runner.
+  const properties = join(gradle, 'gradle.properties');
+  const props = readFileSync(properties, 'utf8');
+  assert.match(props, /^PROP_IS_DEBUG=false\s*$/m);
+  writeFileSync(properties, props.replace(/^[ \t]*#?[ \t]*RELEASE_(?:STORE_FILE|STORE_PASSWORD|KEY_ALIAS|KEY_PASSWORD)=.*$/gm, '') +
+    '\nRX_VERSION_CODE=' + version.code + '\nRX_VERSION_NAME=' + version.name + '\n');
+  replace(build, 'versionCode 1', 'versionCode RX_VERSION_CODE.toInteger()');
+  replace(build, 'versionName "1.0"', 'versionName RX_VERSION_NAME');
+  replace(build, /signingConfigs \{[\s\S]*?\n    \}\s*buildTypes \{/, 'buildTypes {');
+  replace(build, /if \(project\.hasProperty\("RELEASE_STORE_FILE"\)\) \{\s*signingConfig signingConfigs.release\s*\}/, '');
+  // Java methods are called by their binary name from Cocos/JNI and TypeScript.
+  replace(build, 'minifyEnabled true', 'minifyEnabled false');
+  replace(build, 'shrinkResources true', 'shrinkResources false');
+  assert.doesNotMatch(readFileSync(build, 'utf8'), /signingConfig|RELEASE_STORE_FILE/);
+}
 replace(build, "apply plugin: 'com.android.application'", "$&\napply plugin: 'org.jetbrains.kotlin.android'");
 replace(build, 'android {', `kotlin {
     compilerOptions {

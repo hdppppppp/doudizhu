@@ -8,6 +8,7 @@ import sys
 import zipfile
 
 abi = os.environ["ABI"]
+variant = os.environ.get("ANDROID_VARIANT", "debug")
 machine = {"arm64-v8a": 183, "x86_64": 62}[abi]
 native = Path("table/native/engine")
 project = Path("table/build/android/proj")
@@ -23,9 +24,10 @@ def require(condition, message):
 
 
 def fingerprint():
+    require(variant in ("debug", "release"), "Unexpected build type")
     # The generated Gradle and cmake files capture engine features and build options.
     # Exclude game resources, Kotlin, Java, and signing configuration.
-    inputs = {Path("ci/native-cache.py"), Path("ci/project.mjs"), Path("client/android.json"),
+    inputs = {Path("ci/native-cache.py"), Path("client/android.json"),
               project / "cfg.cmake", project / "build.gradle", app / "build.gradle",
               project / "gradle/wrapper/gradle-wrapper.properties"}
     for file in native.rglob("*"):
@@ -40,7 +42,7 @@ def fingerprint():
     digest = sha256("\n".join(flags).encode())
     for file in sorted(inputs):
         digest.update(file.as_posix().encode() + b"\0" + sha256(file.read_bytes()).digest())
-    key = f"native-{os.environ['SDK_KEY']}-ndk{os.environ['NDK']}-debug-{abi}-{digest.hexdigest()}"
+    key = f"native-{os.environ['SDK_KEY']}-ndk{os.environ['NDK']}-{variant}-{abi}-{digest.hexdigest()}"
     print(f"{len(inputs)} native inputs, {key}")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print("key=" + key, file=output)
