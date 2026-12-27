@@ -55,11 +55,11 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "$RUN" ]]; then
-            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=rongxia-x86_64" |
+            RUN=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=rongxia-x86_64&per_page=100" |
               jq -r --arg ref "$GITHUB_REF_NAME" --argjson repo "$GITHUB_REPOSITORY_ID" '
-                first(.artifacts[] | select((.expired | not) and
-                  .workflow_run.head_branch == $ref and .workflow_run.head_repository_id == $repo)
-                  | .workflow_run.id) // empty')
+                .artifacts | map(select((.expired | not) and
+                  .workflow_run.head_branch == $ref and .workflow_run.head_repository_id == $repo))
+                  | max_by(.created_at) | .workflow_run.id // empty')
           fi
           [[ "$RUN" =~ ^[0-9]+$ ]] || { echo 'No matching x86_64 APK'; exit 1; }
           echo "Using build $RUN"
@@ -73,6 +73,12 @@ jobs:
       - name: Check APK integrity and enable KVM for this runner
         run: |
           (cd apk && sha256sum --check SHA256SUMS)
+          python3 - <<'PY'
+          import zipfile
+          with zipfile.ZipFile('apk/rongxia-x86_64-debug.apk') as apk:
+              assert any(b'com/cocos/game/RoomActivity;' in apk.read(entry)
+                         for entry in apk.namelist() if entry.endswith('.dex')), "Missing native room"
+          PY
           sudo chown "$USER" /dev/kvm
           test -w /dev/kvm
       - name: Check card exercises and connect a real Android guest to Go
