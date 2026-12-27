@@ -1,6 +1,6 @@
 import {
     _decorator, Color, Component, EventTouch, Graphics, input, Input, Label,
-    Node, Sprite, SpriteFrame, UITransform, Vec3, tween, Tween,
+    native, Node, Sprite, SpriteFrame, sys, UITransform, Vec3, tween, Tween,
 } from 'cc';
 import { cardAt, cards, cardWidth, check, drag, exercises, gap, start } from './Hand';
 
@@ -180,6 +180,9 @@ export class Table extends Component {
         this.showTrick(Array.from(this.selected).sort((a,b) => a-b).map(i => cards[i]));
         this.previous.string = '我的出牌';
         this.action.string = '下一题';
+        if (sys.isNative && sys.os === sys.OS.ANDROID) {
+            native.reflection.callStaticMethod('com/cocos/game/RongxiaActivity', 'confirmPlay', '()V');
+        }
         console.log('[Rongxia] passed ' + (this.round + 1));
     }
 

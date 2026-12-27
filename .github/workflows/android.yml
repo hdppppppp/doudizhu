@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        abi: [arm64-v8a]
+        abi: [arm64-v8a, x86_64]
     env:
       ABI: ${{ matrix.abi }}
     steps:
@@ -85,14 +85,7 @@ jobs:
           if (!(Test-Path "$project/settings/v2/packages/engine.json")) { throw 'Cocos project creation failed' }
           node ci/project.mjs $project $env:ABI
           node cli/dist/cli.js build --project $project --platform android --sdkPath $env:ANDROID_HOME --ndkPath $ndk --build-config "$project/android.json"
-          $native = Join-Path $project 'native/engine/android'
-          $res = Join-Path $native 'res'
-          if (Test-Path $res) {
-            Get-ChildItem $res -Filter ic_launcher.png -Recurse | ForEach-Object { Copy-Item client/icon.png $_.FullName -Force }
-            '<resources><string name="app_name">榕下牌局</string></resources>' | Set-Content "$res/values/strings.xml" -Encoding utf8
-          }
-          $data = Join-Path $project 'build/android/data'
-          if (Test-Path $data) { Copy-Item cli/packages/engine/LICENSE "$data/LICENSE-Cocos.txt" }
+          node ci/android.mjs $project
       - name: Assemble debug APK
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
