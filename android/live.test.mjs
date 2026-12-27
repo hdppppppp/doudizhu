@@ -1,0 +1,185 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LiveSession, liveError, liveTip, player } from '../client/assets/Live.ts';
+
+const target = { seat: 0, cards: ['3D'], type: 'single' };
+const played = {
+  ...target, action: 'play', remaining: 4, auto: false,
+  deal: 1, version: 8, at: 9900,
+};
+
+function table(overrides = {}) {
+  return {
+    code: '012345', mySeat: 1,
+    seats: [
+      { computer: false, username: '小林' },
+      { computer: false, username: '阿南' },
+      { computer: true, username: null },
+    ],
+    game: {
+      gameId: 'round-one', version: 7, turn: 1, phase: 'play', deal: 1,
+      highBid: 2, bids: [2, 0, 0], landlord: 0, kitty: ['5C', '6C', '7C'],
+      hand: ['AS', '8C'], hint: ['8C'], counts: [5, 2, 3], target: null,
+      serverTime: 10000, deadline: 30000, multiplier: 1,
+      spring: null, winner: null, scores: [0, 0, 0], events: [],
+      ...overrides,
+    },
+  };
+}
+
+function session(overrides) {
+  const live = new LiveSession();
+  live.accept(table(overrides), 100);
+  return live;
+}
+
+test('live clock uses server time and refreshes on unchanged versions without replaying', () => {
+  const live = new LiveSession();
+  assert.equal(live.shouldRefresh(100), false);
+  const initial = table({ version: 8, events: [played], target });
+  const first = live.accept(initial, 100);
+  assert.equal(first.deal, true);
+  assert.equal(first.event, null);
+  assert.equal(live.seconds(100), 20);
+  assert.equal(live.seconds(1099), 20);
+  assert.equal(live.seconds(1100), 19);
+  assert.equal(live.shouldRefresh(999), false);
+  assert.equal(live.shouldRefresh(1000), true);
+  live.refreshing = true;
+  assert.equal(live.shouldRefresh(1000), false);
+  live.refreshing = false;
+  const again = table({ ...initial.game, serverTime: 28500 });
+  assert.equal(live.accept(again, 1000), null);
+  assert.equal(live.seconds(1000), 2);
+  assert.equal(live.seconds(2499), 1);
+  assert.equal(live.seconds(2500), 0);
+  assert.equal(live.seconds(8000), 0);
+});
+
+test('only the next fresh move plays once, and stale snapshots cannot rewind the hand or timer', () => {
+  const live = session({ turn: 0 });
+  assert.equal(live.shouldRefresh(449), false);
+  assert.equal(live.shouldRefresh(450), true);
+  const current = table({ version: 8, target, events: [played], counts: [4, 2, 3] });
+  const move = live.accept(current, 500);
+  assert.equal(move.deal, false);
+  assert.equal(move.previous.turn, 0);
+  assert.deepEqual(move.event, played);
+  assert.equal(live.accept(structuredClone(current), 501), null);
+  assert.equal(live.accept(table({ deadline: 10000, hand: ['2D'] }), 502), null);
+  assert.equal(live.seconds(502), 20);
+  assert.deepEqual(live.table, current);
+  assert.equal(live.shouldRefresh(1401), true);
+});
+
+test('catch-up, redeals and entering a new game suppress earlier events', () => {
+  for (const [label, change, deal] of [
+    ['version gap', { version: 9, events: [{ ...played, version: 9 }] }, false],
+    ['old event version', { events: [{ ...played, version: 7 }] }, false],
+    ['old deal number', { events: [{ ...played, deal: 0 }] }, false],
+    ['expired audio', { serverTime: played.at + 1800 }, false],
+    ['takeover without a play', { events: [] }, false],
+    ['redeal', { deal: 2, phase: 'bid' }, true],
+    ['different game', { gameId: 'round-two' }, true],
+  ]) {
+    const live = session();
+    const next = table({ version: 8, events: [played], ...change });
+    const update = live.accept(next, 150);
+    assert.equal(update.event, null, label);
+    assert.equal(update.deal, deal, label);
+    assert.deepEqual(live.table, next, label);
+  }
+  const live = session({ version: 50, phase: 'settled', turn: -1 });
+  assert.equal(live.shouldRefresh(9999), false);
+  assert.equal(live.accept(table({ gameId: 'round-two', version: 1, phase: 'bid' }), 200).deal, true);
+  assert.equal(live.table.game.version, 1);
+});
+
+test('offline tables poll, reject commands, and resynchronize without replaying voices', () => {
+  const live = session({ target });
+  live.offline = true;
+  assert.equal(live.command('play', { cards: ['8C'] }), null);
+  assert.equal(live.command('pass'), null);
+  assert.equal(live.command('leave'), null);
+  assert.equal(live.sending, false);
+  assert.equal(live.shouldRefresh(1000), true);
+  const recovered = live.accept(table({ target }), 1000);
+  assert.equal(recovered.recovered, true);
+  assert.ok(!recovered.event);
+  assert.equal(live.offline, false);
+  assert.equal(live.accept(table({ target }), 1001), null);
+
+  live.offline = true;
+  const caughtUp = live.accept(table({ version: 8, events: [played], target }), 1200);
+  assert.equal(caughtUp.recovered, true);
+  assert.equal(caughtUp.event, null);
+  assert.equal(live.offline, false);
+  assert.ok(live.command('pass'));
+  const settled = session({ phase: 'settled', turn: -1 });
+  settled.offline = true;
+  assert.equal(settled.shouldRefresh(1000), true);
+  assert.equal(settled.command('next'), null);
+});
+
+test('bid commands accept a pass or a higher integer and lock until the reply', () => {
+  const auction = { phase: 'bid', highBid: 1, bids: [1, null, null], landlord: null, kitty: [] };
+  const live = session(auction);
+  for (const bid of [undefined, -1, 1, 1.5, 4, '2', NaN]) {
+    assert.equal(live.command('bid', { bid }), null);
+  }
+  assert.equal(live.command('play', { cards: ['8C'] }), null);
+  assert.equal(live.command('pass'), null);
+  assert.equal(live.sending, false);
+  assert.deepEqual(JSON.parse(live.command('bid', { bid: 2 })), {
+    gameId: 'round-one', version: 7, bid: 2,
+  });
+  assert.equal(live.command('bid', { bid: 2 }), null);
+  assert.equal(live.command('bid', { bid: 3 }), null);
+  assert.equal(live.shouldRefresh(5000), false);
+  assert.equal(JSON.parse(session(auction).command('bid', { bid: 0 })).bid, 0);
+  assert.equal(JSON.parse(session(auction).command('bid', { bid: 3 })).bid, 3);
+});
+
+test('play, pass, next and leave honor the turn and send the current version only once', () => {
+  assert.equal(new LiveSession().command('leave'), null);
+  const other = session({ turn: 2, target });
+  assert.equal(other.command('play', { cards: ['8C'] }), null);
+  assert.equal(other.command('pass'), null);
+  assert.ok(other.command('leave'));
+  const lead = session();
+  assert.equal(lead.command('pass'), null);
+  assert.equal(lead.command('bid', { bid: 3 }), null);
+  assert.equal(lead.command('next'), null);
+  assert.equal(lead.command('play'), null);
+  assert.equal(lead.command('play', { cards: [] }), null);
+  const expected = { gameId: 'round-one', version: 7 };
+  assert.deepEqual(JSON.parse(lead.command('play', { cards: ['8C'] })), { ...expected, cards: ['8C'] });
+  assert.equal(lead.command('play', { cards: ['8C'] }), null);
+  assert.equal(lead.sending, true);
+  const following = session({ target });
+  assert.deepEqual(JSON.parse(following.command('pass')), expected);
+  assert.equal(following.command('pass'), null);
+  const settled = session({ phase: 'settled', turn: -1 });
+  assert.deepEqual(JSON.parse(settled.command('next')), expected);
+  assert.equal(settled.command('next'), null);
+});
+
+test('live tips describe the caller, available hints, errors and signed settlement', () => {
+  assert.equal(player(table(), 1), '我');
+  assert.equal(player(table(), 0), '小林');
+  assert.equal(player(table(), 2), '白团');
+  assert.match(liveTip(table({ phase: 'bid', highBid: 0 })), /叫 3 分/);
+  assert.match(liveTip(table({ phase: 'bid', highBid: 2 })), /最高 2 分/);
+  assert.match(liveTip(table({ phase: 'bid', turn: 0 })), /等待小林叫分/);
+  assert.match(liveTip(table({ turn: 2 })), /等待白团出牌/);
+  assert.match(liveTip(table()), /领出/);
+  assert.match(liveTip(table({ target })), /压过/);
+  assert.match(liveTip(table({ target, hint: [] })), /不出/);
+  const end = { phase: 'settled', turn: -1, winner: 0, spring: 'spring', scores: [8, -4, -4] };
+  assert.match(liveTip(table(end)), /地主胜.*春天.*-4 分/);
+  assert.match(liveTip(table({ ...end, winner: 2, spring: 'reverse', scores: [-8, 4, 4] })), /农民胜.*反春.*\+4 分/);
+  assert.match(liveError('NETWORK_ERROR'), /重连/);
+  assert.match(liveError('STALE_GAME'), /同步/);
+  assert.match(liveError('CANNOT_PASS'), /领出/);
+  assert.match(liveError('UNRECOGNIZED'), /同步/);
+});

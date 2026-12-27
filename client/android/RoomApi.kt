@@ -1,15 +1,17 @@
 package com.cocos.game
 
+import android.content.Context
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-internal data class Seat(val computer: Boolean, val ready: Boolean)
+internal data class Seat(val computer: Boolean, val ready: Boolean, val username: String?)
 
 internal data class WaitingRoom(
-    val id: String, val code: String, val seats: List<Seat>, val mine: Int?, val canStart: Boolean
+    val id: String, val code: String, val seats: List<Seat>, val mine: Int?, val canStart: Boolean,
+    val game: String? = null
 ) {
     companion object {
         fun from(json: JSONObject): WaitingRoom {
@@ -23,39 +25,55 @@ internal data class WaitingRoom(
             return WaitingRoom(id, code, List(seats.length()) { i ->
                 val seat = seats.getJSONObject(i)
                 require(seat.getInt("index") == i)
-                Seat(seat.getBoolean("computer"), seat.getBoolean("ready"))
-            }, index, json.getBoolean("canStart"))
+                Seat(seat.getBoolean("computer"), seat.getBoolean("ready"),
+                    if (seat.isNull("username")) null else seat.getString("username"))
+            }, index, json.getBoolean("canStart"), json.optJSONObject("game")?.toString())
         }
     }
 }
 
 internal class RoomError(val reason: String) : IOException(reason)
 
-// For local tests, adb reverse forwards device loopback to Go on the same PC.
+// RoomActivity and the Cocos bridge share one worker so login, logout and room
+// updates cannot race. Neither the Cocos runtime nor an Intent gets the token.
 internal object RoomApi {
     val worker = Executors.newSingleThreadExecutor()
     @Volatile var current: WaitingRoom? = null
         private set
+    @Volatile var username: String? = null
+        private set
+    @Volatile var remembered = false
+        private set
+    private lateinit var store: SessionStore
     private var token: String? = null
 
-    private fun call(path: String, method: String = "POST"): JSONObject {
-        val connection = URL("http://127.0.0.1:8080/v1/" + path).openConnection() as HttpURLConnection
+    private fun call(path: String, method: String = "POST", body: JSONObject? = null): JSONObject {
+        val connection = URL(API_BASE + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 3000
             connection.readTimeout = 4000
             connection.useCaches = false
-            if (method == "POST") {
-                connection.doOutput = true
-                connection.setFixedLengthStreamingMode(0)
+            if (path != "auth/login" && path != "auth/register") {
+                val session = token ?: throw RoomError("LOGIN_REQUIRED")
+                connection.setRequestProperty("Authorization", "Bearer $session")
             }
-            token?.let { connection.setRequestProperty("Authorization", "Bearer " + it) }
-            if (method == "POST") connection.outputStream.close()
+            if (method == "POST") {
+                val data = body?.toString()?.toByteArray() ?: byteArrayOf()
+                connection.doOutput = true
+                connection.setFixedLengthStreamingMode(data.size)
+                if (body != null) connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                connection.outputStream.use { it.write(data) }
+            }
             val status = connection.responseCode
+            if (status == 401) {
+                if (path == "auth/login" || path == "auth/register") throw RoomError("INVALID_CREDENTIALS")
+                forget()
+                throw RoomError("LOGIN_REQUIRED")
+            }
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val body = stream?.bufferedReader()?.use { it.readText() } ?: throw IOException("Empty response")
-            val json = JSONObject(body)
+            val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: throw IOException("Empty response"))
             if (status !in 200..299) throw RoomError(json.getString("error"))
             return json
         } finally {
@@ -63,31 +81,75 @@ internal object RoomApi {
         }
     }
 
-    // Only called on worker. Never log, persist, share, or embed a guest token in an intent.
-    fun request(action: String, previous: WaitingRoom?, code: String = ""): WaitingRoom? {
+    fun restore(context: Context): WaitingRoom? {
+        if (!::store.isInitialized) {
+            store = SessionStore(context)
+            token = store.read()
+            remembered = token != null
+        }
+        if (token == null) return null
+        username = call("auth/me", "GET").getJSONObject("user").getString("username")
+        return findRoom()
+    }
+
+    fun authenticate(action: String, credentials: JSONObject): WaitingRoom? {
+        require(action == "login" || action == "register")
+        val response = call("auth/$action", body = credentials)
+        val session = response.getString("token")
+        username = response.getJSONObject("user").getString("username")
+        token = session
+        remembered = store.save(session)
+        return findRoom()
+    }
+
+    fun logout(): WaitingRoom? {
         try {
-            if (token == null) token = call("guests").getString("token")
+            call("auth/logout")
+        } finally {
+            forget()
+        }
+        return null
+    }
+
+    private fun forget() {
+        token = null
+        username = null
+        current = null
+        remembered = false
+        store.clear()
+    }
+
+    private fun findRoom(): WaitingRoom? {
+        return try {
+            request("refresh", null)
+        } catch (e: RoomError) {
+            if (e.reason != "ROOM_NOT_FOUND") throw e
+            null
+        }
+    }
+
+    fun request(action: String, previous: WaitingRoom?, code: String = "", body: JSONObject? = null): WaitingRoom? {
+        try {
             val json = when (action) {
                 "create" -> call("rooms")
                 "preview" -> {
                     require(code.matches(Regex("[0-9]{6}")))
                     call("rooms/" + code, "GET")
                 }
-                "refresh" -> call("rooms/" + requireNotNull(previous).code, "GET")
-                else -> call("rooms/" + requireNotNull(previous).id + "/" + action)
+                "refresh" -> call("rooms/current", "GET")
+                else -> call("rooms/" + requireNotNull(previous).id + "/" + action, body = body)
             }
             if (action == "leave") {
                 current = null
                 return null
             }
             val result = WaitingRoom.from(json)
-            if (action == "refresh" && (result.id != previous?.id || result.mine == null)) {
+            if (action == "refresh" && ((previous != null && result.id != previous.id) || result.mine == null)) {
                 throw RoomError("ROOM_NOT_FOUND")
             }
             current = result.takeIf { it.mine != null }
             return result
         } catch (e: RoomError) {
-            if (e.reason == "LOGIN_REQUIRED") token = null
             if (e.reason in setOf("LOGIN_REQUIRED", "ROOM_NOT_FOUND", "NOT_SEATED")) current = null
             throw e
         }

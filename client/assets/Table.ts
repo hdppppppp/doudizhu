@@ -6,8 +6,12 @@ import { cardAt, cards, cardWidth, check, drag, exercises, gap, handStart } from
 import { finishingHand, freeHand, names, practiceHint, practicePlay } from './Practice';
 import type { Combo } from './Practice';
 import { alertTime, animation, CountAlert, CuePlayer, dealSounds, playSounds } from './Effects';
-import type { Sound } from './Effects';
+import type { Animation, Sound } from './Effects';
 import { PlayFlare } from './Flare';
+import { LiveSession, liveError, liveTip, player } from './Live';
+import type { Play, Reply, TableView, LiveEvent } from './Live';
+import { LiveHud } from './LiveHud';
+import type { Control } from './LiveHud';
 import { captionDelay, center, flight, handX, handY, impact, mix, MotionClock, out, pose,
     smooth, stagger, tableX, tableY, travel, unit } from './Motion';
 
@@ -26,6 +30,7 @@ const voiceKey = 'rongxia.voiceOff';
 const tint = (hex: string) => new Color().fromHEX(hex);
 const isAndroid = () => sys.isNative && sys.os === sys.OS.ANDROID;
 const activity = 'com/cocos/game/RongxiaActivity';
+const bridge = 'com/cocos/game/LiveBridge';
 const motionKey = 'rongxia.reduceMotion';
 const home = (i: number, n = cards.length) => handX(i, n, gap);
 type Hotspot = { x: number, y: number, width: number, node: Node, run: () => void };
@@ -37,6 +42,12 @@ export class Table extends Component {
     @property(SpriteFrame) flareAtlas: SpriteFrame | null = null;
     @property(SpriteFrame) burstAtlas: SpriteFrame | null = null;
     private board!: Node;
+    private practice!: Node;
+    private hud!: LiveHud;
+    private live = new LiveSession();
+    private pollIn = 0;
+    private leftName!: Label;
+    private rightName!: Label;
     private handLayer!: Node;
     private flightLayer!: Node;
     private leads: Node[] = [];
@@ -87,24 +98,25 @@ export class Table extends Component {
         this.resize();
         this.node.on(Node.EventType.SIZE_CHANGED, this.resize, this);
 
-        this.text(this.board, '榕下牌局', 124, 48, 38, cream);
+        this.practice = this.layer(this.board, 'Practice', 0, 0, 1280, 720);
+        this.text(this.practice, '榕下牌局', 124, 48, 38, cream);
         this.badge(270, 49, 70, 36, '#AA372A', '#EFA55F', '练习', 20, cream);
         this.shortcut = this.button(398, 51, 146, '练残局', '#123633', '#D5B47C', cream, () => {
             this.round = this.round === finish ? free : this.round === free ? 0 : finish;
             this.reset(true);
         });
-        this.title = this.text(this.board, '', 666, 46, 24, cream);
+        this.title = this.text(this.practice, '', 666, 46, 24, cream);
         this.button(956, 51, 140, '换一题', '#123633', '#D5B47C', cream, () => this.next());
         this.button(1133, 51, 166, '好友房  ›', '#9DEBD1', '#DAFFEB', '#105041', () => {
             if (isAndroid()) native.reflection.callStaticMethod(activity, 'openRoom', '()V');
         });
         this.badge(center, 166, 404, 62, '#103E37', '#ECB669', '', 0, cream);
-        this.text(this.board, '底牌', 503, 165, 21, cream);
-        ['2H', 'KC', '6S'].forEach((id, i) => this.card(this.board, id, 584 + i * 47, 165, 40, 53));
-        this.text(this.board, '地主', 777, 165, 21, gold);
-        this.text(this.board, '阿橘', 144, 337, 27, cream);
+        this.text(this.practice, '底牌', 503, 165, 21, cream);
+        ['2H', 'KC', '6S'].forEach((id, i) => this.card(this.practice, id, 584 + i * 47, 165, 40, 53));
+        this.text(this.practice, '地主', 777, 165, 21, gold);
+        this.leftName = this.text(this.board, '阿橘', 144, 337, 27, cream);
         this.opponentCount = this.text(this.board, '', 144, 372, 20, '#C6EAD1');
-        this.text(this.board, '白团', 1136, 337, 27, cream);
+        this.rightName = this.text(this.board, '白团', 1136, 337, 27, cream);
         this.otherCount = this.text(this.board, '电脑  ·  17 张', 1136, 372, 20, '#C6EAD1');
 
         const captions = this.layer(this.board, 'Captions', 0, 0, 1280, 720);
@@ -121,6 +133,19 @@ export class Table extends Component {
         this.resetAction = this.button(410, 444, 192, '重选', '#19564D', '#9EC1A8', cream, () => this.reset());
         this.hintAction = this.button(630, 444, 192, '提示', '#9DEBD1', '#DAFFEB', '#105041', () => this.hint());
         this.action = this.button(863, 444, 218, '出牌', '#FFCE5B', '#FFF3A7', '#733413', () => this.play());
+        const live = this.layer(this.board, 'Online', 0, 0, 1280, 720);
+        this.hud = new LiveHud(live, {
+            text: (...args) => this.text(live, ...args),
+            box: (...args) => this.box(live, ...args),
+            button: (...args) => this.button(...args, live),
+            card: (parent, id, x) => {
+                if (id) this.card(parent, id, x, 360, 40, 53);
+                else {
+                    const back = this.box(parent, x, 360, 40, 53, 5, '#AD4635', '#FFE4AC');
+                    this.text(back, '◆', center, 360, 22, gold);
+                }
+            },
+        }, (action, bid) => this.choose(action, bid));
         const back = this.layer(this.board, 'Glow', 0, 0, 1280, 720);
         this.handLayer = this.layer(this.board, 'Hand', 0, 0, 1280, 720);
         this.handLayer.addComponent(UIOpacity);
@@ -155,6 +180,7 @@ export class Table extends Component {
     update(dt: number) {
         this.fx.tick(dt);
         this.clock.tick(dt);
+        if (isAndroid()) this.syncRoom(dt);
         if (this.replayIn > 0) {
             this.replayIn -= dt;
             if (this.replayIn <= 0) this.play(true);
@@ -269,12 +295,13 @@ export class Table extends Component {
     }
 
     private badge(x: number, y: number, w: number, h: number, fill: string, edge: string, title: string, size: number, color: string) {
-        this.box(this.board, x, y, w, h, 11, fill, edge);
-        if (title) this.text(this.board, title, x, y, size, color);
+        this.box(this.practice, x, y, w, h, 11, fill, edge);
+        if (title) this.text(this.practice, title, x, y, size, color);
     }
 
-    private button(x: number, y: number, width: number, title: string, fill: string, edge: string, color: string, run: () => void) {
-        const node = this.layer(this.controls?.node ?? this.board, 'Button', x - center, 360 - y, width, 62);
+    private button(x: number, y: number, width: number, title: string, fill: string, edge: string, color: string,
+        run: () => void, parent = this.controls?.node ?? this.practice) {
+        const node = this.layer(parent, 'Button', x - center, 360 - y, width, 62);
         this.buttons.push({ x, y, width, run, node });
         this.box(node, center, 360, width, 62, 30, fill, edge);
         return this.text(node, title, center, 360, 27, color);
@@ -291,7 +318,7 @@ export class Table extends Component {
     private card(parent: Node, id: string, x: number, y: number, w: number, h: number) {
         const node = this.box(parent, x, y, w, h, Math.min(w / 8, 10), '#FFFDF6', '#E3DAC3');
         const suit = id.slice(-1);
-        const color = (suit === 'D' || suit === 'H') ? '#BF352D' : ink;
+        const color = (suit === 'D' || suit === 'H' || suit === 'R') ? '#BF352D' : ink;
         const size = h > 60 ? 29 : 21;
         this.text(node, id.slice(0, -1), center, 360 - h / 2 + size * .70, size, color);
         this.text(node, labels[suit], center, 360 + h * .22, size - 2, color);
@@ -323,6 +350,7 @@ export class Table extends Component {
     }
 
     private tip() {
+        if (this.live.table) return liveTip(this.live.table);
         if (this.round === finish && this.deck.length < finishingHand.length) {
             return '两家不出，继续领出单张';
         }
@@ -377,6 +405,11 @@ export class Table extends Component {
             alpha.opacity = Math.round(unit(t * 3) * 255);
         });
         this.fx.play(dealSounds(current.lead, replay), this.voiceOn, !this.muted);
+        this.dealHand();
+        console.log('[Rongxia] exercise ' + (this.round + 1) + ' hand ' + this.deck.length);
+    }
+
+    private dealHand() {
         this.dealing = true;
         const fade = this.handLayer.getComponent(UIOpacity)!;
         for (const card of this.pool.values()) card.node.active = false;
@@ -407,7 +440,6 @@ export class Table extends Component {
             }
             if (t === 1) this.dealing = false;
         });
-        console.log('[Rongxia] exercise ' + (this.round + 1) + ' hand ' + this.deck.length);
     }
 
     private next() {
@@ -520,23 +552,7 @@ export class Table extends Component {
             }, .084);
         });
 
-        const poses = ids.map(() => pose());
-        let sourceX = 0;
-        ids.forEach((id, index) => {
-            const card = this.hand[id], node = card.node;
-            const x = node.position.x + center, y = 360 - node.position.y;
-            sourceX += x / ids.length;
-            node.parent = this.flightLayer;
-            const p = poses[index];
-            this.clock.play(node, travel[pattern] + .105, (_, elapsed) => {
-                flight(p, pattern, index, ids.length, x, y, elapsed);
-                node.setPosition(p.x - center, 360 - p.y, 0);
-                node.angle = p.angle;
-                node.setScale(p.scale, p.scale, 1);
-                card.highlight.active = p.face < .18;
-                this.face(card, p.face);
-            }, stagger(pattern, index, ids.length));
-        });
+        const { poses, sourceX } = this.fly(ids.map(id => this.hand[id]), pattern);
         this.selected = new Set();
         this.deck = this.deck.filter((_, i) => !ids.includes(i));
         this.hand = rest;
@@ -571,12 +587,224 @@ export class Table extends Component {
         });
     }
 
+    private fly(cards: PlayingCard[], pattern: Animation) {
+        const poses = cards.map(() => pose());
+        let sourceX = 0;
+        cards.forEach((card, index) => {
+            const node = card.node;
+            const x = node.position.x + center, y = 360 - node.position.y;
+            sourceX += x / cards.length;
+            node.parent = this.flightLayer;
+            const p = poses[index];
+            this.clock.play(node, travel[pattern] + .105, (_, elapsed) => {
+                flight(p, pattern, index, cards.length, x, y, elapsed);
+                node.setPosition(p.x - center, 360 - p.y, 0);
+                node.angle = p.angle;
+                node.setScale(p.scale, p.scale, 1);
+                card.highlight.active = p.face < .18;
+                this.face(card, p.face);
+            }, stagger(pattern, index, cards.length));
+        });
+        return { poses, sourceX };
+    }
+
+    private sendLive(action: string, payload: string) {
+        native.reflection.callStaticMethod(bridge, 'send', '(Ljava/lang/String;Ljava/lang/String;)V', action, payload);
+    }
+
+    private syncRoom(dt: number) {
+        this.pollIn -= dt;
+        if (this.pollIn > 0) return;
+        const now = Date.now();
+        this.pollIn = this.live.table ? .06 : .3;
+        const reply = native.reflection.callStaticMethod(bridge, 'poll', '()Ljava/lang/String;');
+        if (reply) this.receive(JSON.parse(reply), now);
+        if (!this.live.table) return;
+        this.hud.tick(this.live.seconds(now));
+        if (this.live.shouldRefresh(now)) {
+            this.live.refreshing = true;
+            this.sendLive('refresh', '');
+        }
+    }
+
+    private receive(reply: Reply, now: number) {
+        if (reply.action === 'enter') this.live = new LiveSession();
+        if (reply.action === 'refresh') this.live.refreshing = false;
+        else this.live.sending = false;
+        if (reply.done || reply.error && ['LOGIN_REQUIRED', 'ROOM_NOT_FOUND', 'NOT_SEATED', 'NO_GAME'].includes(reply.error)) {
+            this.returnToPractice(reply.action !== 'leave');
+            return;
+        }
+        if (reply.error) {
+            this.live.offline = reply.error === 'NETWORK_ERROR';
+            this.live.nextRefresh = now + (this.live.offline ? 1300 : 0);
+            this.message.color = tint('#FFD39C');
+            this.message.string = liveError(reply.error);
+            if (reply.action !== 'refresh') this.sound('invalid');
+            return;
+        }
+        if (!reply.table) return;
+        const table = reply.table;
+        const change = this.live.accept(table, now);
+        if (!change) return;
+        if (change.recovered) {
+            this.message.string = liveTip(table);
+            this.message.color = tint(cream);
+        }
+        if (change.deal === undefined) return;
+        const g = table.game;
+        const first = change.deal || (change.previous?.phase === 'bid' && g.phase !== 'bid');
+        this.renderGame(table, first, change.event ?? null);
+        console.log('[Rongxia] live ' + g.phase + ' v' + g.version +
+            (g.turn === table.mySeat ? ' mine' : ' wait') + ' hint ' + g.hint.length +
+            ' hand ' + g.hand.length + ' x' + g.multiplier);
+    }
+
+    private returnToPractice(openLobby: boolean) {
+        native.reflection.callStaticMethod(bridge, 'detach', '()V');
+        this.live = new LiveSession();
+        this.hud.cancelLeave();
+        this.hud.root.active = false;
+        this.controls.node.active = this.practice.active = true;
+        this.leftName.string = '阿橘';
+        this.rightName.string = '白团';
+        this.leftName.color = this.rightName.color = tint(cream);
+        this.opponentCount.color = this.otherCount.color = tint('#C6EAD1');
+        this.pending = this.stroke = undefined;
+        this.reset(true);
+        console.log('[Rongxia] practice resumed');
+        if (openLobby) native.reflection.callStaticMethod(activity, 'openRoom', '()V');
+    }
+
+    private choose(action: Control, bid?: number) {
+        const table = this.live.table;
+        if (!table) return;
+        if (action === 'temp') return this.returnToPractice(false);
+        if (this.live.sending || this.live.offline) return;
+        if (action === 'reset') return this.select(new Set(), this.tip());
+        if (action === 'hint') {
+            const ids = table.game.hint.map(card => this.deck.indexOf(card));
+            if (!ids.length) return this.select(new Set(), '没有更大的牌，可以不出');
+            return this.select(new Set(ids), '已选好，点「出牌」确认', true);
+        }
+        const cards = this.deck.filter((_, i) => this.selected.has(i));
+        if (action === 'play' && !cards.length) return this.reject('请先选牌，也可以点提示');
+        const data = action === 'play' ? { cards } : action === 'bid' ? { bid } : {};
+        const payload = this.live.command(action, data);
+        if (!payload) return;
+        this.sendLive(action, payload);
+    }
+
+    private renderGame(table: TableView, first: boolean, event: LiveEvent | null) {
+        const g = table.game, mine = table.mySeat;
+        this.clock.finish();
+        this.practice.active = this.controls.node.active = false;
+        this.leads.forEach(lead => lead.active = false);
+        this.hud.show(table);
+        this.replayIn = 0;
+        this.busy = false;
+        this.won = g.phase === 'settled';
+        this.captions.opacity = 255;
+        this.message.node.setPosition(0, -20, 0);
+        this.message.string = liveTip(table);
+        this.message.color = tint(this.won ? gold : cream);
+        this.guide.string = this.won ? '本局已结算，回房后可再开一局' : '暂离会保留座位，超时由系统代出';
+        const other = (seat: number, name: Label, status: Label) => {
+            const landlord = g.landlord === seat;
+            const role = g.phase === 'bid' ? g.bids[seat] === null ? '待叫分' :
+                g.bids[seat] === 0 ? '不叫' : g.bids[seat] + ' 分' : landlord ? '地主' : '农民';
+            name.string = player(table, seat);
+            name.color = tint(g.turn === seat ? gold : cream);
+            const score = g.scores[seat];
+            status.string = role + '  ·  ' + (this.won ? (score > 0 ? '+' : '') + score + ' 分' : g.counts[seat] + ' 张');
+            status.color = tint(g.counts[seat] <= 2 || landlord ? gold : '#C6EAD1');
+        };
+        other((mine + 2) % 3, this.leftName, this.opponentCount);
+        other((mine + 1) % 3, this.rightName, this.otherCount);
+        const last = g.events[g.events.length - 1];
+        this.previous.color = tint(g.target?.seat === mine ? gold : cream);
+        this.previous.string = g.target ? player(table, g.target.seat) + '出牌  ·  ' + names[g.target.type] +
+            (last?.action === 'pass' ? '    ' + player(table, last.seat) + '不出' : '') :
+            g.landlord !== null ? player(table, g.turn) + '先出牌' :
+            last?.deal === g.deal ? player(table, last.seat) + (last.bid ? '叫 ' + last.bid + ' 分' : '不叫') : '每人 17 张';
+
+        if (first || !event) {
+            // Reconstruct a single server snapshot on a new deal or missed moves.
+            this.fx.clear();
+            this.flare.clear();
+            this.oldTrick.active = false;
+            this.selected.clear();
+            this.stroke = this.pending = undefined;
+            this.deck = g.hand;
+            this.dealHand();
+            if (!first || g.events.length > 3) this.clock.finish();
+            else this.sound('deal');
+            if (g.target) this.tablePlay(g.target, table, null);
+        } else {
+            if (event.action === 'play' || !g.target) this.removeTrick();
+            if (event.action === 'play' && g.target) this.tablePlay(g.target, table, event);
+            if (event.action === 'pass') this.sound('pass');
+            if (event.seat === mine) {
+                this.selected.clear();
+                this.stroke = undefined;
+                this.deck = g.hand;
+                this.hand = this.deck.map(id => this.pool.get(id)!);
+                this.hand.forEach(({ node, highlight }, slot) => {
+                    highlight.active = false;
+                    const x = node.position.x, y = node.position.y;
+                    const end = home(slot, this.hand.length) - center;
+                    this.clock.play(node, .229, t => {
+                        node.setPosition(mix(x, end, smooth(t)), mix(y, 360 - handY, out(t)), 0);
+                    }, .055);
+                });
+            }
+        }
+        this.count.string = this.selected.size ? '已选 ' + this.selected.size + ' / ' + this.deck.length + ' 张' :
+            '剩余 ' + g.hand.length + ' 张';
+        this.count.color = tint(g.hand.length <= 2 ? gold : cream);
+    }
+
+    private tablePlay(target: Play, table: TableView, event: LiveEvent | null) {
+        const own = target.seat === table.mySeat;
+        const group = target.cards.map((id, i) => {
+            let card = this.pool.get(id);
+            if (!card) {
+                card = this.playingCard(id, i);
+                this.pool.set(id, card);
+            }
+            const node = card.node;
+            node.active = true;
+            node.angle = 0;
+            node.setScale(1, 1, 1);
+            if (!event) {
+                node.parent = this.flightLayer;
+                node.setPosition(tableX(i, target.cards.length) - center, 360 - tableY, 0);
+                card.highlight.active = false;
+                this.face(card, 1);
+            } else if (!own) {
+                const side = target.seat === (table.mySeat + 1) % 3 ? 1 : -1;
+                node.setPosition(side * 470 + (i - target.cards.length / 2) * 4, 98, 0);
+            }
+            return card;
+        });
+        if (!event) return;
+        const type = target.type, pattern = animation(type), hit = impact(pattern, group.length);
+        const alert = event.remaining === 2 ? 'two' : event.remaining === 1 ? 'one' : null;
+        this.fx.play(playSounds(type, target.cards[0], hit, alert, this.clock.reduced), this.voiceOn, !this.muted);
+        const { poses, sourceX } = this.fly(group, pattern);
+        this.clock.play(this.flare, hit + .65, (t, seconds) => {
+            if (t < 1) this.flare.render(pattern, seconds, poses, sourceX);
+            else this.flare.clear();
+        });
+        if (own && !event.auto) native.reflection.callStaticMethod(activity, 'confirmPlay', '()V');
+    }
+
     private select(next: Set<number>, message: string, wave = false) {
         if (this.dealing) this.clock.finish();
         if (next.size !== this.selected.size || wave) {
             this.sound(next.size < this.selected.size ? 'drop' : 'pick');
         }
-        if (this.round >= finish) this.resetAction.string = !next.size && this.lastChoice.length ? '重练' : '重选';
+        if (!this.live.table && this.round >= finish) this.resetAction.string = !next.size && this.lastChoice.length ? '重练' : '重选';
         let order = 0;
         this.hand.forEach(({ node, highlight }, i) => {
             const up = next.has(i);
@@ -602,7 +830,7 @@ export class Table extends Component {
     }
 
     private hit(x: number, y: number) {
-        return this.buttons.find(b => Math.abs(b.x - x) <= b.width / 2 && Math.abs(b.y - y) <= 36);
+        return this.buttons.find(b => b.node.activeInHierarchy && Math.abs(b.x - x) <= b.width / 2 && Math.abs(b.y - y) <= 36);
     }
 
     private down(e: EventTouch) {
@@ -616,7 +844,7 @@ export class Table extends Component {
             return;
         }
         const first = cardAt(x, this.hand.length);
-        if (this.won || this.busy || first < 0 || y < 487 || y > 669) return;
+        if (this.won || this.busy || this.live.sending || first < 0 || y < 487 || y > 669) return;
         this.stroke = { id: e.getID()!, first, before: new Set(this.selected) };
         this.move(e);
     }

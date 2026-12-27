@@ -111,6 +111,8 @@ jobs:
           Expand-Archive cmft.zip -DestinationPath cli/static/tools/cmft -Force
           if (!(Test-Path cli/static/tools/cmft/cmftRelease64.exe)) { throw 'Missing cmft' }
       - name: Export native Android project
+        env:
+          RONGXIA_API_BASE: ${{ vars.RONGXIA_API_BASE }}
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $project = Join-Path $PWD 'table'

@@ -1,0 +1,105 @@
+import type { Combo } from './Practice';
+
+export type LiveAction = 'bid' | 'play' | 'pass' | 'next' | 'leave';
+type Action = LiveAction | 'refresh' | 'enter';
+export type Play = { seat: number, cards: string[], type: Combo };
+export type LiveEvent = {
+    version: number, deal: number, seat: number, action: 'bid' | 'play' | 'pass',
+    remaining: number, auto: boolean, at: number, bid?: number, type?: Combo, cards?: string[],
+};
+export type OnlineGame = {
+    gameId: string, version: number, turn: number, phase: 'bid' | 'play' | 'settled',
+    landlord: number | null, highBid: number, bids: (number | null)[], kitty: string[],
+    hand: string[], hint: string[], counts: number[], target: Play | null, deal: number,
+    serverTime: number, deadline: number, multiplier: number, winner: number | null,
+    spring: 'spring' | 'reverse' | null, scores: number[], events: LiveEvent[],
+};
+export type TableView = {
+    code: string, mySeat: number, seats: { computer: boolean, username: string | null }[],
+    game: OnlineGame,
+};
+export type Reply = { action: Action, table?: TableView, error?: string, done?: boolean };
+
+export function player(table: TableView, seat: number) {
+    if (seat === table.mySeat) return '我';
+    const profile = table.seats[seat];
+    if (profile.computer) return seat === (table.mySeat + 1) % 3 ? '白团' : '阿橘';
+    const name = Array.from(profile.username || '好友');
+    return name.length > 7 ? name.slice(0, 6).join('') + '…' : name.join('');
+}
+
+export function liveTip(table: TableView) {
+    const g = table.game;
+    if (g.phase === 'settled') {
+        const score = g.scores[table.mySeat];
+        const spring = g.spring === 'spring' ? '  ·  春天' : g.spring === 'reverse' ? '  ·  反春' : '';
+        return (g.winner === g.landlord ? '地主胜' : '农民胜') + spring + '  ·  本局 ' +
+            (score > 0 ? '+' : '') + score + ' 分';
+    }
+    if (g.turn !== table.mySeat) return '等待' + player(table, g.turn) + (g.phase === 'bid' ? '叫分' : '出牌');
+    if (g.phase === 'bid') return g.highBid ? '当前最高 ' + g.highBid + ' 分，请叫更高分或不叫' : '轮到你叫分，叫 3 分直接当地主';
+    return g.target ? g.hint.length ? '轮到你了，试试压过上家' : '没有更大的牌，可点「不出」' : '由你领出这一轮';
+}
+
+export function liveError(code: string) {
+    const messages: Record<string, string> = {
+        INVALID_BID: '请叫更高分或不叫', INVALID_COMBO: '这组牌不成牌型，请重选',
+        NOT_YOUR_TURN: '还没轮到你，正在同步', STALE_GAME: '牌局已更新，正在同步',
+        CANNOT_BEAT: '请出同牌型更大的牌，或用炸弹', CANNOT_PASS: '轮到你领出，不能不出',
+        CARDS_NOT_OWNED: '手牌有变化，正在同步', INVALID_CARDS: '请重新选牌',
+        TURN_EXPIRED: '本轮超时，正在同步', GAME_OVER: '这局已结束，正在同步',
+        NETWORK_ERROR: '连接中断，正在自动重连…',
+    };
+    return messages[code] ?? '操作未完成，正在同步牌桌';
+}
+
+// Update the clock on every reply, but apply a move only once. Reconnecting
+// into an existing trick restores the cards without replaying old voice clips.
+export class LiveSession {
+    table?: TableView;
+    sending = false;
+    refreshing = false;
+    offline = false;
+    nextRefresh = 0;
+    private due = 0;
+
+    accept(table: TableView, now: number) {
+        const g = table.game;
+        const prev = this.table?.game;
+        const newGame = !prev || g.gameId !== prev.gameId;
+        if (!newGame && g.version < prev.version) return null;
+        this.due = now + Math.max(0, g.deadline - g.serverTime);
+        this.nextRefresh = now + (g.turn === table.mySeat ? 900 : 350);
+        const recovered = this.offline;
+        this.offline = false;
+        this.table = table;
+        if (!newGame && prev.version === g.version) return recovered ? { recovered } : null;
+        const deal = newGame || prev.deal !== g.deal;
+        const last = g.events[g.events.length - 1];
+        const event = !deal && !recovered && last && last.version === g.version &&
+            prev.version + 1 === g.version && last.deal === g.deal && g.serverTime - last.at < 1800 ? last : null;
+        return { deal, event, recovered, previous: prev };
+    }
+
+    seconds(now: number) { return Math.max(0, Math.ceil((this.due - now) / 1000)); }
+
+    shouldRefresh(now: number) {
+        return !!this.table && !this.refreshing && !this.sending && now >= this.nextRefresh &&
+            (this.table.game.phase !== 'settled' || this.offline);
+    }
+
+    command(action: LiveAction, data: { bid?: number, cards?: string[] } = {}) {
+        if (!this.table || this.sending || this.offline) return null;
+        const { mySeat, game: g } = this.table;
+        if (action === 'next' && g.phase !== 'settled') return null;
+        if (action !== 'next' && action !== 'leave') {
+            if (g.turn !== mySeat || (action === 'bid') !== (g.phase === 'bid')) return null;
+            if (action === 'bid' && (!Number.isInteger(data.bid) ||
+                (data.bid !== 0 && !(data.bid! > g.highBid && data.bid! <= 3)))) return null;
+            if (action === 'pass' && !g.target) return null;
+            if (action === 'play' && !data.cards?.length) return null;
+        }
+        this.sending = true;
+        return JSON.stringify({ gameId: g.gameId, version: g.version, ...data });
+    }
+}

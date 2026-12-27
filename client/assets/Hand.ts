@@ -1,4 +1,4 @@
-// Offline input drill. A live room must ask the Go server to adjudicate every play.
+// Offline input drill. In a live room the server adjudicates every play.
 export const cards = [
     '2S', '2H', 'AC', 'KS', 'KH', 'KC', 'KD', 'QS', 'QC', 'JD',
     '10H', '9C', '8D', '7H', '6S', '5D', '4S', '4H', '3C', '3D',

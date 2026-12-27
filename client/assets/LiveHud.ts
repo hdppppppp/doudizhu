@@ -1,0 +1,115 @@
+import { Color, Label, Node, UIOpacity } from 'cc';
+import { player } from './Live';
+import type { LiveAction, TableView } from './Live';
+
+const cream = '#FFF1C6', gold = '#FFCE67', mint = '#9DEBD1';
+type Draw = {
+    text: (str: string, x: number, y: number, size: number, ink: string) => Label,
+    box: (x: number, y: number, w: number, h: number, r: number, fill: string, edge: string) => Node,
+    card: (parent: Node, id: string, x: number) => void,
+    button: (x: number, y: number, width: number, title: string, fill: string, edge: string, color: string,
+        run: () => void) => Label,
+};
+export type Control = LiveAction | 'temp' | 'reset' | 'hint';
+
+// Keep a single set of controls for every hand. The overlay only changes
+// labels on a new move, or once per second for the deadline.
+export class LiveHud {
+    readonly root: Node;
+    private room: Label;
+    private score: Label;
+    private turn: Label;
+    private timer: Label;
+    private role: Label;
+    private leave: Label;
+    private summary: Label;
+    private status: Label;
+    private choices: Label[];
+    private buttons: UIOpacity[];
+    private next: Label;
+    private kitty: Node;
+    private kittyKey = '';
+    private draw: Draw;
+    private leaveUntil = 0;
+    private lastSecond = -1;
+
+    constructor(root: Node, draw: Draw, run: (action: Control, bid?: number) => void) {
+        this.root = root;
+        this.draw = draw;
+        root.active = false;
+        draw.box(158, 50, 248, 54, 24, '#123633', '#88B79D');
+        this.room = draw.text('', 158, 49, 24, cream);
+        this.score = draw.text('', 421, 49, 23, gold);
+        draw.box(693, 50, 316, 54, 24, '#123633', '#88B79D');
+        this.turn = draw.text('', 665, 49, 22, cream);
+        this.timer = draw.text('', 808, 49, 25, gold);
+        draw.button(952, 51, 140, '暂离', '#123633', '#D5B47C', cream, () => run('temp'));
+        this.leave = draw.button(1133, 51, 166, '离开房间', '#123633', '#D5B47C', cream, () => {
+            if (Date.now() < this.leaveUntil) run('leave');
+            else {
+                this.leaveUntil = Date.now() + 3500;
+                this.leave.string = '确认离开';
+            }
+        });
+        this.kitty = draw.box(640, 166, 422, 62, 11, '#103E37', '#ECB669');
+        draw.text('底牌', 497, 165, 21, cream);
+        this.status = draw.text('', 781, 165, 21, gold);
+        this.summary = draw.text('', 640, 297, 37, gold);
+        draw.box(86, 690, 104, 35, 11, '#FFD375', '#FFF0AA');
+        this.role = draw.text('', 86, 690, 18, '#743805');
+        const actions: Control[] = ['pass', 'reset', 'hint', 'play'];
+        this.choices = actions.map((action, i) => draw.button(319 + 214 * i, 444, 191, '',
+            i === 3 ? '#FFCE5B' : i === 2 ? mint : '#19564D',
+            i === 3 ? '#FFF3A7' : i === 2 ? '#DAFFEB' : '#9EC1A8',
+            i === 3 ? '#733413' : i === 2 ? '#105041' : cream, () => {
+                if (this.buttons[i].opacity === 255) run(this.bidding ? 'bid' : action, i);
+            }));
+        this.buttons = this.choices.map(label => label.node.parent!.addComponent(UIOpacity));
+        this.next = draw.button(640, 444, 270, '返回好友房', '#FFCE5B', '#FFF3A7', '#733413', () => run('next'));
+    }
+
+    private bidding = false;
+
+    show(table: TableView) {
+        const g = table.game, bidding = g.phase === 'bid', settled = g.phase === 'settled';
+        const mine = g.turn === table.mySeat;
+        this.root.active = true;
+        this.bidding = bidding;
+        this.room.string = '好友房  ·  ' + table.code;
+        this.score.string = bidding ? '最高叫分  ' + g.highBid : '底分 ' + g.highBid + '  ·  ' + g.multiplier + ' 倍';
+        this.turn.string = settled ? '本局结束' : mine ? bidding ? '请叫分' : '请出牌' : player(table, g.turn) + '  思考中';
+        this.turn.color = new Color().fromHEX(mine ? mint : cream);
+        this.timer.node.active = !settled;
+        this.role.string = bidding ? '我  待定' : g.landlord === table.mySeat ? '我  地主' : '我  农民';
+        this.status.string = bidding ? '待揭晓' : g.landlord === table.mySeat ? '我叫地主' : '已揭晓';
+        const key = bidding ? 'hidden' : g.kitty.join('/');
+        if (this.kittyKey !== key) {
+            this.kittyKey = key;
+            for (const child of [...this.kitty.children]) child.destroy();
+            for (let i = 0; i < 3; ++i) this.draw.card(this.kitty, bidding ? '' : g.kitty[i], 575 + i * 48);
+        }
+        this.summary.string = bidding ? (g.deal > 1 ? '重新发牌  ·  第 ' + g.deal + ' 轮' : '叫地主') : '';
+        this.choices.forEach((label, i) => {
+            label.node.parent!.active = !settled;
+            label.string = bidding ? (i ? i + ' 分' : '不叫') : ['不出', '重选', '提示', '出牌'][i];
+            const enabled = bidding ? mine && (i === 0 || i > g.highBid) :
+                i === 1 || (mine && (i !== 0 || !!g.target));
+            this.buttons[i].opacity = enabled ? 255 : 105;
+        });
+        this.next.node.parent!.active = settled;
+    }
+
+    tick(seconds: number) {
+        if (this.lastSecond !== seconds) {
+            this.lastSecond = seconds;
+            this.timer.string = String(seconds);
+            this.timer.color = new Color().fromHEX(seconds < 4 ? '#FF997B' : gold);
+        }
+        if (this.leaveUntil && Date.now() >= this.leaveUntil) this.cancelLeave();
+    }
+
+    cancelLeave() {
+        this.leaveUntil = 0;
+        this.leave.string = '离开房间';
+    }
+}
