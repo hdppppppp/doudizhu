@@ -33,6 +33,20 @@ jobs:
           node-version: 22.17.0
       - name: Check selection and the three practice puzzles
         run: node --experimental-strip-types --test android/hand.test.mjs
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: backend/go.mod
+          cache: true
+          cache-dependency-path: |
+            backend/go.mod
+            backend/go.sum
+      - name: Build this commit's Go room server for loopback integration
+        working-directory: backend
+        env:
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p "$(go env GOMODCACHE)"
+          go build -trimpath -ldflags="-s -w" -o ../room-server .
       - name: Locate the x86_64 build
         id: source
         env:
@@ -61,7 +75,7 @@ jobs:
           (cd apk && sha256sum --check SHA256SUMS)
           sudo chown "$USER" /dev/kvm
           test -w /dev/kvm
-      - name: Install APK and drive the original card exercises
+      - name: Check card exercises and connect a real Android guest to Go
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 34

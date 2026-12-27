@@ -3,6 +3,7 @@ from pathlib import Path
 import struct
 import subprocess
 import time
+from rooms import check_room
 
 package = "io.github.hdppppppp.doudizhu"
 activity = "com.cocos.game.RongxiaActivity"
@@ -90,6 +91,9 @@ try:
     screen("05-resume")
     (out / "memory.txt").write_text(adb("shell", "dumpsys", "meminfo", package))
     print("Passed all exercises, Kotlin bridge and background/foreground smoke test.")
+    singles = logs().count("[Rongxia] selected 1")
+    check_room(adb, tap, screen, wait_for)
+    assert logs().count("[Rongxia] selected 1") > singles, "Did not return to playable table"
 finally:
     log = logs()
     relevant = ("Rongxia", "Cocos", "cocos", "AndroidRuntime", "Fatal signal", "JS: ", "libEGL", "JSB")
