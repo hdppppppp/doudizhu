@@ -8,7 +8,6 @@ on:
 
 permissions:
   contents: read
-  actions: read
 
 env:
   NODE_OPTIONS: --max-old-space-size=8192
@@ -164,6 +163,7 @@ jobs:
           if (!($info -match "package: name='io.github.hdppppppp.doudizhu'")) { throw 'Wrong application ID' }
           if (!($info -match "launchable-activity: name='com.cocos.game.RongxiaActivity'")) { throw 'Wrong launcher' }
           python ci/native-cache.py inspect $apk.FullName
+          python android/check-package.py $apk.FullName
           New-Item -Type Directory out | Out-Null
           $file = "rongxia-$env:ABI-debug.apk"
           Copy-Item $apk.FullName "out/$file"
@@ -192,7 +192,4 @@ jobs:
           retention-days: 14
 
   check:
-    needs: android
     uses: ./.github/workflows/smoke.yml
-    with:
-      build: ${{ format('{0}', github.run_id) }}

@@ -32,18 +32,21 @@ function rank(card: string): number {
     return ['3','4','5','6','7','8','9','10','J','Q','K','A','2'].indexOf(card.slice(0, -1));
 }
 
-export function check(selected: ReadonlySet<number>, index: number): { ok: boolean, message: string } {
+export type Pattern = 'straight' | 'pair' | 'bomb';
+type Result = { ok: true, pattern: Pattern, message: string } | { ok: false, message: string };
+
+export function check(selected: ReadonlySet<number>, index: number): Result {
     const lead = exercises[index].lead;
     const values = Array.from(selected, i => rank(cards[i])).sort((a, b) => b - a);
     if (values.length === 4 && values.every(v => v === values[0])) {
-        return { ok: true, message: '炸弹！这手牌能压住对方' };
+        return { ok: true, pattern: 'bomb', message: '四张同点，炸弹压过对方' };
     }
     if (lead.length === 2 && values.length === 2 && values[0] === values[1] && values[0] > rank(lead[0])) {
-        return { ok: true, message: '对子更大，出牌成功' };
+        return { ok: true, pattern: 'pair', message: '对子更大，出牌成功' };
     }
     if (lead.length === 5 && values.length === 5 && values[0] > rank(lead[0])
         && values[0] < rank('2S') && values.every((v, i) => v === values[0] - i)) {
-        return { ok: true, message: '顺子更大，出牌成功' };
+        return { ok: true, pattern: 'straight', message: '顺子更大，出牌成功' };
     }
     if (values.length === 0) return { ok: false, message: '请先选牌，也可以点提示' };
     return { ok: false, message: exercises[index].tip };

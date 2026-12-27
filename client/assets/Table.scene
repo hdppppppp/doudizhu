@@ -178,6 +178,10 @@
     "terrace": {
       "__uuid__": "f36ac26e-fd15-4f04-bd41-80d848bdce2c@f9941",
       "__expectedType__": "cc.SpriteFrame"
+    },
+    "flareAtlas": {
+      "__uuid__": "0dd0c97a-64f0-4905-a1dc-f7b1c89a3fa2@f9941",
+      "__expectedType__": "cc.SpriteFrame"
     }
   }
 ]

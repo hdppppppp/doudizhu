@@ -1,7 +1,10 @@
 package com.cocos.game
 
+import android.animation.ValueAnimator
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import android.util.Log
 import android.view.HapticFeedbackConstants
 import java.lang.ref.WeakReference
@@ -20,6 +23,13 @@ class RongxiaActivity : AppActivity() {
 
     companion object {
         @Volatile private var current = WeakReference<RongxiaActivity>(null)
+
+        @JvmStatic fun animationsEnabled(): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return ValueAnimator.areAnimatorsEnabled()
+            val activity = current.get() ?: return true
+            return Settings.Global.getFloat(activity.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }
 
         @JvmStatic fun openRoom() {
             val activity = current.get() ?: return
