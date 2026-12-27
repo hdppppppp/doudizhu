@@ -31,8 +31,7 @@ internal data class WaitingRoom(
 
 internal class RoomError(val reason: String) : IOException(reason)
 
-// The prototype only contacts a server on the device loopback interface. In CI
-// adb reverse forwards that port to the Go process on the same private runner.
+// For local tests, adb reverse forwards device loopback to Go on the same PC.
 internal object RoomApi {
     val worker = Executors.newSingleThreadExecutor()
     @Volatile var current: WaitingRoom? = null

@@ -5,4 +5,5 @@
 *.webp binary
 *.zip binary
 *.ogg binary
+*.wav binary
 *.ttf binary

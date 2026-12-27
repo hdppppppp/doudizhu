@@ -182,6 +182,10 @@
     "flareAtlas": {
       "__uuid__": "0dd0c97a-64f0-4905-a1dc-f7b1c89a3fa2@f9941",
       "__expectedType__": "cc.SpriteFrame"
+    },
+    "burstAtlas": {
+      "__uuid__": "21a89be1-98e0-44de-8fe1-1ef27895b337@f9941",
+      "__expectedType__": "cc.SpriteFrame"
     }
   }
 ]

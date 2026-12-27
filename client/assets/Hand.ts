@@ -10,10 +10,12 @@ export const exercises = [
 ];
 export const cardWidth = 94;
 export const gap = 53;
-export const start = (1280 - (cards.length - 1) * gap - cardWidth) / 2;
+export const handStart = (count: number) => (1280 - (count - 1) * gap - cardWidth) / 2;
+export const start = handStart(cards.length);
 
-export function cardAt(x: number): number {
-    const last = cards.length - 1;
+export function cardAt(x: number, count = cards.length): number {
+    const last = count - 1, start = handStart(count);
+    if (!count) return -1;
     if (x < start || x >= start + last * gap + cardWidth) return -1;
     return Math.min(last, Math.floor((x - start) / gap));
 }

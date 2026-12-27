@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cards, check, exercises, gap, start, cardWidth } from '../client/assets/Hand.ts';
-import { center, flight, handX, handY, impact, MotionClock, pose, stagger, tableX, tableY, travel } from '../client/assets/Motion.ts';
+import { center, flight, handX, handY, impact, MotionClock, pose, projectile, stagger, tableX, tableY, travel } from '../client/assets/Motion.ts';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, a + ' != ' + b);
 
@@ -45,7 +45,7 @@ for (const [round, exercise] of exercises.entries()) {
         }
       }
     }
-    assert.ok(impact(pattern, n) >= travel[pattern] && impact(pattern, n) < .4);
+    assert.ok(impact(pattern, n) >= travel[pattern] && impact(pattern, n) < (pattern === 'bomb' ? .75 : .4));
     close(tableX(0, n) + tableX(n - 1, n), center * 2);
   });
 
@@ -57,6 +57,28 @@ for (const [round, exercise] of exercises.entries()) {
     close(xs[0] + xs.at(-1), center * 2);
   });
 }
+
+test('bomb and rocket reach the announced impact point, including off-center throws', () => {
+  for (const rocket of [false, true]) for (const x of [148, 384, 640, 785, 1138]) {
+    const p = pose();
+    const hit = impact(rocket ? 'rocket' : 'bomb', 2);
+    projectile(p, x, .101, rocket);
+    close(p.x, x);
+    close(p.y, handY - 60);
+    let highest = p.y;
+    for (let time = .101; time < hit; time += .001) {
+      projectile(p, x, time, rocket);
+      highest = Math.min(highest, p.y);
+      assert.ok(p.y - 77 * p.scale > 197);
+      assert.ok(p.x > 80 && p.x < 1200);
+    }
+    assert.ok(highest < tableY);
+    projectile(p, x, hit, rocket);
+    close(p.x, center);
+    close(p.y, tableY);
+    close(p.face, 0);
+  }
+});
 
 test('retarget, interrupt, replay, skip delayed tracks and drop stale results', () => {
   const clock = new MotionClock(), card = {}, second = {};
