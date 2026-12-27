@@ -35,7 +35,11 @@ export class AppModule {}
 class ApiFilter implements ExceptionFilter {
   catch(exception: unknown, host: ArgumentsHost) {
     const response = host.switchToHttp().getResponse<Response>();
-    const status = exception instanceof HttpException ? exception.getStatus() : 500;
+    // Express body-parser can reject a request before Nest handles the route.
+    const parserError = exception instanceof Error && 'type' in exception ? exception.type : null;
+    const status = exception instanceof HttpException ? exception.getStatus() :
+      parserError === 'entity.too.large' ? 413 :
+        parserError === 'encoding.unsupported' || parserError === 'charset.unsupported' ? 415 : 500;
     const body = exception instanceof HttpException ? exception.getResponse() : null;
     const code = typeof body === 'object' && body && 'error' in body ? body.error : null;
     const fallback = status === 404 ? 'NOT_FOUND' : status === 413 ? 'BODY_TOO_LARGE' :

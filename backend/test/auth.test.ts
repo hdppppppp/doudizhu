@@ -81,6 +81,20 @@ test('reject invalid credentials before account creation', async () => {
   }
 });
 
+test('malformed or oversize requests are client errors and never echo request bodies', async () => {
+  for (const [body, status, error] of [
+    ['{"password":', 400, 'BAD_REQUEST'],
+    [JSON.stringify({ password: 'x'.repeat(8192) }), 413, 'BODY_TOO_LARGE'],
+  ] as const) {
+    const response = await fetch(`${await app.getUrl()}/v1/auth/register`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+    });
+    assert.equal(response.headers.get('cache-control'), 'no-store');
+    assert.equal(response.status, status);
+    assert.deepEqual(await response.json(), { error });
+  }
+});
+
 test('register, restore after restart, sign in again and revoke only the current session', async () => {
   const input = account();
   const first = issued(await call('register', { ...input, username: ' ' + input.username + ' ' }), 201);
