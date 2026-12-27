@@ -1,8 +1,12 @@
 """Run against the one existing, running instance named exactly MuMu安卓设备.
 
 Run from the repository root on Windows with the CI artifacts under out/.
+Use --cards-only to test the default, audible drill without a backend.
+Otherwise build backend/dist and set DATABASE_URL to a dedicated PostgreSQL test database.
+Add --recovery to cold-restart the test package and restart the test backend mid-deal.
 This script never creates, clones, starts, or reconfigures an emulator.
 """
+import argparse
 import hashlib
 import json
 import os
@@ -11,7 +15,6 @@ import re
 import struct
 import subprocess
 import time
-import zipfile
 
 from rooms import check_room
 
@@ -20,7 +23,7 @@ activity = "com.cocos.game.RongxiaActivity"
 name = "MuMu安卓设备"
 mumu = Path(os.environ.get("MUMU_HOME", r"C:\Program Files\Netease\MuMu\nx_main"))
 out = Path("out/mumu")
-out.mkdir(exist_ok=True)
+out.mkdir(parents=True, exist_ok=True)
 
 
 def device():
@@ -59,9 +62,22 @@ def foreground():
             raise RuntimeError("Rongxia is not in the foreground. Stopping before input.")
 
 
+def before_launch():
+    """Installing may return the device to the launcher. Never cover another app."""
+    home = adb("shell", "cmd", "package", "resolve-activity", "--brief", "-a",
+               "android.intent.action.MAIN", "-c", "android.intent.category.HOME").splitlines()[-1].split("/")[0]
+    window = adb("shell", "dumpsys", "window")
+    current = next((line for line in window.splitlines() if "mCurrentFocus=" in line), "")
+    if package + "/" not in current and not (home and home + "/" in current):
+        raise RuntimeError("Another screen is active. Stopping before installation or launch.")
+
+
 def screen(label):
     foreground()
     data = adb("exec-out", "screencap", "-p", binary=True)
+    foreground()
+    if data[:8] != b"\x89PNG\r\n\x1a\n":
+        raise RuntimeError("No valid game frame")
     (out / (label + ".png")).write_bytes(data)
     return struct.unpack(">II", data[16:24])
 
@@ -97,7 +113,91 @@ def tap(x, y):
     tap_pixels(*point(x, y))
 
 
+def table_tap(x, y):
+    if not re.search(r"mCurrentFocus=.*" + re.escape(package + "/" + activity),
+                     adb("shell", "dumpsys", "window")):
+        raise RuntimeError("Cocos table no longer in front. Stopping.")
+    tap(x, y)
+
+
+def save_events(label):
+    events = [line for line in logs().splitlines() if any(t in line for t in (
+        "Rongxia", "FATAL EXCEPTION", "Fatal signal", "E/Cocos", "AndroidRuntime"))]
+    (out / (label + ".log")).write_text("\n".join(events), encoding="utf-8")
+
+
+def restart_app(label):
+    global pid
+    foreground()
+    before = pid
+    save_events(label)
+    foreground()
+    adb("shell", "am", "start", "-S", "-W", "-n", package + "/" + activity)
+    pid = adb("shell", "pidof", package)
+    assert pid.isdigit() and pid != before, "Cold restart did not replace the app process"
+    wait_for("Kotlin activity ready", 30)
+    wait_for("[Rongxia] ready 20", 60)
+    time.sleep(1)
+    foreground()
+
+
+def play_live(interrupt_service=None):
+    """Accept server hints on our turn, then return from settlement to the lobby."""
+    pattern = re.compile(r"\[Rongxia\] live (bid|play|settled) v(\d+) (mine|wait) hint (\d+) hand (\d+) x(\d+)")
+    acted = set()
+    first_play = None
+    deadline = time.monotonic() + 300
+    while time.monotonic() < deadline:
+        foreground()
+        log = logs()
+        if "FATAL EXCEPTION" in log or "Fatal signal" in log:
+            raise AssertionError("App crashed on the live table")
+        current = log.rsplit("[Rongxia] practice resumed", 1)[-1]
+        moves = pattern.findall(current)
+        if not moves:
+            time.sleep(.3)
+            continue
+        phase, version, turn, hint, count, multiplier = moves[-1]
+        if phase == "settled":
+            time.sleep(1.4)
+            screen("11-settlement")
+            assert first_play and int(version) > first_play, "No hand played on the phone"
+            assert "Kotlin confirmPlay" in current[current.index("[Rongxia] live "):]
+            assert interrupt_service is None, "Did not verify the service restart"
+            versions = [int(move[1]) for move in moves]
+            assert versions == sorted(set(versions)), "Replayed an old snapshot"
+            print(f"Live table settled at v{version}, multiplier {multiplier}, {len(acted)} phone actions.",
+                  flush=True)
+            table_tap(640, 444)
+            return
+        if turn == "wait" or version in acted:
+            time.sleep(.25)
+            continue
+        if phase == "play" and interrupt_service is not None:
+            interrupt_service()
+            interrupt_service = None
+            continue
+        acted.add(version)
+        if phase == "bid":
+            table_tap(961, 444)  # Bid three.
+        elif int(hint):
+            table_tap(747, 444)
+            if not first_play:
+                first_play = int(version)
+                screen("10-hint")
+            table_tap(961, 444)
+        else:
+            table_tap(319, 444)
+    raise AssertionError("The live game did not settle in time")
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--cards-only", action="store_true")
+    parser.add_argument("--recovery", action="store_true")
+    args = parser.parse_args()
+    if args.recovery and args.cards_only:
+        parser.error("--recovery needs a database and the online test")
     target = device()
     print("Using", name, target, flush=True)
     subprocess.run([mumu / "adb.exe", "connect", target[2]], check=True, timeout=15)
@@ -105,12 +205,15 @@ if __name__ == "__main__":
     if arch not in ("x86_64", "arm64-v8a"):
         raise RuntimeError("Unsupported device architecture")
     apk = checked_file(Path(f"out/rongxia-{arch}/rongxia-{arch}-debug.apk"))
-    server = checked_file(Path("out/rongxia-go-server/rongxia-windows-amd64.zip"))
-    with zipfile.ZipFile(server) as archive:
-        executable = out / "rongxia.exe"
-        executable.write_bytes(archive.read("rongxia.exe"))
+    if not args.cards_only and (not os.environ.get("DATABASE_URL") or not Path("backend/dist/main.js").is_file()):
+        raise RuntimeError("Build backend/dist and set DATABASE_URL for an isolated PostgreSQL test database.")
     # Never uninstall an existing copy or clear its storage to resolve a signature mismatch.
-    print(adb("install", "-r", apk))
+    before_launch()
+    installed = adb("install", "-r", apk)
+    print(installed)
+    if "Success" not in installed:
+        raise RuntimeError("Install failed, leaving the existing package untouched.")
+    before_launch()
     result = adb("shell", "am", "start", "-W", "-n", package + "/" + activity)
     print(result, flush=True)
     (out / "launch.txt").write_text(result, encoding="utf-8")
@@ -120,6 +223,8 @@ if __name__ == "__main__":
     try:
         wait_for("Kotlin activity ready", 30)
         wait_for("[Rongxia] ready 20", 60)
+        wait_for("SFX loaded 74")
+        wait_for("SFX play vo_cpu_straight")
         time.sleep(1)
         width, height = screen("01-table")
         assert width > height
@@ -137,24 +242,51 @@ if __name__ == "__main__":
         wait_for("[Rongxia] hint 5")
         tap(863, 444)
         wait_for("[Rongxia] passed 1")
+        wait_for("SFX play vo_straight")
         wait_for("Kotlin confirmPlay")
         screen("03-play")
         for number, count in [(2, 2), (3, 4)]:
             tap(863, 444)
+            wait_for(f"[Rongxia] exercise {number} hand 20")
             tap(630, 444)
             wait_for(f"[Rongxia] hint {count}")
             tap(863, 444)
             wait_for(f"[Rongxia] passed {number}")
+            wait_for("SFX play vo_pair_2" if number == 2 else "SFX play vo_bomb")
+        time.sleep(.6)
         screen("04-bomb")
         tap(863, 444)
-        singles = logs().count("[Rongxia] selected 1")
-        check_room(adb, tap, tap_pixels, screen, wait_for, foreground, executable)
-        assert logs().count("[Rongxia] selected 1") > singles, "Did not resume the Cocos table"
-        tap(410, 444)
+        wait_for("[Rongxia] exercise 4 hand 6")
+        for combo, left in [("bomb", 2), ("single", 1), ("single", 0)]:
+            tap(630, 444)
+            tap(863, 444)
+            wait_for(f"[Rongxia] passed 4 {combo} remaining {left}")
+            if left:
+                wait_for(f"SFX play vo_left_{left}")
+                time.sleep(1.4)
+            screen("04-remaining-" + str(left))
+        tap(863, 444)
+        wait_for("[Rongxia] exercise 5 hand 20")
+        tap(630, 444)
+        tap(863, 444)
+        wait_for("[Rongxia] passed 5 rocket remaining 18")
+        time.sleep(.85)
+        screen("04-rocket")
+        calls = re.findall(r"SFX play (vo_\w+)", logs())
+        assert calls == [
+            "vo_cpu_straight", "vo_straight", "vo_cpu_pair_a", "vo_pair_2",
+            "vo_cpu_pair_2", "vo_bomb", "vo_cpu_pair_2", "vo_bomb", "vo_left_2",
+            "vo_single_a", "vo_left_1", "vo_single_2", "vo_rocket",
+        ], calls
+        tap(398, 51)  # Free play -> first exercise.
+        print("Five exercises, rank calls and exactly two low-card voice alerts passed.")
+        if not args.cards_only:
+            check_room(adb, table_tap, tap_pixels, screen, wait_for, foreground, play_live,
+                       restart_app if args.recovery else None)
+            if not args.recovery:
+                wait_for("[Rongxia] practice resumed")
+            print("Native room and Android, NestJS and PostgreSQL integration passed.")
         (out / "memory.txt").write_text(adb("shell", "dumpsys", "meminfo", package), encoding="utf-8")
-        print("Passed exercises, native room and Android-to-Go integration.")
     finally:
-        events = [line for line in logs().splitlines() if any(t in line for t in (
-            "Rongxia", "FATAL EXCEPTION", "Fatal signal", "E/Cocos", "AndroidRuntime"))]
-        (out / "app.log").write_text("\n".join(events), encoding="utf-8")
+        save_events("app")
         screen("final")
