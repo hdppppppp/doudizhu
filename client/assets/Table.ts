@@ -23,6 +23,7 @@ export class Table extends Component {
     private opponentCount!: Label;
     private message!: Label;
     private action!: Label;
+    private hintAction!: Label;
     private count!: Label;
     private hand: Node[] = [];
     private selected = new Set<number>();
@@ -58,7 +59,7 @@ export class Table extends Component {
         this.trick = this.layer(this.board, 'Trick', 0, 0, 1280, 720);
         this.message = this.text(this.board, '', center, 380, 22, cream);
         this.button(410, 444, 192, '重选', '#19564D', '#9EC1A8', cream, () => this.reset());
-        this.button(630, 444, 192, '提示', '#9DEBD1', '#DAFFEB', '#105041', () => this.hint());
+        this.hintAction = this.button(630, 444, 192, '提示', '#9DEBD1', '#DAFFEB', '#105041', () => this.hint());
         this.action = this.button(863, 444, 218, '出牌', '#FFCE5B', '#FFF3A7', '#733413', () => this.play());
         this.hand = cards.map((c, i) => this.card(this.board, c, start + cardWidth / 2 + gap * i, handY, cardWidth, 154));
         this.badge(86, 690, 104, 35, '#FFD375', '#FFF0AA', '我  地主', 18, '#743805');
@@ -110,18 +111,22 @@ export class Table extends Component {
 
     private box(parent: Node, x: number, y: number, w: number, h: number, radius: number, fill: string, edge: string) {
         const box = this.layer(parent, 'Panel', x - 640, 360 - y, w, h);
-        const g = box.addComponent(Graphics);
+        this.paint(box.addComponent(Graphics), w, h, radius, fill, edge);
+        return box;
+    }
+
+    private paint(g: Graphics, w: number, h: number, radius: number, fill: string, edge: string, width = 2) {
+        g.clear();
         g.fillColor = new Color(0, 15, 19, 76);
         g.roundRect(-w/2, -h/2 - 5, w, h, radius);
         g.fill();
         g.fillColor = tint(fill);
         g.roundRect(-w/2, -h/2, w, h, radius);
         g.fill();
-        g.lineWidth = 2;
+        g.lineWidth = width;
         g.strokeColor = tint(edge);
         g.roundRect(-w/2, -h/2, w, h, radius);
         g.stroke();
-        return box;
     }
 
     private badge(x: number, y: number, w: number, h: number, fill: string, edge: string, title: string, size: number, color: string) {
@@ -158,6 +163,7 @@ export class Table extends Component {
         this.previous.string = '阿橘出牌';
         this.opponentCount.string = '电脑  ·  ' + (17 - current.lead.length) + ' 张';
         this.action.string = '出牌';
+        this.hintAction.string = '提示';
         this.showTrick(current.lead);
         this.select(new Set(), current.tip);
     }
@@ -168,7 +174,7 @@ export class Table extends Component {
     }
 
     private hint() {
-        if (this.won) return;
+        if (this.won) this.reset();
         this.select(new Set(exercises[this.round].hint), '已选好一手牌，点「出牌」试试');
         console.log('[Rongxia] hint ' + this.selected.size);
     }
@@ -182,6 +188,7 @@ export class Table extends Component {
         this.showTrick(Array.from(this.selected).sort((a,b) => a-b).map(i => cards[i]));
         this.previous.string = '我的出牌';
         this.action.string = '下一题';
+        this.hintAction.string = '看提示';
         if (sys.isNative && sys.os === sys.OS.ANDROID) {
             native.reflection.callStaticMethod('com/cocos/game/RongxiaActivity', 'confirmPlay', '()V');
         }
@@ -192,7 +199,8 @@ export class Table extends Component {
         this.hand.forEach((card, i) => {
             if (this.selected.has(i) === next.has(i)) return;
             const up = next.has(i);
-            card.getComponent(Graphics)!.color = up ? tint('#FFDF8C') : tint('#FFFFFF');
+            this.paint(card.getComponent(Graphics)!, cardWidth, 154, 10,
+                up ? '#FFEDBD' : '#FFFDF6', up ? '#FFB93A' : '#E3DAC3', up ? 5 : 2);
             Tween.stopAllByTarget(card);
             tween(card).to(.09, { position: pos(start + cardWidth / 2 + gap * i, handY - (up ? 24 : 0)) }, { easing: 'quadOut' }).start();
         });

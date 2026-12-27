@@ -95,6 +95,22 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           node ../ci/restore-links.mjs
           node -p "require.resolve('@cocos/asset-db')"
+      - name: Restore the Cocos HDR importer archive
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cmft.zip
+          key: cmft-win-20230323-56b7d214
+      - name: Verify and install the importer for the built-in skybox
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path cmft.zip)) {
+            Invoke-WebRequest 'https://download.cocos.com/CocosSDK/tools/cmft_win32_x64-20230323.zip' -OutFile cmft.zip -MaximumRetryCount 2
+          }
+          if ((Get-FileHash cmft.zip).Hash -ne '56B7D214A43838793BE6C89EF1336C23CB15E67E50B47B3B6B8EA713AA3DB502') {
+            throw 'Unexpected cmft archive digest'
+          }
+          Expand-Archive cmft.zip -DestinationPath cli/static/tools/cmft -Force
+          if (!(Test-Path cli/static/tools/cmft/cmftRelease64.exe)) { throw 'Missing cmft' }
       - name: Export native Android project
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
