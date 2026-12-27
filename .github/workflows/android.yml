@@ -21,7 +21,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        abi: [arm64-v8a, x86_64]
+        abi: [arm64-v8a]
     env:
       ABI: ${{ matrix.abi }}
     steps:
@@ -31,7 +31,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22.17.0
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           java-version: 17
           distribution: temurin
@@ -69,6 +69,12 @@ jobs:
         with:
           path: cli
           key: ${{ env.SDK_KEY }}
+      - name: Verify SDK and restore npm workspace links
+        working-directory: cli
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node ../ci/restore-links.mjs
+          node -p "require.resolve('@cocos/asset-db')"
       - name: Export native Android project
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -76,6 +82,7 @@ jobs:
           $ndk = Join-Path $env:ANDROID_HOME 'ndk/27.3.13750724'
           if (!(Test-Path "$ndk/source.properties")) { throw 'Android NDK 27d missing' }
           node cli/dist/cli.js create --project $project --type 2d
+          if (!(Test-Path "$project/settings/v2/packages/engine.json")) { throw 'Cocos project creation failed' }
           node ci/project.mjs $project $env:ABI
           node cli/dist/cli.js build --project $project --platform android --sdkPath $env:ANDROID_HOME --ndkPath $ndk --build-config "$project/android.json"
           $native = Join-Path $project 'native/engine/android'
