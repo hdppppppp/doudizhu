@@ -49,6 +49,9 @@ export function liveError(code: string) {
         CARDS_NOT_OWNED: '手牌有变化，正在同步', INVALID_CARDS: '请重新选牌',
         TURN_EXPIRED: '本轮超时，正在同步', GAME_OVER: '这局已结束，正在同步',
         NETWORK_ERROR: '连接中断，正在自动重连…',
+        INTERNAL_ERROR: '服务暂时不可用，正在自动重连…',
+        DATABASE_UNAVAILABLE: '服务暂时不可用，正在自动重连…',
+        TOO_MANY_REQUESTS: '操作过于频繁，稍后自动同步…',
     };
     return messages[code] ?? '操作未完成，正在同步牌桌';
 }
@@ -62,6 +65,44 @@ export class LiveSession {
     offline = false;
     nextRefresh = 0;
     private due = 0;
+    private draining = false;
+    private retryDelay = 1300;
+
+    // Network work can finish while the Cocos thread is suspended. Drain those
+    // replies without animating them or starting a clock from an old serverTime.
+    resume() {
+        if (!this.table) return false;
+        this.draining = this.refreshing || this.sending;
+        if (!this.draining && !this.offline && this.table.game.phase === 'settled') return false;
+        this.offline = true;
+        this.nextRefresh = 0;
+        return true;
+    }
+
+    finishRequest(reply: Reply, now: number) {
+        if (reply.action === 'refresh') this.refreshing = false;
+        else this.sending = false;
+        if (reply.done || reply.error && ['LOGIN_REQUIRED', 'ROOM_NOT_FOUND', 'NOT_SEATED', 'NO_GAME'].includes(reply.error)) {
+            return 'done';
+        }
+        if (this.draining) {
+            this.draining = this.refreshing || this.sending;
+            return 'ignore';
+        }
+        if (reply.error) {
+            // Only retry the snapshot. Never replay a bid, play or leave on an
+            // ambiguous network failure, even if the user is still on turn.
+            this.offline = reply.action === 'refresh' ||
+                ['NETWORK_ERROR', 'DATABASE_UNAVAILABLE', 'INTERNAL_ERROR', 'TOO_MANY_REQUESTS'].includes(reply.error);
+            this.nextRefresh = now + (this.offline ? this.retryDelay : 0);
+            if (this.offline) this.retryDelay = Math.min(8000, this.retryDelay * 2);
+        }
+        return 'apply';
+    }
+
+    canInteract(temporaryLeave = false) {
+        return !this.sending && (!this.offline || temporaryLeave);
+    }
 
     accept(table: TableView, now: number) {
         const g = table.game;
@@ -72,6 +113,7 @@ export class LiveSession {
         this.nextRefresh = now + (g.turn === table.mySeat ? 900 : 350);
         const recovered = this.offline;
         this.offline = false;
+        this.retryDelay = 1300;
         this.table = table;
         if (!newGame && prev.version === g.version) return recovered ? { recovered } : null;
         const deal = newGame || prev.deal !== g.deal;
@@ -89,7 +131,7 @@ export class LiveSession {
     }
 
     command(action: LiveAction, data: { bid?: number, cards?: string[] } = {}) {
-        if (!this.table || this.sending || this.offline) return null;
+        if (!this.table || !this.canInteract()) return null;
         const { mySeat, game: g } = this.table;
         if (action === 'next' && g.phase !== 'settled') return null;
         if (action !== 'next' && action !== 'leave') {

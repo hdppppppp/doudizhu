@@ -7,7 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
 
-internal data class Seat(val computer: Boolean, val ready: Boolean, val username: String?)
+internal data class Seat(val computer: Boolean, val ready: Boolean, val username: String?, val settling: Boolean)
 
 internal data class WaitingRoom(
     val id: String, val code: String, val seats: List<Seat>, val mine: Int?, val canStart: Boolean,
@@ -26,7 +26,7 @@ internal data class WaitingRoom(
                 val seat = seats.getJSONObject(i)
                 require(seat.getInt("index") == i)
                 Seat(seat.getBoolean("computer"), seat.getBoolean("ready"),
-                    if (seat.isNull("username")) null else seat.getString("username"))
+                    if (seat.isNull("username")) null else seat.getString("username"), seat.optBoolean("settling"))
             }, index, json.getBoolean("canStart"), json.optJSONObject("game")?.toString())
         }
     }
@@ -47,7 +47,8 @@ internal object RoomApi {
     private lateinit var store: SessionStore
     private var token: String? = null
 
-    private fun call(path: String, method: String = "POST", body: JSONObject? = null): JSONObject {
+    private fun call(path: String, method: String = "POST", body: JSONObject? = null,
+                     bearer: String? = token): JSONObject {
         val connection = URL(API_BASE + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
@@ -56,7 +57,7 @@ internal object RoomApi {
             connection.readTimeout = 4000
             connection.useCaches = false
             if (path != "auth/login" && path != "auth/register") {
-                val session = token ?: throw RoomError("LOGIN_REQUIRED")
+                val session = bearer ?: throw RoomError("LOGIN_REQUIRED")
                 connection.setRequestProperty("Authorization", "Bearer $session")
             }
             if (method == "POST") {
@@ -103,11 +104,11 @@ internal object RoomApi {
     }
 
     fun logout(): WaitingRoom? {
-        try {
-            call("auth/logout")
-        } finally {
-            forget()
-        }
+        // A slow server or a process exit during revocation must not restore
+        // this account on next launch. Keep only this request's local copy.
+        val revoking = token
+        forget()
+        if (revoking != null) call("auth/logout", bearer = revoking)
         return null
     }
 

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cards, check, exercises, gap, start, cardWidth } from '../client/assets/Hand.ts';
-import { center, flight, handX, handY, impact, MotionClock, pose, projectile, stagger, tableX, tableY, travel } from '../client/assets/Motion.ts';
+import { center, flight, handX, handY, impact, MotionClock, pose, projectile, seatY, stagger, tableX, tableY, travel } from '../client/assets/Motion.ts';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, a + ' != ' + b);
 
@@ -77,6 +77,31 @@ test('bomb and rocket reach the announced impact point, including off-center thr
     close(p.x, center);
     close(p.y, tableY);
     close(p.face, 0);
+  }
+});
+
+test('both opponents throw their cards and bombs from their own seat, clear of the kitty', () => {
+  const p = pose();
+  for (const x of [center - 422, center + 422]) for (const rocket of [false, true]) {
+    const kind = rocket ? 'rocket' : 'bomb', count = rocket ? 2 : 4;
+    const end = impact(kind, count);
+    projectile(p, x, .101, rocket, true);
+    close(p.x, x);
+    close(p.y, seatY);
+    for (let t = 0; t <= end; t += .005) {
+      projectile(p, x, t, rocket, true);
+      assert.ok(p.y - 77 * p.scale > 197);
+      for (let i = 0; i < count; i++) {
+        flight(p, kind, i, count, x, seatY, t, true);
+        assert.ok(p.y - 60 * p.scale > 197);
+        assert.equal(p.face, 1);
+        if (t === 0) { close(p.x, x); close(p.y, seatY); }
+        if (t > travel[kind] + .11) { close(p.x, tableX(i, count)); close(p.y, tableY); }
+      }
+    }
+    projectile(p, x, end, rocket, true);
+    close(p.x, center);
+    close(p.y, tableY);
   }
 });
 

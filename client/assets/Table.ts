@@ -13,7 +13,7 @@ import type { Play, Reply, TableView, LiveEvent } from './Live';
 import { LiveHud } from './LiveHud';
 import type { Control } from './LiveHud';
 import { captionDelay, center, flight, handX, handY, impact, mix, MotionClock, out, pose,
-    smooth, stagger, tableX, tableY, travel, unit } from './Motion';
+    seatY, smooth, stagger, tableX, tableY, travel, unit } from './Motion';
 
 const { ccclass, property } = _decorator;
 const ink = '#14303D', cream = '#FFF1C6', gold = '#FFCE67';
@@ -167,7 +167,7 @@ export class Table extends Component {
         this.motionAction = this.text(this.board, '', 1175, 690, 21, '#BCE0CD');
         this.buttons.push({ x: 1175, y: 690, width: 158, node: this.motionAction.node, run: () => this.toggleMotion() });
         this.syncMotion();
-        game.on(Game.EVENT_SHOW, this.syncMotion, this);
+        game.on(Game.EVENT_SHOW, this.resumeTable, this);
         game.on(Game.EVENT_HIDE, this.pauseTable, this);
         this.reset(true);
         input.on(Input.EventType.TOUCH_START, this.down, this);
@@ -191,7 +191,7 @@ export class Table extends Component {
         this.clock.clear();
         this.flare?.destroy();
         this.fx.clear();
-        game.off(Game.EVENT_SHOW, this.syncMotion, this);
+        game.off(Game.EVENT_SHOW, this.resumeTable, this);
         game.off(Game.EVENT_HIDE, this.pauseTable, this);
         this.node.off(Node.EventType.SIZE_CHANGED, this.resize, this);
         input.off(Input.EventType.TOUCH_START, this.down, this);
@@ -226,12 +226,21 @@ export class Table extends Component {
 
     private pauseTable() {
         this.fx.clear();
+        this.hud.cancelLeave();
         this.replayIn = 0;
         this.pending = undefined;
         if (this.stroke) this.select(this.stroke.before, this.tip());
         this.stroke = undefined;
         this.clock.finish();
         this.buttons.forEach(button => button.node.setScale(1, 1, 1));
+    }
+
+    private resumeTable() {
+        this.syncMotion();
+        if (!this.live.resume()) return;
+        this.pollIn = 0;
+        this.message.string = '正在同步牌桌…';
+        this.message.color = tint('#FFD39C');
     }
 
     private syncMotion() {
@@ -587,7 +596,7 @@ export class Table extends Component {
         });
     }
 
-    private fly(cards: PlayingCard[], pattern: Animation) {
+    private fly(cards: PlayingCard[], pattern: Animation, fromSeat = false) {
         const poses = cards.map(() => pose());
         let sourceX = 0;
         cards.forEach((card, index) => {
@@ -597,7 +606,7 @@ export class Table extends Component {
             node.parent = this.flightLayer;
             const p = poses[index];
             this.clock.play(node, travel[pattern] + .105, (_, elapsed) => {
-                flight(p, pattern, index, cards.length, x, y, elapsed);
+                flight(p, pattern, index, cards.length, x, y, elapsed, fromSeat);
                 node.setPosition(p.x - center, 360 - p.y, 0);
                 node.angle = p.angle;
                 node.setScale(p.scale, p.scale, 1);
@@ -629,15 +638,14 @@ export class Table extends Component {
 
     private receive(reply: Reply, now: number) {
         if (reply.action === 'enter') this.live = new LiveSession();
-        if (reply.action === 'refresh') this.live.refreshing = false;
-        else this.live.sending = false;
-        if (reply.done || reply.error && ['LOGIN_REQUIRED', 'ROOM_NOT_FOUND', 'NOT_SEATED', 'NO_GAME'].includes(reply.error)) {
+        const outcome = this.live.finishRequest(reply, now);
+        if (outcome === 'ignore') return;
+        if (outcome === 'done') {
             this.returnToPractice(reply.action !== 'leave');
             return;
         }
         if (reply.error) {
-            this.live.offline = reply.error === 'NETWORK_ERROR';
-            this.live.nextRefresh = now + (this.live.offline ? 1300 : 0);
+            if (this.live.offline) this.stroke = undefined;
             this.message.color = tint('#FFD39C');
             this.message.string = liveError(reply.error);
             if (reply.action !== 'refresh') this.sound('invalid');
@@ -678,9 +686,8 @@ export class Table extends Component {
 
     private choose(action: Control, bid?: number) {
         const table = this.live.table;
-        if (!table) return;
+        if (!table || !this.live.canInteract(action === 'temp')) return;
         if (action === 'temp') return this.returnToPractice(false);
-        if (this.live.sending || this.live.offline) return;
         if (action === 'reset') return this.select(new Set(), this.tip());
         if (action === 'hint') {
             const ids = table.game.hint.map(card => this.deck.indexOf(card));
@@ -717,7 +724,8 @@ export class Table extends Component {
             name.color = tint(g.turn === seat ? gold : cream);
             const score = g.scores[seat];
             status.string = role + '  ·  ' + (this.won ? (score > 0 ? '+' : '') + score + ' 分' : g.counts[seat] + ' 张');
-            status.color = tint(g.counts[seat] <= 2 || landlord ? gold : '#C6EAD1');
+            status.color = tint(this.won ? score > 0 ? gold : '#C6EAD1' :
+                g.counts[seat] <= 2 || landlord ? gold : '#C6EAD1');
         };
         other((mine + 2) % 3, this.leftName, this.opponentCount);
         other((mine + 1) % 3, this.rightName, this.otherCount);
@@ -783,7 +791,7 @@ export class Table extends Component {
                 this.face(card, 1);
             } else if (!own) {
                 const side = target.seat === (table.mySeat + 1) % 3 ? 1 : -1;
-                node.setPosition(side * 470 + (i - target.cards.length / 2) * 4, 98, 0);
+                node.setPosition(side * 422 + (i - (target.cards.length - 1) / 2) * 4, 360 - seatY, 0);
             }
             return card;
         });
@@ -791,9 +799,9 @@ export class Table extends Component {
         const type = target.type, pattern = animation(type), hit = impact(pattern, group.length);
         const alert = event.remaining === 2 ? 'two' : event.remaining === 1 ? 'one' : null;
         this.fx.play(playSounds(type, target.cards[0], hit, alert, this.clock.reduced), this.voiceOn, !this.muted);
-        const { poses, sourceX } = this.fly(group, pattern);
+        const { poses, sourceX } = this.fly(group, pattern, !own);
         this.clock.play(this.flare, hit + .65, (t, seconds) => {
-            if (t < 1) this.flare.render(pattern, seconds, poses, sourceX);
+            if (t < 1) this.flare.render(pattern, seconds, poses, sourceX, !own);
             else this.flare.clear();
         });
         if (own && !event.auto) native.reflection.callStaticMethod(activity, 'confirmPlay', '()V');
@@ -844,7 +852,7 @@ export class Table extends Component {
             return;
         }
         const first = cardAt(x, this.hand.length);
-        if (this.won || this.busy || this.live.sending || first < 0 || y < 487 || y > 669) return;
+        if (this.won || this.busy || !this.live.canInteract() || first < 0 || y < 487 || y > 669) return;
         this.stroke = { id: e.getID()!, first, before: new Set(this.selected) };
         this.move(e);
     }

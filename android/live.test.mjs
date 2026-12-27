@@ -121,6 +121,89 @@ test('offline tables poll, reject commands, and resynchronize without replaying 
   assert.equal(settled.command('next'), null);
 });
 
+test('temporary leave is allowed while polling or offline but cannot drop a queued action', () => {
+  const live = session({ target });
+  live.refreshing = true;
+  assert.equal(live.canInteract(true), true);
+  assert.ok(live.command('play', { cards: ['8C'] }));
+  assert.equal(live.canInteract(true), false);
+  assert.equal(live.finishRequest({ action: 'refresh', table: table() }, 200), 'apply');
+  assert.equal(live.canInteract(true), false);
+  assert.equal(live.finishRequest({ action: 'play', error: 'NETWORK_ERROR' }, 300), 'apply');
+  assert.equal(live.sending, false);
+  assert.equal(live.canInteract(), false);
+  assert.equal(live.canInteract(true), true);
+  assert.equal(live.shouldRefresh(1599), false);
+  assert.equal(live.shouldRefresh(1600), true);
+  assert.equal(live.command('play', { cards: ['8C'] }), null);
+});
+
+test('temporary server failures back off, cap the delay and clear on an unchanged snapshot', () => {
+  const live = session();
+  let now = 1000;
+  for (const [error, delay] of [
+    ['INTERNAL_ERROR', 1300], ['TOO_MANY_REQUESTS', 2600], ['DATABASE_UNAVAILABLE', 5200],
+    ['NETWORK_ERROR', 8000], ['UNEXPECTED_SERVER_ERROR', 8000],
+  ]) {
+    live.refreshing = true;
+    live.finishRequest({ action: 'refresh', error }, now);
+    assert.equal(live.offline, true);
+    assert.equal(live.shouldRefresh(now + delay - 1), false);
+    now += delay;
+    assert.equal(live.shouldRefresh(now), true);
+  }
+  live.refreshing = true;
+  assert.equal(live.finishRequest({ action: 'refresh', table: table() }, now), 'apply');
+  assert.deepEqual(live.accept(table(), now), { recovered: true });
+  assert.equal(live.canInteract(), true);
+  assert.ok(live.command('play', { cards: ['8C'] }));
+  live.finishRequest({ action: 'play', error: 'INTERNAL_ERROR' }, now);
+  assert.equal(live.nextRefresh, now + 1300);
+  assert.equal(live.offline, true);
+  live.accept(table(), now + 1300);
+  live.finishRequest({ action: 'play', error: 'INVALID_COMBO' }, now + 1400);
+  assert.equal(live.canInteract(), true);
+  assert.equal(live.shouldRefresh(now + 1400), true);
+});
+
+test('resume drains an old poll and command, then gets fresh time without playing stale audio', () => {
+  const live = session({ target });
+  live.refreshing = true;
+  assert.ok(live.command('pass'));
+  assert.equal(live.resume(), true);
+  assert.equal(live.shouldRefresh(50000), false);
+  const pending = table({ version: 8, events: [played] });
+  assert.equal(live.finishRequest({ action: 'refresh', table: pending }, 50000), 'ignore');
+  assert.equal(live.shouldRefresh(50000), false);
+  assert.equal(live.finishRequest({ action: 'pass', table: pending }, 50001), 'ignore');
+  assert.equal(live.shouldRefresh(50001), true);
+  assert.equal(live.canInteract(), false);
+  assert.equal(live.seconds(50001), 0);
+  live.refreshing = true;
+  const fresh = table({ version: 8, events: [played], deadline: 10500 });
+  assert.equal(live.finishRequest({ action: 'refresh', table: fresh }, 50100), 'apply');
+  const change = live.accept(fresh, 50100);
+  assert.equal(change.recovered, true);
+  assert.equal(change.event, null);
+  assert.equal(live.seconds(50100), 1);
+  assert.equal(live.canInteract(), true);
+});
+
+test('resume respects terminal replies, settled scores and offline practice', () => {
+  assert.equal(new LiveSession().resume(), false);
+  const active = session();
+  assert.equal(active.resume(), true);
+  assert.equal(active.shouldRefresh(150), true);
+  active.refreshing = true;
+  active.resume();
+  assert.equal(active.finishRequest({ action: 'refresh', error: 'LOGIN_REQUIRED' }, 300), 'done');
+  const settled = session({ phase: 'settled', turn: -1 });
+  assert.equal(settled.resume(), false);
+  assert.ok(settled.command('next'));
+  assert.equal(settled.resume(), true);
+  assert.equal(settled.finishRequest({ action: 'next', done: true }, 400), 'done');
+});
+
 test('bid commands accept a pass or a higher integer and lock until the reply', () => {
   const auction = { phase: 'bid', highBid: 1, bids: [1, null, null], landlord: null, kitty: [] };
   const live = session(auction);

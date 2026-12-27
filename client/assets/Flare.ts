@@ -87,7 +87,7 @@ export class PlayFlare {
         this.frames.clear();
     }
 
-    render(pattern: Animation, elapsed: number, poses: Pose[], sourceX: number) {
+    render(pattern: Animation, elapsed: number, poses: Pose[], sourceX: number, fromSeat = false) {
         const since = elapsed - impact(pattern, poses.length);
         for (const p of poses) {
             const shine = pulse(p.face);
@@ -99,7 +99,7 @@ export class PlayFlare {
         if (pattern === 'straight') this.straight(since, poses.length);
         else if (pattern === 'pair') this.pair(since);
         else if (pattern === 'bomb' || pattern === 'rocket') {
-            if (since < 0 && elapsed >= .101) this.throwObject(sourceX, elapsed, pattern === 'rocket');
+            if (since < 0 && elapsed >= .101) this.throwObject(sourceX, elapsed, pattern === 'rocket', fromSeat);
             this.bomb(since);
         } else {
             const k = pulse((since + .065) / .218);
@@ -148,9 +148,9 @@ export class PlayFlare {
         this.front.draw('star', center, tableY + 39, 44, 53, 0, pulse(t));
     }
 
-    private throwObject(sourceX: number, elapsed: number, rocket: boolean) {
+    private throwObject(sourceX: number, elapsed: number, rocket: boolean, fromSeat: boolean) {
         const p = this.ball;
-        projectile(p, sourceX, elapsed, rocket);
+        projectile(p, sourceX, elapsed, rocket, fromSeat);
         const r = -p.angle * pi / 180, s = p.scale;
         const enter = unit((elapsed - .101) / .072);
         const x = p.x, y = p.y;

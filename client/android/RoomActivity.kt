@@ -311,6 +311,7 @@ class RoomActivity : Activity() {
                 }
                 val state = when {
                     seat == null -> "等待加入"
+                    seat.settling -> "查看结算中"
                     seat.ready -> "已准备"
                     else -> "未准备"
                 }
@@ -322,7 +323,11 @@ class RoomActivity : Activity() {
                         ellipsize = TextUtils.TruncateAt.END
                         setPadding(dp(8), 0, dp(8), 0)
                     }, 34, 0)
-                    addView(caption(state, 14, if (seat?.ready == true) mint else muted))
+                    addView(caption(state, 14, when {
+                        seat?.settling == true -> gold
+                        seat?.ready == true -> mint
+                        else -> muted
+                    }))
                 })
             }
         }
@@ -330,6 +335,7 @@ class RoomActivity : Activity() {
             table.game != null -> "这桌正在游戏中"
             preview && full -> "座位已满"
             preview -> "确认房号和座位后加入"
+            table.seats.any { it.settling } -> "等待牌友确认上一局的分数"
             table.canStart -> if (owner) "全员已准备 · 可以开局了" else "全员已准备 · 等待房主开局"
             !full -> "还缺 " + (3 - table.seats.size) + " 人，房主可以添加电脑"
             else -> "还在等好友准备"

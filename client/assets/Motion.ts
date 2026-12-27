@@ -19,12 +19,12 @@ export const captionDelay = { straight: .215, pair: .16, bomb: .439, basic: .065
 
 // The projected ground position and the ballistic height are independent. A
 // small roll keeps the lit fuse moving, but does not tilt the card faces.
-export function projectile(p: Pose, sourceX: number, elapsed: number, rocket: boolean) {
+export function projectile(p: Pose, sourceX: number, elapsed: number, rocket: boolean, fromSeat = false) {
     const t = unit((elapsed - .101) / (impact(rocket ? 'rocket' : 'bomb', 0) - .101));
     const arc = 4 * t * (1 - t);
     const direction = sourceX > center ? -1 : 1;
-    p.x = mix(sourceX, center, t) - direction * arc * (rocket ? 27 : 104);
-    p.y = mix(handY - 60, tableY, t) - arc * (rocket ? 95 : 116);
+    p.x = mix(sourceX, center, t) - direction * arc * (fromSeat ? 21 : rocket ? 27 : 104);
+    p.y = mix(fromSeat ? seatY : handY - 60, tableY, t) - arc * (fromSeat ? 31 : rocket ? 95 : 116);
     p.scale = .46 + .28 * t + .25 * arc;
     p.angle = rocket ? -direction * (28 - 17 * t) : direction * (41 - 342 * t);
     p.face = arc;
@@ -32,11 +32,12 @@ export function projectile(p: Pose, sourceX: number, elapsed: number, rocket: bo
 
 export type Pose = { x: number, y: number, angle: number, scale: number, face: number };
 export const pose = (): Pose => ({ x: 0, y: 0, angle: 0, scale: 1, face: 0 });
+export const seatY = 319;
 
 // Time is measured from the launch of this card. All paths converge on a single
 // readable table layout. The caller retains one Pose per card, including on JSB.
 export function flight(p: Pose, pattern: Animation, index: number, count: number,
-                       x: number, y: number, seconds: number) {
+                       x: number, y: number, seconds: number, fromSeat = false) {
     const target = tableX(index, count);
     const side = (index - (count - 1) / 2) * Math.min(1, 6 / count);
     const t = unit(seconds / travel[pattern]);
@@ -52,6 +53,13 @@ export function flight(p: Pose, pattern: Animation, index: number, count: number
     p.angle = arc * (sign * 6 - side * (pair ? 28 : bomb ? 6 : 3));
     p.scale = 1 + arc * (bomb ? .21 : .08);
     p.face = smooth(unit((t - .08) / .86));
+    if (fromSeat) {
+        // A side player's cards start beside the avatar. Keep the shorter
+        // cross-table arc below the kitty and use the small table face.
+        p.y = mix(y, tableY, move) - arc * (bomb ? 32 : 22);
+        p.scale = mix(.61, 1, move) + arc * .06;
+        p.face = 1;
+    }
     if (t === 1) {
         const settle = unit((seconds - travel[pattern]) / .104);
         const bounce = Math.sin(Math.PI * settle) * (1 - settle);

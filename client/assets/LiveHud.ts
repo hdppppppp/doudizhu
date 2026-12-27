@@ -77,11 +77,13 @@ export class LiveHud {
         this.bidding = bidding;
         this.room.string = '好友房  ·  ' + table.code;
         this.score.string = bidding ? '最高叫分  ' + g.highBid : '底分 ' + g.highBid + '  ·  ' + g.multiplier + ' 倍';
-        this.turn.string = settled ? '本局结束' : mine ? bidding ? '请叫分' : '请出牌' : player(table, g.turn) + '  思考中';
-        this.turn.color = new Color().fromHEX(mine ? mint : cream);
+        this.turn.string = settled ? (g.scores[table.mySeat] > 0 ? '本局胜利' : '本局失利') :
+            mine ? bidding ? '请叫分' : '请出牌' : player(table, g.turn) + '  思考中';
+        this.turn.node.setPosition((settled ? 693 : 665) - 640, 360 - 49, 0);
+        this.turn.color = new Color().fromHEX(settled && g.scores[table.mySeat] > 0 ? gold : mine ? mint : cream);
         this.timer.node.active = !settled;
         this.role.string = bidding ? '我  待定' : g.landlord === table.mySeat ? '我  地主' : '我  农民';
-        this.status.string = bidding ? '待揭晓' : g.landlord === table.mySeat ? '我叫地主' : '已揭晓';
+        this.status.string = bidding ? '待揭晓' : g.landlord === table.mySeat ? '我是地主' : '已揭晓';
         const key = bidding ? 'hidden' : g.kitty.join('/');
         if (this.kittyKey !== key) {
             this.kittyKey = key;
