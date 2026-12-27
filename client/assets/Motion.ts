@@ -11,6 +11,8 @@ export const out = (t: number) => 1 - (1 - t) ** 3;
 export const travel = { straight: .276, pair: .31, bomb: .336 };
 export const stagger = (pattern: Pattern, index: number) => pattern === 'straight' ? index * .024 : 0;
 export const impact = (pattern: Pattern, count: number) => travel[pattern] + stagger(pattern, count - 1);
+// Keep the captions away from the struck rail, then reveal as the light recedes.
+export const captionDelay = { straight: .215, pair: .16, bomb: .335 };
 
 export type Pose = { x: number, y: number, angle: number, scale: number, face: number };
 export const pose = (): Pose => ({ x: 0, y: 0, angle: 0, scale: 1, face: 0 });
@@ -29,7 +31,7 @@ export function flight(p: Pose, pattern: Pattern, index: number, count: number,
     // The pair separates before snapping together. A bomb lifts as a compact
     // fan, peaks above its destination and drops with a short, heavier recoil.
     p.x = mix(x, target, move) + arc * (side * (pair ? 69 : bomb ? 9 : 6) - sign * 11);
-    p.y = mix(y, tableY, move) - arc * (bomb ? 128 : pair ? 72 : 53)
+    p.y = mix(y, tableY, move) - arc * (bomb ? 89 : pair ? 66 : 45)
         + arc * (bomb ? Math.abs(side) * 6 : 0);
     p.angle = arc * (sign * 6 - side * (pair ? 28 : bomb ? 6 : 3));
     p.scale = 1 + arc * (bomb ? .21 : .08);

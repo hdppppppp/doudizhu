@@ -18,14 +18,21 @@ for (const [round, exercise] of exercises.entries()) {
       for (const lift of [0, 12, 24]) {
         const y = handY - lift;
         flight(p, pattern, i, n, x[i], y, 0);
-        assert.deepEqual(p, { x: x[i], y, scale: 1, angle: p.angle, face: 0 });
+        assert.equal(p.x, x[i]);
+        assert.equal(p.y, y);
+        assert.equal(p.scale, 1);
+        assert.equal(p.face, 0);
         close(p.angle, 0);
         close(handX(exercise.hint[i], cards.length, gap), x[i]);
         for (const hz of [30, 60, 120]) {
           let lastFace = 0;
           for (let t = 0; t < 1; t += 1 / hz) {
             flight(p, pattern, i, n, x[i], y, t - stagger(pattern, i));
-            assert.ok(p.y > 185 && p.y <= handY && p.x >= 70 && p.x <= 1210);
+            assert.ok(p.y <= handY && p.x >= 70 && p.x <= 1210);
+            const radians = p.angle * Math.PI / 180;
+            const halfHeight = (77 - 29 * p.face) * Math.cos(radians)
+              + (47 - 14 * p.face) * Math.abs(Math.sin(radians));
+            assert.ok(p.y - p.scale * halfHeight >= 205, 'card corners clear the bottom of the kitty');
             assert.ok(p.scale >= .9 && p.scale <= 1.22);
             assert.ok(p.face >= lastFace && p.face <= 1);
             lastFace = p.face;

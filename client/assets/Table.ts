@@ -4,7 +4,7 @@ import {
 } from 'cc';
 import { cardAt, cards, cardWidth, check, drag, exercises, gap, start } from './Hand';
 import { PlayFlare } from './Flare';
-import { center, flight, handX, handY, impact, mix, MotionClock, out, pose,
+import { captionDelay, center, flight, handX, handY, impact, mix, MotionClock, out, pose,
     smooth, stagger, tableX, tableY, travel, unit } from './Motion';
 
 const { ccclass, property } = _decorator;
@@ -37,6 +37,8 @@ export class Table extends Component {
     private motionAction!: Label;
     private count!: Label;
     private guide!: Label;
+    private controls!: UIOpacity;
+    private captions!: UIOpacity;
     private hand: PlayingCard[] = [];
     private selected = new Set<number>();
     private stroke?: { id: number, first: number, before: Set<number> };
@@ -75,14 +77,17 @@ export class Table extends Component {
         this.text(this.board, '白团', 1136, 337, 27, cream);
         this.text(this.board, '电脑  ·  17 张', 1136, 372, 20, '#C6EAD1');
 
-        this.previous = this.text(this.board, '', center, 228, 23, cream);
+        const captions = this.layer(this.board, 'Captions', 0, 0, 1280, 720);
+        this.captions = captions.addComponent(UIOpacity);
+        this.previous = this.text(captions, '', center, 228, 23, cream);
         this.leads = exercises.map(exercise => {
             const group = this.layer(this.board, 'Opponent', 0, 360 - tableY, 400, 96);
             group.addComponent(UIOpacity);
             exercise.lead.forEach((c, i) => this.card(group, c, tableX(i, exercise.lead.length), 360, 66, 96));
             return group;
         });
-        this.message = this.text(this.board, '', center, 380, 22, cream);
+        this.message = this.text(captions, '', center, 380, 22, cream);
+        this.controls = this.layer(this.board, 'Actions', 0, 0, 1280, 720).addComponent(UIOpacity);
         this.resetAction = this.button(410, 444, 192, '重选', '#19564D', '#9EC1A8', cream, () => this.reset());
         this.hintAction = this.button(630, 444, 192, '提示', '#9DEBD1', '#DAFFEB', '#105041', () => this.hint());
         this.action = this.button(863, 444, 218, '出牌', '#FFCE5B', '#FFF3A7', '#733413', () => this.play());
@@ -194,7 +199,7 @@ export class Table extends Component {
     }
 
     private button(x: number, y: number, width: number, title: string, fill: string, edge: string, color: string, run: () => void) {
-        const node = this.layer(this.board, 'Button', x - center, 360 - y, width, 62);
+        const node = this.layer(this.controls?.node ?? this.board, 'Button', x - center, 360 - y, width, 62);
         this.buttons.push({ x, y, width, run, node });
         this.box(node, center, 360, width, 62, 30, fill, edge);
         return this.text(node, title, center, 360, 27, color);
@@ -251,6 +256,7 @@ export class Table extends Component {
         this.flare.clear();
         this.buttons.forEach(b => b.node.setScale(1, 1, 1));
         this.replayIn = 0;
+        this.controls.opacity = this.captions.opacity = 255;
         this.won = this.landed = false;
         this.selected.clear();
         const current = exercises[this.round];
@@ -312,7 +318,10 @@ export class Table extends Component {
         const choice = replay ? new Set(this.selected) : new Set(exercises[this.round].hint);
         if (replay) this.reset(true);
         this.select(choice, replay ? '重播这手牌' : '已选好一手牌，点「出牌」试试', true);
-        if (replay) this.replayIn = .42;
+        if (replay) {
+            if (this.clock.reduced) this.play(true);
+            else this.replayIn = .42;
+        }
         console.log('[Rongxia] hint ' + this.selected.size);
     }
 
@@ -339,11 +348,11 @@ export class Table extends Component {
         const remaining = this.hand.length - ids.length;
         this.count.string = '剩余 ' + remaining + ' 张';
         this.message.node.setPosition(0, -20, 0);
-        this.message.string = '';
-        this.previous.string = '';
-        this.guide.string = '可重播这手牌，或继续下一题';
-        this.resetAction.string = '重练';
-        this.hintAction.string = '重播';
+        this.captions.opacity = 0;
+        this.message.string = result.message;
+        this.message.color = tint(cream);
+        this.previous.string = '我的出牌  ·  ' + titles[pattern];
+        this.previous.color = tint(gold);
         const lead = this.leads[this.round];
         const alpha = lead.getComponent(UIOpacity)!;
         this.clock.play(lead, .164, t => {
@@ -379,6 +388,15 @@ export class Table extends Component {
             }, stagger(pattern, index));
         });
         const hit = impact(pattern, ids.length);
+        this.clock.play(this.controls, hit + .125, (_, elapsed) => {
+            const dim = Math.min(unit(elapsed / .11), unit((hit + .125 - elapsed) / .198));
+            this.controls.opacity = Math.round(255 - smooth(dim) * 215);
+        });
+        this.clock.play(this.captions, .174, t => {
+            this.captions.opacity = Math.round(255 * smooth(t));
+            const scale = .93 + .07 * out(t) + .039 * Math.sin(Math.PI * t);
+            this.previous.node.setScale(scale, scale, 1);
+        }, hit + captionDelay[pattern]);
         this.clock.play(this.flare, hit + .65, (t, elapsed) => {
             if (t < 1) this.flare.render(pattern, elapsed, poses);
             else this.flare.clear();
@@ -386,16 +404,12 @@ export class Table extends Component {
             if (!this.landed) {
                 this.landed = true;
                 this.action.string = '下一题';
-                this.previous.string = '我的出牌  ·  ' + titles[pattern];
-                this.previous.color = tint(gold);
-                this.message.string = result.message;
-                this.message.color = tint(cream);
+                this.guide.string = '可重播这手牌，或继续下一题';
+                this.resetAction.string = '重练';
+                this.hintAction.string = '重播';
                 if (!replay && isAndroid()) native.reflection.callStaticMethod(activity, 'confirmPlay', '()V');
                 console.log('[Rongxia] passed ' + (this.round + 1) + ' ' + pattern + ' remaining ' + remaining);
             }
-            const pop = unit((elapsed - hit) / .202);
-            const scale = 1 + .135 * Math.sin(Math.PI * pop);
-            this.previous.node.setScale(scale, scale, 1);
         });
     }
 
@@ -434,7 +448,7 @@ export class Table extends Component {
         const { x, y } = this.point(e);
         const button = this.hit(x, y);
         if (button) {
-            if (this.won && !this.landed && button.node === this.action.node.parent) return;
+            if (this.won && !this.landed && button.node.parent === this.controls.node) return;
             this.pending = { id: e.getID()!, button };
             this.press(button.node, true);
             return;

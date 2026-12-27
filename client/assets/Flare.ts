@@ -101,8 +101,9 @@ export class PlayFlare {
         const x = mix(center - dx, center + dx, t);
         const y = tableY - 40 - Math.sin(pi * t) * 19;
         const a = pulse(t);
-        this.front.draw('tail', x - 79, y + 3, 204, 42, 8 - 16 * t, a);
-        this.front.draw('star', x, y, 66, 66, -60 * t, a);
+        this.front.draw('tail', x - 87, y + 3, 232, 55, 8 - 16 * t, a);
+        this.front.draw('star', x, y, 76, 76, -60 * t, a);
+        this.back.draw('sweep', x, tableY + 46, 177, 27, 0, a * .92);
         for (let i = 0; i < count; i++) {
             const r = unit((seconds + .09 - i * .057) / .35);
             const k = pulse(r);
@@ -121,7 +122,7 @@ export class PlayFlare {
         for (let sign = -1; sign <= 1; sign += 2) {
             const a = pulse(t);
             const x = center + sign * (155 - 119 * out(t));
-            this.back.draw('ring', center + sign * 42, tableY, 156 + 68 * t, 150 + 34 * t, sign * t * 42, a);
+            this.back.draw('ring', center + sign * 42, tableY, 154 + 64 * t, 132 + 27 * t, sign * t * 26, a);
             this.front.draw('sweep', x, tableY + 39, 132, 34, 0, a);
             const k = pulse(sparkle);
             const sx = center + sign * (64 + out(sparkle) * 30);
@@ -140,8 +141,8 @@ export class PlayFlare {
         if (seconds < 0) return;
         const t = unit(seconds / .51);
         const k = out(t);
-        this.back.draw('ring', center, tableY, 115 + k * 532, 75 + k * 177, 0, 1 - t ** 2);
-        this.back.draw('ring', center, tableY, 68 + k * 452, 67 + k * 138, 0, (1 - t) * .77);
+        this.back.draw('ring', center, tableY, 115 + k * 532, 75 + k * 134, 0, 1 - t ** 1.45);
+        this.back.draw('ring', center, tableY, 68 + k * 452, 67 + k * 110, 0, (1 - t) * .77);
         this.back.draw('sweep', center, tableY, 518 + 215 * k, 142, 0, (1 - t) ** 2);
         for (let i = 0; i < 20; i++) {
             const angle = (i + .45) * pi / 10;
@@ -149,10 +150,11 @@ export class PlayFlare {
             const r = unit(seconds / (.36 + i % 4 * .085));
             const rad = out(r);
             const x = center + cos * (77 + rad * (197 + i % 3 * 31));
-            const y = tableY + sin * (37 + rad * (54 + (i % 3) * 18)) + 27 * r * r;
-            const tail = (1 - r) * 129 + 14;
-            this.back.draw('ray', x - cos * tail * .37, y - sin * tail * .19,
-                tail, 35 + 11 * (i % 3), -Math.atan2(sin * .48, cos) * 180 / pi, (1 - r) * .95);
+            const y = tableY + sin * (28 + rad * (36 + (i % 3) * 10)) + 18 * r * r;
+            const tail = ((1 - r) * 141 + 17) * Math.hypot(cos, sin * .38);
+            const theta = Math.atan2(sin * .38, cos);
+            this.back.draw('ray', x - Math.cos(theta) * tail * .35, y - Math.sin(theta) * tail * .35,
+                tail, 27 + 6 * (i % 3), -theta * 180 / pi, (1 - r) * .95);
             const size = (i % 3 === 0 ? 42 : 21) * (1 - .51 * r);
             this.front.draw(i % 3 === 0 ? 'star' : i % 2 ? 'diamond' : 'dot',
                 x, y, size, size, -r * 175 + i * 51, pulse(r) ** .63);
