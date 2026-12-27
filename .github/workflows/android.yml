@@ -8,42 +8,34 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   NODE_OPTIONS: --max-old-space-size=8192
   COCOS_SKIP_POSTINSTALL_PREPARE: 'true'
   SDK_KEY: cocos-4.0.0-beta.4-cli-0.2.0-beta.4-node22-win-v1
+  NDK: 27.3.13750724
 
 jobs:
-  android:
+  # Prepare the SDK once, even on the first build of a new release.
+  sdk:
     runs-on: windows-2022
-    timeout-minutes: 100
-    strategy:
-      fail-fast: false
-      matrix:
-        abi: [arm64-v8a, x86_64]
-    env:
-      ABI: ${{ matrix.abi }}
+    timeout-minutes: 40
     steps:
-      - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22.17.0
-      - uses: actions/setup-java@v5
-        with:
-          java-version: 17
-          distribution: temurin
-      - name: Restore Cocos SDK
+      - name: Look up prepared Cocos SDK
         id: sdk
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: cli
           key: ${{ env.SDK_KEY }}
+          lookup-only: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.sdk.outputs.cache-hit != 'true'
+        with:
+          node-version: 22.17.0
       - name: Fetch Cocos CLI
         if: steps.sdk.outputs.cache-hit != 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: cocos/cocos-cli
           ref: 0.2.0-beta.4
@@ -58,17 +50,45 @@ jobs:
           npm ci --no-audit --no-fund
           npm run fetch:engine -- --protocol=https
           npm run install:engine
-          # Same setup as upstream setup-dev.js, without optional asset converters.
           node workflow/compiler-engine.js --engine-path "$PWD/packages/engine" --force
           node workflow/build-cc-module.js --engine-path "$PWD/packages/engine"
           npm run build
           node workflow/build-platform-plugins.js
       - name: Save prepared Cocos SDK
         if: steps.sdk.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: cli
           key: ${{ env.SDK_KEY }}
+
+  android:
+    needs: sdk
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    env:
+      ABI: ${{ matrix.abi }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.17.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: 17
+          distribution: temurin
+      - name: Restore Cocos SDK
+        id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli
+          key: ${{ env.SDK_KEY }}
+          fail-on-cache-miss: true
       - name: Verify SDK and restore npm workspace links
         working-directory: cli
         run: |
@@ -79,21 +99,44 @@ jobs:
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $project = Join-Path $PWD 'table'
-          $ndk = Join-Path $env:ANDROID_HOME 'ndk/27.3.13750724'
+          $ndk = Join-Path $env:ANDROID_HOME "ndk/$env:NDK"
           if (!(Test-Path "$ndk/source.properties")) { throw 'Android NDK 27d missing' }
           node cli/dist/cli.js create --project $project --type 2d
           if (!(Test-Path "$project/settings/v2/packages/engine.json")) { throw 'Cocos project creation failed' }
           node ci/project.mjs $project $env:ABI
           node cli/dist/cli.js build --project $project --platform android --sdkPath $env:ANDROID_HOME --ndkPath $ndk --build-config "$project/android.json"
           node ci/android.mjs $project
+      - name: Fingerprint native engine sources, flags and toolchain
+        id: inputs
+        run: python ci/native-cache.py key
+      - name: Restore exact Cocos library for this ABI
+        id: native
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native-cache
+          key: ${{ steps.inputs.outputs.key }}
+      - name: Restore Gradle wrapper, dependencies and task cache
+        id: gradle
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &gradle-paths |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+            ~/.gradle/caches/build-cache-*
+          key: gradle-win-jdk17-${{ env.SDK_KEY }}-${{ hashFiles('ci/android.mjs', 'table/build/android/proj/build.gradle', 'table/build/android/proj/gradle/wrapper/gradle-wrapper.properties', 'table/native/engine/android/app/build.gradle') }}
+          restore-keys: |
+            gradle-win-jdk17-${{ env.SDK_KEY }}-
+      - name: Verify and use prebuilt library instead of compiling C++
+        if: steps.native.outputs.cache-hit == 'true'
+        run: python ci/native-cache.py reuse
       - name: Assemble debug APK
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $gradle = Get-ChildItem table/build -File -Filter gradlew.bat -Recurse | Select-Object -First 1
           if (!$gradle) { throw 'Cocos did not export a Gradle project' }
           Set-Location $gradle.DirectoryName
-          .\gradlew.bat assembleDebug --no-daemon --max-workers=4 --stacktrace
-      - name: Verify debug signature and native Cocos library
+          .\gradlew.bat assembleDebug --build-cache --no-daemon --max-workers=4 --stacktrace
+      - name: Verify debug signature, package and native library
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
           $apk = Get-ChildItem table -File -Filter '*-debug.apk' -Recurse | Where-Object FullName -match 'outputs[\\/]apk' | Select-Object -First 1
@@ -103,18 +146,37 @@ jobs:
           $info = & "$bin/aapt.exe" dump badging $apk.FullName
           $info | Select-String '^package:|^native-code:|^launchable-activity:|^targetSdkVersion:'
           if (!($info -match "package: name='io.github.hdppppppp.doudizhu'")) { throw 'Wrong application ID' }
-          $so = jar tf $apk.FullName | Select-String "^lib/$env:ABI/.*\.so$"
-          $so
-          if (!($so -match 'libcocos')) { throw 'Native Cocos library missing' }
+          if (!($info -match "launchable-activity: name='com.cocos.game.RongxiaActivity'")) { throw 'Wrong launcher' }
+          python ci/native-cache.py inspect $apk.FullName
           New-Item -Type Directory out | Out-Null
           $file = "rongxia-$env:ABI-debug.apk"
           Copy-Item $apk.FullName "out/$file"
           $hash = (Get-FileHash "out/$file").Hash.ToLower()
           "$hash  $file" | Tee-Object -FilePath 'out/SHA256SUMS'
-      - uses: actions/upload-artifact@v4
+          "### $env:ABI cache hits" >> $env:GITHUB_STEP_SUMMARY
+          "Cocos SDK = ${{ steps.sdk.outputs.cache-hit }} | Gradle = ${{ steps.gradle.outputs.cache-hit || 'false' }} | native = ${{ steps.native.outputs.cache-hit || 'false' }}" >> $env:GITHUB_STEP_SUMMARY
+      - name: Save verified Cocos library
+        if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native-cache
+          key: ${{ steps.inputs.outputs.key }}
+      - name: Save shared Gradle state once
+        if: matrix.abi == 'arm64-v8a' && steps.gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *gradle-paths
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: rongxia-${{ matrix.abi }}
           path: out/
           if-no-files-found: error
           compression-level: 6
           retention-days: 14
+
+  check:
+    needs: android
+    uses: ./.github/workflows/smoke.yml
+    with:
+      build: ${{ format('{0}', github.run_id) }}

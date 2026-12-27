@@ -1,4 +1,4 @@
-import { copyFileSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 
@@ -21,6 +21,23 @@ for (const dir of readdirSync(join(android, 'res')).filter(name => name.startsWi
   copyFileSync('client/icon.png', join(android, 'res', dir, 'ic_launcher.png'));
 }
 copyFileSync('cli/packages/engine/LICENSE', join(output, 'data/LICENSE-Cocos.txt'));
+const licenses = join(output, 'data/licenses');
+mkdirSync(licenses, { recursive: true });
+const upstream = 'cli/packages/engine/licenses';
+for (const file of readdirSync(upstream).filter(name => /^(LICENSE_|zlib\.js_license)/.test(name))) {
+  copyFileSync(join(upstream, file), join(licenses, file));
+}
+const template = readFileSync(join(app, 'src/com/cocos/game/AppActivity.java'), 'utf8');
+const notice = template.match(/\/\*[\s\S]*?\*\//)?.[0];
+assert.ok(notice?.includes('Copyright'));
+writeFileSync(join(licenses, 'Cocos-Android-template.txt'), notice);
+
+// The debug export otherwise draws counters on top of the player's leftmost cards.
+replace(join(output, 'data/application.js'), 'this.showFPS = true', 'this.showFPS = false');
+appendFileSync(join(gradle, 'cfg.cmake'), [
+  '', 'set(USE_WEBVIEW OFF CACHE BOOL "Native rendering only" FORCE)',
+  'set(USE_V8_DEBUGGER OFF CACHE BOOL "No remote inspector" FORCE)', '',
+].join('\n'));
 
 // Keep upstream Cocos Android sources intact and add a small Kotlin platform adapter.
 replace(join(gradle, 'build.gradle'), /classpath 'com.android.tools.build:gradle:[^']+'/,

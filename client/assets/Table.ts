@@ -20,6 +20,7 @@ export class Table extends Component {
     private trick!: Node;
     private title!: Label;
     private previous!: Label;
+    private opponentCount!: Label;
     private message!: Label;
     private action!: Label;
     private count!: Label;
@@ -49,7 +50,7 @@ export class Table extends Component {
         ['2H', 'KC', '6S'].forEach((id, i) => this.card(this.board, id, 584 + i * 47, 165, 40, 53));
         this.text(this.board, '地主', 777, 165, 21, gold);
         this.text(this.board, '阿橘', 144, 337, 27, cream);
-        this.text(this.board, '电脑  ·  12 张', 144, 372, 20, '#C6EAD1');
+        this.opponentCount = this.text(this.board, '', 144, 372, 20, '#C6EAD1');
         this.text(this.board, '白团', 1136, 337, 27, cream);
         this.text(this.board, '电脑  ·  17 张', 1136, 372, 20, '#C6EAD1');
 
@@ -155,6 +156,7 @@ export class Table extends Component {
         this.won = false;
         this.title.string = '第 ' + (this.round + 1) + ' / ' + exercises.length + ' 题    ' + current.name;
         this.previous.string = '阿橘出牌';
+        this.opponentCount.string = '电脑  ·  ' + (17 - current.lead.length) + ' 张';
         this.action.string = '出牌';
         this.showTrick(current.lead);
         this.select(new Set(), current.tip);
