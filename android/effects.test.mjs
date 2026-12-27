@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync, readdirSync } from 'node:fs';
 import { cardAt, gap, handStart } from '../client/assets/Hand.ts';
-import { CountAlert, CuePlayer, animation, landing, playSounds } from '../client/assets/Effects.ts';
+import { CountAlert, CuePlayer, animation, callout, landing, playSounds } from '../client/assets/Effects.ts';
 import { finishingHand, freeHand, identify, names, practiceHint, practicePlay } from '../client/assets/Practice.ts';
 import { impact } from '../client/assets/Motion.ts';
 
@@ -25,10 +25,13 @@ test('all 14 practice combinations play their own landing family on the right fr
     assert.equal(result.remaining.length, 20 - ids.length);
     assert.equal(identify(ids.map(id => freeHand[id]).reverse()), type);
     const time = impact(animation(type), ids.length);
-    const cues = playSounds(type, time, null, false);
-    assert.equal(cues[0].name, 'throw');
+    const card = freeHand[ids[0]];
+    const cues = playSounds(type, card, time, null, false);
+    const voice = { at: 0, name: callout(type, card) };
+    assert.deepEqual(cues[0], voice);
+    assert.equal(cues[1].name, 'throw');
     assert.deepEqual(cues.at(-1), { at: time, name: landing[type] });
-    assert.deepEqual(playSounds(type, time, null, true), [{ at: 0, name: landing[type] }]);
+    assert.deepEqual(playSounds(type, card, time, null, true), [voice, { at: 0, name: landing[type] }]);
   }
 });
 
@@ -51,16 +54,21 @@ test('6 → 2 → 1 → 0 is a real playable sequence with exactly two audible w
     for (const i of picked) assert.equal(cardAt(handStart(hand.length) + i * gap + 4, hand.length), i);
     const result = practicePlay(hand, new Set(picked), true);
     assert.equal(result.type, type);
+    const firstCard = hand[picked[0]];
     hand = result.remaining;
     assert.equal(hand.length, count);
     const hit = impact(animation(type), picked.length);
-    const cues = playSounds(type, hit, alerts.commit(count), false);
+    const cues = playSounds(type, firstCard, hit, alerts.commit(count), false, count > 0);
     const player = new CuePlayer(sound => actual.push(sound));
     player.play(cues);
     for (let i = 0; i < 110; i++) player.tick(1/60);
     assert.equal(alerts.commit(count), null);
   }
-  assert.deepEqual(actual, ['throw', 'fuse', 'blast', 'two', 'throw', 'single', 'one', 'throw', 'single']);
+  assert.deepEqual(actual, [
+    'vo_bomb', 'throw', 'fuse', 'blast', 'pass', 'vo_left_2',
+    'vo_single_a', 'throw', 'single', 'pass', 'vo_left_1',
+    'vo_single_2', 'throw', 'single',
+  ]);
   assert.equal(cardAt(640, 0), -1);
 });
 
@@ -79,18 +87,20 @@ test('no alerts on 3+, initial snapshots, retries, skipped counts, replays, new 
 test('muting or pausing cancels later warnings. A long frame skips a stale fuse', () => {
   const played = [];
   const player = new CuePlayer(sound => played.push(sound));
-  player.play(playSounds('bomb', .705, 'two', false));
+  player.play(playSounds('bomb', 'KC', .705, 'two', false));
   player.tick(.112);
   player.clear();
   player.tick(2);
-  assert.deepEqual(played, ['throw', 'fuse', 'stop']);
-  player.play(playSounds('bomb', .705, null, false));
+  assert.deepEqual(played, ['vo_bomb', 'throw', 'fuse', 'stop']);
+  player.play(playSounds('bomb', 'KC', .705, null, false));
   player.tick(.75);
   assert.deepEqual(played.slice(-2), ['throw', 'blast']);
-  player.play(playSounds('single', .252, 'one', true));
+  player.play(playSounds('single', '2H', .252, 'one', true));
   assert.equal(played.at(-1), 'single');
-  player.tick(.18);
-  assert.equal(played.at(-1), 'one');
+  player.tick(.80);
+  assert.equal(played.at(-1), 'single');
+  player.tick(.20);
+  assert.equal(played.at(-1), 'vo_left_1');
 });
 
 test('free-practice hints always finish and all sounds are packaged offline', () => {
@@ -102,13 +112,12 @@ test('free-practice hints always finish and all sounds are packaged offline', ()
     hand = result.remaining;
   }
   assert.deepEqual(hand, []);
-  const kotlin = readFileSync('client/android/TableSounds.kt', 'utf8');
   const files = readdirSync('client/android/sfx').filter(f => f.endsWith('.wav'));
-  const samples = new Set([...Object.values(landing), 'pick', 'drop', 'throw', 'invalid', 'deal', 'pass', 'fuse', 'rocket', 'one', 'two']);
+  const samples = new Set([...Object.values(landing), 'pick', 'drop', 'throw', 'invalid', 'deal', 'pass', 'fuse', 'rocket']);
   assert.equal(files.length, samples.size);
   for (const id of samples) {
     const name = 'rx_' + id + '.wav';
-    assert.ok(files.includes(name) && kotlin.includes('"' + id + '" to R.raw.rx_' + id));
+    assert.ok(files.includes(name));
     const data = readFileSync('client/android/sfx/' + name);
     assert.equal(data.subarray(0, 4).toString(), 'RIFF');
     assert.equal(data.readUInt32LE(24), 32000);

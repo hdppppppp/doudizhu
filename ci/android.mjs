@@ -1,6 +1,7 @@
 import { appendFileSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { installAudio } from './audio.mjs';
 
 const root = process.argv[2];
 const android = join(root, 'native/engine/android');
@@ -55,11 +56,7 @@ for (const file of readdirSync('client/android').filter(name => name.endsWith('.
 }
 mkdirSync(join(app, 'res/xml'), { recursive: true });
 copyFileSync('client/android/network_security_config.xml', join(app, 'res/xml/network_security_config.xml'));
-const raw = join(app, 'res/raw');
-mkdirSync(raw, { recursive: true });
-for (const file of readdirSync('client/android/sfx').filter(name => /^rx_[a-z]+\.wav$/.test(name))) {
-  copyFileSync(join('client/android/sfx', file), join(raw, file));
-}
+installAudio(app);
 const manifest = join(app, 'AndroidManifest.xml');
 replace(manifest, 'com.cocos.game.AppActivity', 'com.cocos.game.RongxiaActivity');
 replace(manifest, 'android:usesCleartextTraffic="true"',

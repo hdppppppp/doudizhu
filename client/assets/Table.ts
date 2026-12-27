@@ -5,7 +5,7 @@ import {
 import { cardAt, cards, cardWidth, check, drag, exercises, gap, handStart } from './Hand';
 import { finishingHand, freeHand, names, practiceHint, practicePlay } from './Practice';
 import type { Combo } from './Practice';
-import { animation, CountAlert, CuePlayer, playSounds } from './Effects';
+import { alertTime, animation, CountAlert, CuePlayer, dealSounds, playSounds } from './Effects';
 import type { Sound } from './Effects';
 import { PlayFlare } from './Flare';
 import { captionDelay, center, flight, handX, handY, impact, mix, MotionClock, out, pose,
@@ -22,6 +22,7 @@ const lessons = [
     { name: '自由出牌', lead: [], tip: '自由组牌，打出任意合法牌型' },
 ];
 const silentKey = 'rongxia.muted';
+const voiceKey = 'rongxia.voiceOff';
 const tint = (hex: string) => new Color().fromHEX(hex);
 const isAndroid = () => sys.isNative && sys.os === sys.OS.ANDROID;
 const activity = 'com/cocos/game/RongxiaActivity';
@@ -41,6 +42,7 @@ export class Table extends Component {
     private leads: Node[] = [];
     private title!: Label;
     private soundAction!: Label;
+    private voiceAction!: Label;
     private shortcut!: Label;
     private otherCount!: Label;
     private oldTrick!: Node;
@@ -49,6 +51,7 @@ export class Table extends Component {
     private lastChoice: number[] = [];
     private low = new CountAlert(cards.length);
     private muted = false;
+    private voiceOn = true;
     private busy = false;
     private fx = new CuePlayer(name => this.sound(name));
     private previous!: Label;
@@ -129,12 +132,15 @@ export class Table extends Component {
 
         this.badge(86, 690, 104, 35, '#FFD375', '#FFF0AA', '我  地主', 18, '#743805');
         this.count = this.text(this.board, '', 244, 690, 20, cream);
-        this.guide = this.text(this.board, '', 614, 690, 19, '#BCE0CD');
+        this.guide = this.text(this.board, '', 563, 690, 19, '#BCE0CD');
         this.muted = sys.localStorage.getItem(silentKey) === '1';
-        this.soundAction = this.text(this.board, this.muted ? '音效 · 关' : '音效 · 开', 1000, 690, 20, '#BCE0CD');
-        this.buttons.push({ x: 1000, y: 690, width: 164, node: this.soundAction.node, run: () => this.toggleSound() });
-        this.motionAction = this.text(this.board, '', 1175, 690, 20, '#BCE0CD');
-        this.buttons.push({ x: 1175, y: 690, width: 168, node: this.motionAction.node, run: () => this.toggleMotion() });
+        this.voiceOn = sys.localStorage.getItem(voiceKey) !== '1';
+        this.voiceAction = this.text(this.board, this.voiceOn ? '配音 · 开' : '配音 · 关', 867, 690, 21, cream);
+        this.buttons.push({ x: 867, y: 690, width: 144, node: this.voiceAction.node, run: () => this.toggleVoice() });
+        this.soundAction = this.text(this.board, this.muted ? '音效 · 关' : '音效 · 开', 1017, 690, 21, '#BCE0CD');
+        this.buttons.push({ x: 1017, y: 690, width: 144, node: this.soundAction.node, run: () => this.toggleSound() });
+        this.motionAction = this.text(this.board, '', 1175, 690, 21, '#BCE0CD');
+        this.buttons.push({ x: 1175, y: 690, width: 158, node: this.motionAction.node, run: () => this.toggleMotion() });
         this.syncMotion();
         game.on(Game.EVENT_SHOW, this.syncMotion, this);
         game.on(Game.EVENT_HIDE, this.pauseTable, this);
@@ -169,22 +175,32 @@ export class Table extends Component {
     }
 
     private sound(name: Sound) {
-        if (isAndroid() && (!this.muted || name === 'stop')) {
+        const enabled = name.startsWith('vo_') ? this.voiceOn : !this.muted;
+        if (isAndroid() && (enabled || name.startsWith('stop'))) {
             native.reflection.callStaticMethod(activity, 'sound', '(Ljava/lang/String;)V', name);
         }
+    }
+
+    private toggleVoice() {
+        this.voiceOn = !this.voiceOn;
+        sys.localStorage.setItem(voiceKey, this.voiceOn ? '0' : '1');
+        this.voiceAction.string = this.voiceOn ? '配音 · 开' : '配音 · 关';
+        if (!this.voiceOn) this.fx.mute(true);
+        console.log('[Rongxia] voice ' + this.voiceOn);
     }
 
     private toggleSound() {
         this.muted = !this.muted;
         sys.localStorage.setItem(silentKey, this.muted ? '1' : '0');
         this.soundAction.string = this.muted ? '音效 · 关' : '音效 · 开';
-        if (this.muted) this.fx.clear();
+        if (this.muted) this.fx.mute(false);
         else this.sound('pick');
         console.log('[Rongxia] sound ' + !this.muted);
     }
 
     private pauseTable() {
         this.fx.clear();
+        this.replayIn = 0;
         this.pending = undefined;
         if (this.stroke) this.select(this.stroke.before, this.tip());
         this.stroke = undefined;
@@ -313,7 +329,7 @@ export class Table extends Component {
         return lessons[this.round].tip;
     }
 
-    private reset(deal = false) {
+    private reset(deal = false, replay = false) {
         if (!deal && !this.won && (this.round < finish || this.selected.size > 0)) {
             this.select(new Set(), this.tip());
             return;
@@ -360,9 +376,7 @@ export class Table extends Component {
             lead.setScale(.63 + k * .37, .63 + k * .37, 1);
             alpha.opacity = Math.round(unit(t * 3) * 255);
         });
-        const cues: { at: number, name: Sound }[] = [{ at: 0, name: 'deal' }];
-        if (current.lead.length) cues.push({ at: .27, name: current.lead.length === 2 ? 'pair' : 'run' });
-        if (!this.muted) this.fx.play(cues);
+        this.fx.play(dealSounds(current.lead, replay), this.voiceOn, !this.muted);
         this.dealing = true;
         const fade = this.handLayer.getComponent(UIOpacity)!;
         for (const card of this.pool.values()) card.node.active = false;
@@ -406,7 +420,7 @@ export class Table extends Component {
         const replay = this.won;
         const ids = replay ? this.lastChoice : this.round < finish ? exercises[this.round].hint :
             practiceHint(this.deck, this.round === finish);
-        if (replay) this.reset(true);
+        if (replay) this.reset(true, true);
         this.select(new Set(ids), replay ? '重播这手牌' : '已选好一手牌，点「出牌」试试', true);
         if (replay) {
             if (this.clock.reduced) this.play(true);
@@ -489,21 +503,15 @@ export class Table extends Component {
         this.previous.color = tint(gold);
         this.removeTrick();
 
-        if (!this.muted) {
-            const cues = playSounds(type, hit, alert, this.clock.reduced);
-            if (this.round === finish && remaining) {
-                const first = (this.clock.reduced ? 0 : hit) + (heavy ? .254 : .061);
-                cues.push({ at: first, name: 'pass' });
-                cues.sort((a, b) => a.at - b.at);
-            }
-            this.fx.play(cues);
-        }
+        const cues = playSounds(type, this.deck[ids[0]], hit, alert, this.clock.reduced,
+                                this.round === finish && remaining > 0);
+        this.fx.play(cues, this.voiceOn, !this.muted);
         this.count.string = '剩余 ' + remaining + ' 张';
         this.count.color = tint(alert ? '#FFCD5D' : cream);
         this.clock.play(this.count, .36, t => {
             const k = 1 + (alert ? .20 : .045) * Math.sin(t * Math.PI) * (1 - t * .45);
             this.count.node.setScale(k, k, 1);
-        }, hit + (alert ? heavy ? .38 : .155 : 0));
+        }, alert ? alertTime(type, hit) : hit);
         rest.forEach(({ node }, slot) => {
             const x = node.position.x, y = node.position.y;
             const dest = home(slot, remaining) - center;

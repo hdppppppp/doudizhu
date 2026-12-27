@@ -5,8 +5,9 @@ export const landing = {
     straight: 'run', pairs: 'chain', plane: 'plane', planeSingles: 'plane', planePairs: 'plane',
     fourSingles: 'quad', fourPairs: 'quad', bomb: 'blast', rocket: 'blast',
 } as const;
+export type Voice = `vo_${string}`;
 export type Sound = typeof landing[Combo] | 'pick' | 'drop' | 'throw' | 'pass' | 'invalid'
-    | 'deal' | 'fuse' | 'rocket' | 'two' | 'one' | 'stop';
+    | 'deal' | 'fuse' | 'rocket' | Voice | 'stop' | 'stopVoice' | 'stopEffects';
 export type Animation = 'straight' | 'pair' | 'bomb' | 'rocket' | 'basic';
 
 export function animation(type: Combo): Animation {
@@ -29,8 +30,39 @@ export class CountAlert {
     }
 }
 
-export function playSounds(combo: Combo, hit: number, alert: 'one' | 'two' | null, reduced: boolean): SoundCue[] {
-    const list: SoundCue[] = [];
+// Called only after the move is legal, while the selected cards are still in the hand.
+// The three rank-specific combinations have a single rank, regardless of suit or order.
+export function callout(combo: Combo, firstCard: string): Voice {
+    const group = combo.toLowerCase();
+    if (combo !== 'single' && combo !== 'pair' && combo !== 'triple') return `vo_${group}`;
+    const rank = firstCard.slice(0, -1).toLowerCase();
+    return `vo_${group}_${rank === '大' ? 'big' : rank === '小' ? 'small' : rank}`;
+}
+
+export function dealSounds(lead: readonly string[], replay = false): SoundCue[] {
+    if (replay) return [];
+    const cues: SoundCue[] = [{ at: 0, name: 'deal' }];
+    if (lead.length) {
+        const combo = lead.length === 2 ? 'pair' : 'straight';
+        const line = callout(combo, lead[0]);
+        cues.push({ at: .05, name: `vo_cpu_${line.slice(3)}` }, { at: .27, name: landing[combo] });
+    }
+    return cues;
+}
+
+// Leave a short breath after the longest spoken line in each family. Tests check
+// these intervals against the actual decoded PCM lengths, including reduced motion.
+export function alertTime(combo: Combo, hit: number) {
+    if (combo === 'bomb') return Math.max(.81, hit + .38);
+    if (combo === 'rocket') return 1.25;
+    if (combo === 'single' || combo === 'triple' || combo === 'tripleSingle' || combo === 'fourSingles') return .96;
+    if (combo === 'triplePair' || combo === 'fourPairs' || combo === 'planeSingles' || combo === 'planePairs') return 1.14;
+    return .78;
+}
+
+export function playSounds(combo: Combo, card: string, hit: number, alert: 'one' | 'two' | null,
+                           reduced: boolean, opponentsPass = false): SoundCue[] {
+    const list: SoundCue[] = [{ at: 0, name: callout(combo, card) }];
     const heavy = combo === 'bomb' || combo === 'rocket';
     if (!reduced) {
         list.push({ at: 0, name: 'throw' });
@@ -38,7 +70,8 @@ export function playSounds(combo: Combo, hit: number, alert: 'one' | 'two' | nul
     }
     const at = reduced ? 0 : hit;
     list.push({ at, name: landing[combo] });
-    if (alert) list.push({ at: at + (heavy ? .38 : .155), name: alert });
+    if (opponentsPass) list.push({ at: at + (heavy ? .254 : .061), name: 'pass' });
+    if (alert) list.push({ at: alertTime(combo, at), name: alert === 'two' ? 'vo_left_2' : 'vo_left_1' });
     return list;
 }
 
@@ -49,10 +82,16 @@ export class CuePlayer {
     private send: (name: Sound) => void;
     constructor(send: (name: Sound) => void) { this.send = send; }
 
-    play(cues: SoundCue[]) {
-        this.queue = cues;
+    play(cues: SoundCue[], voiceOn = true, effectsOn = true) {
+        // A new accepted move replaces any outdated count from the previous move.
+        this.queue = cues.filter(cue => cue.name.startsWith('vo_') ? voiceOn : effectsOn);
         this.time = 0;
         this.tick(0);
+    }
+
+    mute(voice: boolean) {
+        this.queue = this.queue.filter(cue => cue.name.startsWith('vo_') !== voice);
+        this.send(voice ? 'stopVoice' : 'stopEffects');
     }
 
     tick(dt: number) {

@@ -137,19 +137,3 @@ dry = y.copy()
 for offset, amp in [(.039, .29), (.105, .16), (.184, .083)]:
     at(y, offset, dry, amp)
 export("blast", y, .88)
-
-# Two short porcelain clacks for two cards. One brighter, long warning for one.
-for count in (2, 1):
-    t = timeline(.38 if count == 2 else .59)
-    d = .071 if count == 2 else .18
-    base = 730 if count == 2 else 962
-    stroke = (resonator(t, base, d, .012, .0015)
-              + .37 * resonator(t, base*2.61, d*.61, .004)
-              + .17 * resonator(t, base*4.12, d*.45, .003)
-              + .43 * noise(t, 480, 3820) * hit(t, .00055, .013)
-              + .39 * resonator(t, 321, .053, .2))
-    y = np.zeros_like(timeline(.635))
-    at(y, 0, stroke)
-    if count == 2:
-        at(y, .186, stroke, .97)
-    export("two" if count == 2 else "one", y, .61)

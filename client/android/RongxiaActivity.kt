@@ -42,8 +42,7 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun sound(name: String) {
             val activity = current.get() ?: return
             activity.runOnUiThread {
-                if (name == "stop") activity.sounds?.silence()
-                else if (activity.hasWindowFocus()) activity.sounds?.play(name)
+                if (name.startsWith("stop") || activity.hasWindowFocus()) activity.sounds?.play(name)
             }
         }
 
