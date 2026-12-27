@@ -1,5 +1,6 @@
 package com.cocos.game
 
+import android.content.Intent
 import android.os.Bundle
 import android.util.Log
 import android.view.HapticFeedbackConstants
@@ -19,6 +20,15 @@ class RongxiaActivity : AppActivity() {
 
     companion object {
         @Volatile private var current = WeakReference<RongxiaActivity>(null)
+
+        @JvmStatic fun openRoom() {
+            val activity = current.get() ?: return
+            activity.runOnUiThread {
+                if (!activity.isDestroyed && activity.hasWindowFocus()) {
+                    activity.startActivity(Intent(activity, RoomActivity::class.java))
+                }
+            }
+        }
 
         // Called on the Cocos game thread. Respect the user's system haptics setting.
         @JvmStatic fun confirmPlay() {

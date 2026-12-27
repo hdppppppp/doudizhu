@@ -45,7 +45,12 @@ export class Table extends Component {
         this.text(this.board, '榕下牌局', 124, 48, 38, cream);
         this.badge(270, 49, 70, 36, '#AA372A', '#EFA55F', '练习', 20, cream);
         this.title = this.text(this.board, '', 646, 46, 24, cream);
-        this.button(1122, 51, 188, '换一题  ›', '#123633', '#D5B47C', cream, () => this.next());
+        this.button(956, 51, 140, '换一题', '#123633', '#D5B47C', cream, () => this.next());
+        this.button(1133, 51, 166, '好友房  ›', '#9DEBD1', '#DAFFEB', '#105041', () => {
+            if (sys.isNative && sys.os === sys.OS.ANDROID) {
+                native.reflection.callStaticMethod('com/cocos/game/RongxiaActivity', 'openRoom', '()V');
+            }
+        });
         this.badge(center, 166, 404, 62, '#103E37', '#ECB669', '', 0, cream);
         this.text(this.board, '底牌', 503, 165, 21, cream);
         ['2H', 'KC', '6S'].forEach((id, i) => this.card(this.board, id, 584 + i * 47, 165, 40, 53));

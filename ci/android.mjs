@@ -50,7 +50,17 @@ replace(build, 'android {', `kotlin {
     }
 }
 android {`);
-copyFileSync('client/android/RongxiaActivity.kt', join(app, 'src/com/cocos/game/RongxiaActivity.kt'));
+for (const file of readdirSync('client/android').filter(name => name.endsWith('.kt'))) {
+  copyFileSync(join('client/android', file), join(app, 'src/com/cocos/game', file));
+}
+mkdirSync(join(app, 'res/xml'), { recursive: true });
+copyFileSync('client/android/network_security_config.xml', join(app, 'res/xml/network_security_config.xml'));
 const manifest = join(app, 'AndroidManifest.xml');
 replace(manifest, 'com.cocos.game.AppActivity', 'com.cocos.game.RongxiaActivity');
-replace(manifest, 'android:usesCleartextTraffic="true"', 'android:usesCleartextTraffic="false"');
+replace(manifest, 'android:usesCleartextTraffic="true"',
+  'android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config"');
+replace(manifest, '</application>', `    <activity android:name="com.cocos.game.RoomActivity"
+            android:screenOrientation="sensorLandscape"
+            android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen"
+            android:exported="false" />
+    </application>`);
