@@ -1,12 +1,27 @@
 import { HttpException } from '@nestjs/common';
 import { type User } from '../auth/auth.guard';
-import { act, advance, GameError, type GameState, hint, newGame, takeOver, view } from '../game';
+import { act, advance, GameError, type GameState, type GameView, hint, newGame, takeOver, view } from '../game';
 
 export type Seat = { userId: string | null; username: string | null; ready: boolean };
-export type Room = { id: string; code: string; seats: Seat[]; game: GameState | null };
+type Result = { mySeat: number; seats: ReturnType<typeof publicSeats>; game: GameView };
+export type Room = {
+  id: string;
+  code: string;
+  seats: Seat[];
+  game: GameState | null;
+  pending?: Record<string, Result> | null;
+};
 export const human = (user: User): Seat => ({ userId: user.id, username: user.username, ready: true });
 const computer = (): Seat => ({ userId: null, username: null, ready: true });
-const canStart = (room: Room) => !room.game && room.seats.length === 3 && room.seats.every(s => s.ready);
+const canStart = (room: Room) =>
+  !room.game && !room.pending && room.seats.length === 3 && room.seats.every(s => s.ready);
+
+function publicSeats(seats: Seat[], pending?: Room['pending']) {
+  return seats.map((s, index) => ({
+    index, computer: s.userId === null, username: s.username, ready: s.ready,
+    settling: !!(s.userId && pending?.[s.userId]),
+  }));
+}
 
 export function fail(error: string, status = 409): never {
   throw new HttpException({ error }, status);
@@ -45,15 +60,36 @@ function leave(room: Room, seat: number, now: number) {
   }
 }
 
-function play(room: Room, seat: number, action: 'bid' | 'play' | 'pass' | 'next', body: unknown, now: number) {
-  const game = room.game;
-  if (!game) fail('NO_GAME');
+function checkedMove(game: Pick<GameView, 'gameId' | 'version'>, body: unknown) {
   const input = body as { gameId?: unknown; version?: unknown; bid?: number; cards?: string[] } | null;
   if (!input || input.gameId !== game.gameId || input.version !== game.version) fail('STALE_GAME');
-  if (action === 'next') {
-    if (game.phase !== 'settled') fail('GAME_IN_PROGRESS');
-    return resetLobby(room);
-  }
+  return input;
+}
+
+// A participant can see the final move and exit before another device polls.
+// Preserve each remaining human's own result with the original seat numbering
+// before changing the lineup or transferring ownership in the lobby.
+function rememberResults(room: Room, exiting: number, game: GameState, now: number) {
+  const seats = publicSeats(room.seats);
+  const pending: Record<string, Result> = {};
+  room.seats.forEach(({ userId }, mySeat) => {
+    if (userId && mySeat !== exiting) {
+      pending[userId] = { mySeat, seats, game: view(game, mySeat, now) };
+    }
+  });
+  room.pending = Object.keys(pending).length ? pending : null;
+}
+
+function clearResult(room: Room, userId: string) {
+  const remaining = { ...room.pending };
+  delete remaining[userId];
+  room.pending = Object.keys(remaining).length ? remaining : null;
+}
+
+function play(room: Room, seat: number, action: 'bid' | 'play' | 'pass', body: unknown, now: number) {
+  const game = room.game;
+  if (!game) fail('NO_GAME');
+  const input = checkedMove(game, body);
   try {
     act(game, seat, action, { bid: input.bid, cards: input.cards }, now);
   } catch (error) {
@@ -65,8 +101,7 @@ function play(room: Room, seat: number, action: 'bid' | 'play' | 'pass' | 'next'
 export function change(room: Room, user: User, action: string, body: unknown, now: number) {
   const seat = seatOf(room, user);
   const seats = room.seats;
-  if (action === 'join') {
-    if (seat >= 0) return;
+  if (action === 'join' && seat < 0) {
     if (room.game) fail('GAME_IN_PROGRESS');
     if (seats.length === 3) fail('ROOM_FULL');
     seats.push(human(user));
@@ -74,8 +109,25 @@ export function change(room: Room, user: User, action: string, body: unknown, no
   }
   if (seat < 0) fail('NOT_SEATED', 403);
   if (room.game) advance(room.game, now);
-  if (action === 'leave') return leave(room, seat, now);
-  if (action === 'bid' || action === 'pass' || action === 'play' || action === 'next') {
+  // A repeated join is a refresh of the existing seat, even after the deal starts.
+  if (action === 'join') return;
+  const pending = room.pending?.[user.id];
+  if (action === 'leave') {
+    if (pending) clearResult(room, user.id);
+    if (room.game?.phase === 'settled') rememberResults(room, seat, room.game, now);
+    return leave(room, seat, now);
+  }
+  if (action === 'next') {
+    const game = pending?.game ?? room.game;
+    if (!game) fail('NO_GAME');
+    checkedMove(game, body);
+    if (pending) return clearResult(room, user.id);
+    if (room.game?.phase !== 'settled') fail('GAME_IN_PROGRESS');
+    rememberResults(room, seat, room.game, now);
+    return resetLobby(room);
+  }
+  if (pending) fail('GAME_IN_PROGRESS');
+  if (action === 'bid' || action === 'pass' || action === 'play') {
     return play(room, seat, action, body, now);
   }
   if (room.game) fail('GAME_IN_PROGRESS');
@@ -107,12 +159,17 @@ export function change(room: Room, user: User, action: string, body: unknown, no
 export function project(room: Room, user: User, now: number) {
   const mine = seatOf(room, user);
   const game = room.game;
+  const pending = mine >= 0 && room.pending?.[user.id];
+  if (pending) {
+    return {
+      roomId: room.id, code: room.code, seats: pending.seats, mySeat: pending.mySeat,
+      canStart: false, game: { ...pending.game, serverTime: now, hint: [] as string[] },
+    };
+  }
   return {
     roomId: room.id,
     code: room.code,
-    seats: room.seats.map((s, index) => ({
-      index, computer: s.userId === null, username: s.username, ready: s.ready,
-    })),
+    seats: publicSeats(room.seats, room.pending),
     mySeat: mine < 0 ? null : mine,
     canStart: canStart(room),
     game: !game ? null : mine < 0 ? { phase: game.phase } : {

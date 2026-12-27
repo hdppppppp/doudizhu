@@ -76,7 +76,17 @@ function deal(game: GameState) {
 function turnDuration(game: GameState): number {
   if (!game.computers[game.turn]) return game.phase === 'bid' ? 10000 : 20000;
   const last = game.events.at(-1);
-  return last?.action === 'play' && last.remaining <= 2 ? 2100 : 800;
+  if (last?.action !== 'play') return 1000;
+  // Allow the mobile client to finish the previous move. A low-card line
+  // follows the combination call and can run until 2.62 s after a rocket.
+  if (last.remaining <= 2) return 3000;
+  switch (last.type) {
+    case 'bomb': case 'rocket': return 1700;
+    case 'triple': case 'tripleSingle': case 'triplePair':
+    case 'planeSingles': case 'planePairs': case 'fourPairs': return 1350;
+    case 'single': return 1150;
+    default: return 1000;
+  }
 }
 
 export function newGame(computers: boolean[], now: number): GameState {

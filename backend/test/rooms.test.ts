@@ -240,10 +240,28 @@ test('three human seats can reconnect, finish a full deal via hints and play aga
   assert.equal(current.scores.reduce((a, b) => a + b), 0);
   assert.ok(current.scores.every(score => score !== 0));
   assert.deepEqual((await read(observer, room.code)).game, { phase: 'settled' });
-  const next = await act(owner, room, 'next', { gameId: current.gameId, version: current.version });
+  const result = { gameId: current.gameId, version: current.version };
+  const next = await act(owner, room, 'next', result);
   assert.equal(next.game, null);
   assert.deepEqual(next.seats.map(seat => seat.ready), [true, false, false]);
-  await act(friend, room, 'ready');
+  // The other devices may have missed the last move. Their results survive
+  // the winner returning to the lobby, process restarts and stale requests.
+  await app.close();
+  await start();
+  assert.equal((await read(owner)).game, null);
+  assert.equal((await read(observer, room.code)).game, null);
+  await reject(act(friend, room, 'next', { ...result, version: result.version - 1 }), 409, 'STALE_GAME');
+  await reject(act(friend, room, 'ready'), 409, 'GAME_IN_PROGRESS');
+  const friendResult = game(await act(friend, room, 'join'));
+  assert.equal(friendResult.phase, 'settled');
+  assert.deepEqual(friendResult.scores, current.scores);
+  assert.equal(friendResult.hand.length, current.counts[1]);
+  assert.equal((await act(friend, room, 'next', result)).game, null);
+  assert.equal((await act(friend, room, 'ready')).canStart, false);
+  const rivalResult = game(await read(rival));
+  assert.equal(rivalResult.phase, 'settled');
+  assert.equal(rivalResult.hand.length, current.counts[2]);
+  assert.equal((await act(rival, room, 'next', result)).game, null);
   await act(rival, room, 'ready');
   const second = game(await act(owner, room, 'start'));
   assert.notEqual(second.gameId, current.gameId);

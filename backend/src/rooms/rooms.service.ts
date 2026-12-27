@@ -23,6 +23,7 @@ export class RoomsService implements OnApplicationBootstrap {
           code text NOT NULL UNIQUE CHECK (code ~ '^[0-9]{6}$'),
           game jsonb
         );
+        ALTER TABLE rooms ADD COLUMN IF NOT EXISTS pending jsonb;
         CREATE TABLE IF NOT EXISTS room_seats (
           room_id uuid NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
           position smallint NOT NULL CHECK (position BETWEEN 0 AND 2),
@@ -41,7 +42,7 @@ export class RoomsService implements OnApplicationBootstrap {
       'code' in lookup ? ['code = $1', lookup.code] :
         ['id = (SELECT room_id FROM room_seats WHERE user_id = $1)', lookup.userId];
     const row = await client.query<StoredRoom>(
-      'SELECT id, code, game FROM rooms WHERE ' + where + ' FOR UPDATE', [value]);
+      'SELECT id, code, game, pending FROM rooms WHERE ' + where + ' FOR UPDATE', [value]);
     if (!row.rows[0]) return null;
     const { rows: seats } = await client.query<Seat>(`
       SELECT s.user_id AS "userId", u.username, s.ready
@@ -119,13 +120,14 @@ export class RoomsService implements OnApplicationBootstrap {
       const now = Date.now();
       const oldSeats = JSON.stringify(room.seats);
       const version = room.game?.version;
+      const pending = room.pending;
       change(room, user, action, body, now);
       if (!room.seats.length) {
         await client.query('DELETE FROM rooms WHERE id = $1', [id]);
       } else {
         if (JSON.stringify(room.seats) !== oldSeats) await this.saveSeats(client, room);
-        if (version !== room.game?.version) {
-          await client.query('UPDATE rooms SET game = $2 WHERE id = $1', [id, room.game]);
+        if (version !== room.game?.version || pending !== room.pending) {
+          await client.query('UPDATE rooms SET game = $2, pending = $3 WHERE id = $1', [id, room.game, room.pending]);
         }
       }
       return project(room, user, now);
