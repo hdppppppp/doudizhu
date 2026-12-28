@@ -10,7 +10,9 @@ export function localRules() {
     .replace("from 'node:crypto';", "from './LocalRandom';")
     .replace('game.events.at(-1)', 'game.events[game.events.length - 1]');
   assert.match(rules, /from '\.\/LocalRandom'/);
-  const modules = { cards: source('cards'), bot: source('bot'), rules };
+  const modules = {
+    cards: source('cards'), bot: source('bot'), plan: source('plan'), strategy: source('strategy'), rules,
+  };
   for (const code of Object.values(modules)) assert.doesNotMatch(code, /from ['"]node:/);
   return modules;
 }

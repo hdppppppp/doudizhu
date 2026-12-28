@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'node:crypto';
 import { chooseBid, suggest } from './bot';
 import { beats, deck, identify, rankOf, sorted, type Combo, type Pattern } from './cards';
+import { chooseCall, chooseDouble, choosePlay } from './strategy';
 
 export class GameError extends Error {
   readonly code: string;
@@ -270,10 +271,14 @@ export function hint(game: GameState, seat: number): string[] {
 }
 
 function botPlay(game: GameState, seat: number): string[] {
-  const teammateLed = game.landlord !== seat && !!game.target && game.target.seat !== game.landlord;
-  const opponentHasOne = game.hands.some((hand, other) =>
-    other !== seat && (seat === game.landlord || other === game.landlord) && hand.length === 1);
-  return suggest(game.hands[seat], game.target, teammateLed, opponentHasOne);
+  const played: string[] = [];
+  for (const event of game.events) {
+    if (event.deal === game.deal && event.cards) played.push(...event.cards);
+  }
+  return choosePlay(game.hands[seat], {
+    seat, landlord: game.landlord!, counts: game.hands.map(hand => hand.length),
+    target: game.target, kitty: game.kitty, played,
+  });
 }
 
 export function advance(game: GameState, now: number): void {
@@ -282,8 +287,9 @@ export function advance(game: GameState, now: number): void {
   while (game.phase !== 'settled' && game.deadline <= now) {
     if (game.phase === 'double') {
       const seat = game.doubling!.due.findIndex((due, i) => due === game.deadline && game.doubles[i] === null);
-      const strength = game.computers[seat] ? chooseBid(game.hands[seat], 0) : 0;
-      const factor = strength === 3 ? 4 : strength === 2 ? 2 : 1;
+      const robs = game.events.filter(e => e.deal === game.deal && e.rob && e.bid).length;
+      const factor = game.computers[seat]
+        ? chooseDouble(game.hands[seat], seat === game.landlord, game.kitty, robs) : 1;
       apply(game, 'double', { factor }, game.deadline, true, seat);
       continue;
     }
@@ -291,7 +297,8 @@ export function advance(game: GameState, now: number): void {
     const hand = game.hands[seat];
     const computer = game.computers[seat];
     if (game.phase === 'bid') {
-      const value = computer ? chooseBid(hand, game.highBid) : 0;
+      const value = !computer ? 0 : game.rulesVersion === 3
+        ? chooseCall(hand, game.highBid > 0, !!game.finalRob) : chooseBid(hand, game.highBid);
       apply(game, 'bid', { bid: game.rulesVersion === 1 ? value : Math.min(value, 1) }, game.deadline, true);
     } else {
       const cards = computer ? botPlay(game, seat) : game.target ? [] : [hand[hand.length - 1]];

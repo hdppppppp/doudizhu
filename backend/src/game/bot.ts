@@ -1,6 +1,6 @@
 import { ace, beats, bigJoker, identify, rankOf, smallJoker, sorted, type Combo, type Pattern } from './cards';
 
-function group(hand: readonly string[]): string[][] {
+export function group(hand: readonly string[]): string[][] {
   const groups = Array.from({ length: 15 }, (): string[] => []);
   for (const card of hand) groups[rankOf(card)].push(card);
   return groups;
@@ -17,7 +17,7 @@ export function chooseBid(hand: readonly string[], highBid: number): number {
 }
 
 // Main copies per rank, optional wings per rank, and minimum number of ranks.
-const shapes: [Combo, number, number, number][] = [
+export const shapes: [Combo, number, number, number][] = [
   ['single', 1, 0, 1], ['pair', 2, 0, 1], ['triple', 3, 0, 1],
   ['tripleSingle', 3, 1, 1], ['triplePair', 3, 2, 1],
   ['straight', 1, 0, 5], ['pairs', 2, 0, 3], ['plane', 3, 0, 2],

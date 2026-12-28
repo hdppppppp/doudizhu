@@ -47,10 +47,18 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           npm run build
       - name: Run unit and database integration tests
+        env:
+          GAME_SIMULATIONS: 10000
         run: |
           set -eo pipefail
           npm test | tee tests.txt
           echo "npm cache hit = ${{ steps.node.outputs.cache-hit || 'false' }}" >> "$GITHUB_STEP_SUMMARY"
+      - name: Compare both sides on 5000 identical deals against the previous bot
+        run: |
+          set -euo pipefail
+          node dist-test/test/strategy-match.js 5000 100001 | tee strategy-match.json
+          echo '### Bot comparison (fixed auction, both sides)' >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' strategy-match.json >> "$GITHUB_STEP_SUMMARY"
       - name: Package and start with production dependencies only
         run: |
           set -euo pipefail
@@ -64,7 +72,7 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           curl --fail --retry 10 --retry-delay 1 --retry-connrefused http://127.0.0.1:8080/health || { cat server.log; exit 1; }
           node ../smoke.mjs
-          cp ../tests.txt ../out/
+          cp ../tests.txt ../strategy-match.json ../out/
           cd ../out
           sha256sum *.zip | tee SHA256SUMS
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
