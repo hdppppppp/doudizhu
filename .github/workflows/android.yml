@@ -3,7 +3,7 @@ name: Cocos native Android
 on:
   push:
     branches: [main, experiment/cocos-android]
-    paths: ['.github/workflows/android.yml', 'client/**', 'ci/**', 'backend/src/game/**']
+    paths: ['.github/workflows/android.yml', 'android/check-package.py', 'client/**', 'ci/**', 'backend/src/game/**']
   workflow_dispatch:
     inputs:
       variant:
@@ -184,6 +184,7 @@ jobs:
             }
           }
           python ci/native-cache.py inspect $apk.FullName
+          $env:AAPT2 = Join-Path $bin 'aapt2.exe'
           python android/check-package.py $apk.FullName
           New-Item -Type Directory out | Out-Null
           $file = "rongxia-$env:ABI-$suffix.apk"

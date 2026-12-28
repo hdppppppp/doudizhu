@@ -2,8 +2,21 @@
 import json
 import os
 from pathlib import Path
+import re
+import subprocess
 import sys
 import zipfile
+
+
+def audio_paths(apk):
+    # AAPT2 shortens release paths (e.g. res/qo.wav). Check each named raw
+    # resource against its own bytes, so swapped recordings fail as well.
+    tool = os.environ.get("AAPT2", "aapt2")
+    resources = subprocess.check_output([tool, "dump", "resources", apk.filename],
+                                        encoding="utf-8", errors="replace")
+    return dict(re.findall(r"(?m)^\s*resource 0x[\da-fA-F]+ raw/(\w+)\s+"
+                           r"\(\) \(file\) (res/\S+)", resources))
+
 
 with zipfile.ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None, "corrupt APK"
@@ -26,6 +39,11 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     assert sorted(lines) == [sample.stem for sample in voices]
     assert len(effects) == 17 and len(voices) == 57
     assert any(b"vo_left_2" in apk.read(p) and b"stopVoice" in apk.read(p) for p in scripts)
-    for sample in effects + voices:
-        assert apk.read("res/raw/" + sample.name) == sample.read_bytes(), sample.name
+    samples = effects + voices
+    paths = {s.stem: "res/raw/" + s.name for s in samples}
+    if not set(paths.values()).issubset(apk.namelist()):
+        paths = audio_paths(apk)
+    for sample in samples:
+        assert sample.stem in paths, "Missing raw resource " + sample.stem
+        assert apk.read(paths[sample.stem]) == sample.read_bytes(), sample.name
     print("Verified scene, Kotlin activities, room, Cocos, 17 effects and 57 offline Mandarin calls")
