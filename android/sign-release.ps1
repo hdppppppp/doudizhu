@@ -5,10 +5,12 @@
 param(
     [string] $JavaHome = $env:JAVA_HOME,
     [string] $BuildTools = "$env:ANDROID_HOME/build-tools/36.0.0",
-    [string] $IdentityDir = "$env:LOCALAPPDATA/Rongxia/Signing"
+    [string] $IdentityDir = "$env:LOCALAPPDATA/Rongxia/Signing",
+    [string] $InputRoot
 )
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
+if (!$InputRoot) { $InputRoot = "$repo/out" }
 $version = Get-Content -Raw -LiteralPath "$repo/client/version.json" | ConvertFrom-Json
 $name = $version.name
 if ($name -notmatch '^\d+\.\d+\.\d+$' -or $version.code -le 1) { throw 'Invalid release version' }
@@ -26,7 +28,7 @@ $inputs = @{}
 # Do all inspection before opening the key. Do not sign arbitrary local files.
 foreach ($abi in $abis) {
     $base = "rongxia-$abi-release-unsigned"
-    $folder = "$repo/out/$base"
+    $folder = Join-Path $InputRoot $base
     $apk = (Get-Item -LiteralPath "$folder/$base.apk").FullName
     $digest = (Get-FileHash -LiteralPath $apk).Hash.ToLowerInvariant()
     $manifest = (Get-Content -LiteralPath "$folder/SHA256SUMS" -Raw).Trim()

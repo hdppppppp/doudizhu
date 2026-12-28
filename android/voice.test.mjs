@@ -16,6 +16,38 @@ const seconds = key => (clip(key).length - 44) / 48000;
 const ranks = ['3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A', '2'];
 const spoken = [...'三四五六七八九十勾圈K尖二'];
 
+test('each selectable voice covers the same calls and finishes before its one- or two-card warning', () => {
+  const { packs, effects } = JSON.parse(readFileSync('client/android/media/index.json', 'utf8'));
+  assert.equal(packs[0].id, 'mandarin');
+  assert.equal(new Set(packs.map(pack => pack.id)).size, packs.length);
+  assert.equal(new Set(packs.map(pack => pack.label)).size, packs.length);
+  assert.ok(packs.length >= 17 && packs.length <= 20);
+  const expected = [...Object.keys(lines), 'vo_bid0', 'vo_bid1', 'vo_bid2', 'vo_bid3', 'vo_pass'].sort();
+  for (const { id, clips } of packs) {
+    assert.deepEqual(Object.keys(clips).sort(), expected, id);
+    assert.notEqual(clips.vo_left_1[2], clips.vo_left_2[2], id);
+    for (const type of Object.keys(names)) {
+      const hand = ['single', 'pair', 'triple'].includes(type) ? ranks.map(rank => rank + 'S') : ['KS'];
+      if (type === 'single') hand.push('大R', '小B');
+      for (const card of hand) {
+        const key = callout(type, card);
+        const seconds = clips[key][1] / 1000;
+        assert.ok(seconds > 0 && seconds <= 5.3, id + '/' + key);
+        for (const reduced of [false, true]) for (const count of ['one', 'two']) {
+          const cues = playSounds(type, card, impact(animation(type), 8), count, reduced, true, seconds);
+          assert.equal(cues[0].name, key);
+          assert.equal(cues.at(-1).name, count === 'one' ? 'vo_left_1' : 'vo_left_2');
+          assert.ok(cues.at(-1).at >= seconds + .07, id + '/' + key);
+          assert.ok(cues.every((cue, i) => !i || cue.at >= cues[i - 1].at), id + '/' + key);
+        }
+      }
+    }
+  }
+  for (const [a, b] of [['uiClick', 'uiBack'], ['pick', 'drop'], ['blast', 'rocketBlast'], ['deal', 'endgameDeal']]) {
+    assert.notEqual(effects[a].sha256, effects[b].sha256, a + ' and ' + b);
+  }
+});
+
 test('the real second exercise answers the opponent’s pair of aces with 对二 in the player voice', () => {
   const drill = exercises[1];
   const choice = new Set(drill.hint);

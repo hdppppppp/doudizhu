@@ -4,6 +4,7 @@ Run from the repository root on Windows with the CI artifacts under out/.
 Use --cards-only to test the default, audible drill without a backend.
 Add --classic for an offline game and --release for the locally signed APK.
 Add --rules for every illustrated rules page, --settings for the preference sheet.
+Add --media for offline voice, controls and effect checks on a media-enabled APK.
 Otherwise build backend/dist and set DATABASE_URL to a dedicated PostgreSQL test database.
 Add --recovery to cold-restart the test package and restart the test backend mid-deal.
 Use --existing-server to test an already forwarded local development server without restarting it.
@@ -27,7 +28,6 @@ activity = "com.cocos.game.RongxiaActivity"
 name = "MuMu安卓设备"
 mumu = Path(os.environ.get("MUMU_HOME", r"C:\Program Files\Netease\MuMu\nx_main"))
 out = Path("out/mumu")
-out.mkdir(parents=True, exist_ok=True)
 
 
 def device():
@@ -87,18 +87,22 @@ def screen(label):
 
 
 def logs():
-    return adb("logcat", "-d", "--pid=" + pid, "-v", "brief", check=False)
+    # The Windows ADB client can emit CRLF (or CRCRLF) even with -v brief.
+    # Drop the carriage returns before matching a voice ID at the end of a line.
+    return adb("logcat", "-d", "--pid=" + pid, "-v", "brief", check=False).replace("\r", "")
 
 
-def wait_for(message, timeout=15):
+def wait_for(message, timeout=15, *, regex=False):
+    pattern = re.compile(message if regex else re.escape(message), re.M)
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         log = logs()
-        if message in log:
-            print(message, flush=True)
-            return
         if "FATAL EXCEPTION" in log or "Fatal signal" in log:
             break
+        match = pattern.search(log)
+        if match:
+            print(match.group(), flush=True)
+            return match
         time.sleep(.4)
     raise AssertionError("Android log missing " + message)
 
@@ -111,6 +115,13 @@ def tap_pixels(x, y):
 
 def point(x, y):
     return round(width / 2 + (x - 640) * scale), round(height / 2 + (y - 360) * scale)
+
+
+def card_x(index, count, wide_faces):
+    # Aim at the visible rank, not the covered center. Older test packages
+    # have a fixed 53-unit gap; 1.0.3 uses additional width on wide displays.
+    spacing = min(64, max(55, int((width / scale - 228) / 19))) if wide_faces else 53
+    return 640 + (index - (count - 1) / 2) * spacing - (39 if wide_faces else 22)
 
 
 def tap(x, y):
@@ -146,17 +157,21 @@ def lobby_tap(label):
     deadline = time.monotonic() + 18
     while time.monotonic() < deadline:
         candidates = [n for n in lobby_controls()
-                      if n.get("content-desc") == label and n.get("clickable") == "true"
+                      if (n.get("content-desc") or n.get("text")) == label and n.get("clickable") == "true"
                       and n.get("enabled") == "true"]
         if len(candidates) == 1:
-            x1, y1, x2, y2 = map(int, re.findall(r"\d+", candidates[0].get("bounds")))
-            if not re.search(r"mCurrentFocus=.*" + re.escape(package + "/" + activity),
-                             adb("shell", "dumpsys", "window")):
-                raise RuntimeError("Lobby no longer has focus.")
-            tap_pixels((x1 + x2) // 2, (y1 + y2) // 2)
+            tap_control(candidates[0])
             return
         time.sleep(.3)
     raise AssertionError("Missing lobby button " + label)
+
+
+def tap_control(control):
+    x1, y1, x2, y2 = map(int, re.findall(r"\d+", control.get("bounds")))
+    if not re.search(r"mCurrentFocus=.*" + re.escape(package + "/" + activity),
+                     adb("shell", "dumpsys", "window")):
+        raise RuntimeError("Game window no longer has focus.")
+    tap_pixels((x1 + x2) // 2, (y1 + y2) // 2)
 
 
 def check_rules():
@@ -259,7 +274,124 @@ def check_settings():
     lobby_tap("完成")
     print("Settings persisted across cold start and worked on both game and lobby.", flush=True)
     restart_app("settings-after-restart")
-    wait_for("SFX loaded 74")
+    wait_for_audio()
+
+
+def wait_for_audio():
+    # v1.0.0 loaded one combined PCM bank. New builds load speech separately.
+    count = wait_for(r"SFX loaded (\d+)$", regex=True).group(1)
+    if count == "74" and not args.media:
+        return
+    assert count == "19", "Expected 19 table effects, got " + count
+    return wait_for(r"Voice loaded ([a-z0-9]+) 62$", 24, regex=True).group(1)
+
+
+def check_media_settings(original):
+    """Select each offline pack, including MP3 and OGG, and check the saved choice."""
+    index = json.loads(Path("client/android/media/index.json").read_text(encoding="utf-8"))
+    packs = {pack["id"]: pack["label"] for pack in index["packs"]}
+    # End with an OGG pack for the next drill, regardless of the CSV order.
+    order = [key for key in packs if key != "mapu"] + ["mapu"]
+    lobby_tap("设置")
+    wait_for("UI play uiClick")
+    screen("00-media-settings")
+    lobby_tap("配音语言，" + packs[original])
+    screen("00-voice-picker")
+    controls = {n.get("content-desc").removesuffix("，已选"): n for n in lobby_controls()
+                if n.get("clickable") == "true" and n.get("content-desc")}
+    assert controls[packs[original]].get("selected") == "true"
+    for key in order:
+        tap_control(controls[packs[key]])
+        wait_for("Voice loaded " + key + " 62", 24)
+        wait_for_preview(key)
+    lobby_tap("返回设置")
+    wait_for("UI play uiBack")
+    assert any(n.get("content-desc") == "配音语言，" + packs["mapu"] for n in lobby_controls())
+    lobby_tap("完成")
+    restart_app("voice-all-packs")
+    assert wait_for_audio() == "mapu"
+    print(f"All {len(packs)} language packs loaded and previewed, and the selected one survived restart.",
+          flush=True)
+    return original, packs[original]
+
+
+def wait_for_preview(pack_id):
+    # End-of-line matching avoids treating a preview by a different pack as success.
+    wait_for("Voice selected " + re.escape(pack_id) + r"$", regex=True)
+    wait_for(r"Voice preview vo_pair_2 [\d.]+ " + re.escape(pack_id) + r"$", regex=True)
+
+
+def check_table_voice(original, original_label):
+    """Use actual practice moves in one OGG and one MP3 pack, and exercise independent mute switches."""
+    lobby_tap("牌型练习")
+    wait_for("exercise 1 hand 20")
+    wait_for("deck loaded 42")
+
+    def markers():
+        return [line for line in logs().splitlines() if any(marker in line for marker in
+                ("SFX play ", "UI play ", "Voice preview "))]
+
+    def play_first(pack, effects_on):
+        time.sleep(.6)
+        before = len(markers())
+        table_tap(630, 444)
+        table_tap(863, 444)
+        time.sleep(.6)
+        events = "\n".join(markers()[before:])
+        assert re.search(r"SFX play vo_straight [\d.]+ " + re.escape(pack) + r"$", events, re.M), events
+        if effects_on:
+            assert "SFX play run " in events and "UI play uiClick" in events, events
+        else:
+            assert all("SFX play vo_" in line for line in events.splitlines()), events
+
+    # 马普 uses OGG and 四川话 uses MP3.
+    play_first("mapu", True)
+    screen("01-ogg-play")
+    lobby_tap("设置")
+    lobby_tap("音效，开")
+    assert any(n.get("content-desc") == "音效，关" for n in lobby_controls())
+    lobby_tap("配音语言，马普")
+    lobby_tap("四川话")
+    wait_for("Voice loaded sc 62")
+    wait_for_preview("sc")
+    lobby_tap("返回设置")
+    lobby_tap("完成")
+    # Right after a win, re-enter the same puzzle.
+    table_tap(410, 444)
+    play_first("sc", False)
+    screen("01-mp3-play-muted-effects")
+    lobby_tap("设置")
+    lobby_tap("音效，关")
+    lobby_tap("配音，开")
+    lobby_tap("配音语言，四川话")
+    before = len(markers())
+    lobby_tap("普通话")
+    wait_for("Voice loaded mandarin 62")
+    assert not any("Voice preview" in line for line in markers()[before:]), "Preview played with voice off"
+    foreground()
+    adb("shell", "input", "keyevent", "KEYCODE_BACK")
+    time.sleep(.65)
+    assert any(n.get("content-desc") == "配音语言，普通话" for n in lobby_controls())
+    lobby_tap("完成")
+    before = len(markers())
+    table_tap(410, 444)
+    time.sleep(.55)
+    table_tap(630, 444)
+    table_tap(863, 444)
+    time.sleep(.6)
+    events = "\n".join(markers()[before:])
+    assert "SFX play run " in events and "SFX play vo_" not in events, events
+    lobby_tap("设置")
+    if original != "mandarin":
+        lobby_tap("配音语言，普通话")
+        lobby_tap(original_label)
+        wait_for("Voice selected " + original)
+        lobby_tap("返回设置")
+    lobby_tap("配音，关")
+    lobby_tap("完成")
+    restart_app("voice-gameplay")
+    assert wait_for_audio() == original
+    print("Voice and UI effects switched independently, and both OGG and MP3 game calls played.", flush=True)
 
 
 def restart_app(label):
@@ -338,9 +470,13 @@ if __name__ == "__main__":
     parser.add_argument("--classic", action="store_true")
     parser.add_argument("--rules", action="store_true", help="Exercise rules categories and close gestures")
     parser.add_argument("--settings", action="store_true", help="Exercise preferences on an all-on test device")
+    parser.add_argument("--media", action="store_true", help="Exercise the indexed textures, effects and voices")
+    parser.add_argument("--output", type=Path, default=out, help="Where to save game screenshots and logs")
     parser.add_argument("--recovery", action="store_true")
     parser.add_argument("--existing-server", action="store_true")
     args = parser.parse_args()
+    out = args.output
+    out.mkdir(parents=True, exist_ok=True)
     if args.existing_server and (args.recovery or args.cards_only):
         parser.error("--existing-server is incompatible with --recovery and --cards-only")
     if args.recovery and args.cards_only:
@@ -380,38 +516,45 @@ if __name__ == "__main__":
     try:
         wait_for("Kotlin activity ready", 30)
         wait_for("Native lobby ready", 60)
-        wait_for("SFX loaded 74")
+        initial_voice = wait_for_audio()
         screen("00-lobby")
         assert "SFX play vo_" not in logs(), "Unexpected speech while in the lobby"
         if args.rules:
             check_rules()
         if args.settings:
             check_settings()
+        if args.media:
+            saved_voice = check_media_settings(initial_voice)
+            width, height = screen("00-lobby-restart")
+            scale = min(width / 1280, height / 720)
+            check_table_voice(*saved_voice)
         lobby_tap("牌型练习")
         wait_for("SFX play vo_cpu_straight")
         time.sleep(1)
         width, height = screen("01-table")
         assert width > height
         scale = min(width / 1280, height / 720)
+        wide_faces = "deck loaded 42" in logs()
+        ranks = [card_x(i, 20, wide_faces) for i in range(20)]
         # The settings button sits immediately below the last two cards.
         foreground()
-        adb("shell", "input", "swipe", *point(1168, 660), *point(1064, 660), 350)
+        adb("shell", "input", "swipe", *point(ranks[19], 660), *point(ranks[18], 660), 350)
         wait_for("[Rongxia] selected 2")
         tap(410, 444)
-        tap(112, 590)
+        tap(ranks[0], 590)
         wait_for("[Rongxia] selected 1")
         tap(410, 444)
         foreground()
-        adb("shell", "input", "swipe", *point(750, 590), *point(960, 590), 550)
+        adb("shell", "input", "swipe", *point(ranks[12], 590), *point(ranks[16], 590), 550)
         wait_for("[Rongxia] selected 5")
         time.sleep(.6)
         screen("02-swipe")
         tap(410, 444)
         # Index 12 (8) through 15 (5) needs the next 4. Index 17 adds
         # one 4 too many. Both gestures must leave the play uncommitted.
-        for end, count, label in [(906, 4, "extend"), (1017, 6, "trim")]:
+        for end, count, label in [(15, 4, "extend"), (17, 6, "trim")]:
             foreground()
-            adb("shell", "input", "swipe", *point(750, 590), *point(end, 590), 430)
+            adb("shell", "input", "swipe", *point(ranks[12], 590), *point(ranks[end], 590), 430)
             wait_for(f"[Rongxia] smart swipe {count} -> 5")
             time.sleep(.35)
             screen("02-swipe-" + label)
@@ -446,6 +589,9 @@ if __name__ == "__main__":
             screen("04-remaining-" + str(left))
         tap(863, 444)
         wait_for("[Rongxia] exercise 5 hand 20")
+        if args.media:
+            time.sleep(.55)
+            screen("04-jokers-in-hand")
         tap(630, 444)
         tap(863, 444)
         wait_for("[Rongxia] passed 5 rocket remaining 18")
@@ -457,6 +603,12 @@ if __name__ == "__main__":
             "vo_cpu_pair_2", "vo_bomb", "vo_cpu_pair_2", "vo_bomb", "vo_left_2",
             "vo_single_a", "vo_left_1", "vo_single_2", "vo_rocket",
         ], calls
+        if args.media:
+            audio = re.findall(r"SFX play (\w+) [\d.]+(?: \w+)?$", logs(), re.M)
+            for sequence in [("throw", "run"), ("fuse", "blast"), ("rocket", "rocketBlast")]:
+                begin = audio.index(sequence[0])
+                assert sequence[1] in audio[begin + 1:], (sequence, audio)
+            assert {"deal", "endgameDeal", "single", "pair"} <= set(audio), audio
         tap(398, 51)  # Free play -> first exercise.
         print("Five exercises, rank calls and exactly two low-card voice alerts passed.")
         if args.classic or not args.cards_only:
