@@ -203,6 +203,27 @@ def packed_audio(media):
     yield "voice/index.json", json.dumps(runtime, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
+def check_jokers(deck):
+    # Match the 64x64 frames in TableArt. Silhouettes must be legible even
+    # without color: neither 大 nor 小 may be a cropped J from a JOKER strip.
+    def ink(x, y, red):
+        pixels = set()
+        for row in range(64):
+            offset = ((y + row) * 1024 + x) * 4
+            for col in range(64):
+                i = offset + col * 4
+                if deck[i + 3] > 127:
+                    pixels.add((row, col))
+                    require((deck[i] > deck[i + 1] + 70) == red, "Wrong card mark color")
+        require(pixels, "Missing card mark")
+        return pixels
+
+    small, big = ink(256, 128, False), ink(320, 128, True)
+    for a, b in [(small, big), (small, ink(640, 0, False)), (big, ink(640, 64, True))]:
+        require(len(a & b) < len(a | b) * .45, "Joker rank too similar to another rank")
+    require(ink(384, 128, False) == ink(448, 128, True), "Mismatched 王 glyphs")
+
+
 def packed_art(media):
     sizes = {"deck.rgba": 1024 * 512 * 4, "lobby_sky.webp": 800_000, "Terrace.jpg": 1_000_000,
              "Flare.png": 1_000_000, "Burst.png": 2_500_000}
@@ -217,6 +238,7 @@ def packed_art(media):
             require(sha256(data).hexdigest() == expected[info.filename], f"Wrong texture digest: {info.filename}")
             if info.filename == "deck.rgba":
                 require(len(data) == sizes["deck.rgba"], "Unexpected deck dimensions")
+                check_jokers(data)
             yield info.filename, data
 
 
@@ -225,6 +247,7 @@ def install(output, media):
     build = output / "build/android/data"
     native = output / "native/engine/android/app/res/drawable-nodpi"
     require((build / "src/settings.json").is_file() and native.is_dir(), "Missing Android export")
+    configure(output)
     target = build / "rongxia"
     count = 0
     for name, data in packed_audio(media):
@@ -245,6 +268,17 @@ def install(output, media):
     print(f"Installed and verified {count} game audio entries and five textures")
 
 
+def configure(output):
+    # Apply packaging-only flags after the native library and Gradle dependency
+    # cache keys are known. Neither the codec assets nor these flags affect C++.
+    gradle = output / "native/engine/android/app/build.gradle"
+    before = gradle.read_text(encoding="utf-8")
+    anchor = "\nandroid {\n"
+    require(before.count(anchor) == 1 and "noCompress" not in before, "Unexpected Cocos packaging configuration")
+    after = before.replace(anchor, anchor + "    androidResources {\n        noCompress += ['mp3', 'ogg']\n    }\n\n", 1)
+    gradle.write_text(after, encoding="utf-8", newline="\n")
+
+
 def check_apk(path, media):
     with ZipFile(path) as apk:
         actual = {p for p in apk.namelist() if p.startswith(("assets/rongxia/voice/", "assets/rongxia/sfx/"))}
@@ -258,6 +292,8 @@ def check_apk(path, media):
         digests = {sha256(apk.read(p)).hexdigest() for p in apk.namelist()
                    if p.endswith((".webp", ".jpg", ".png", ".rgba"))}
         for name, data in packed_art(media):
+            if name == "deck.rgba":
+                require(apk.read("assets/rongxia/deck.rgba") == data, "Wrong active card atlas")
             require(sha256(data).hexdigest() in digests, f"Missing prebuilt texture: {name}")
     print("Verified packaged language selection, recordings, button sounds and textures")
 

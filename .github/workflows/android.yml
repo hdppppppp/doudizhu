@@ -171,8 +171,6 @@ jobs:
         env:
           RONGXIA_API_BASE: ${{ vars.RONGXIA_API_BASE }}
         run: node ci/android.mjs table
-      - name: Verify and install offline game media
-        run: python ci/game-media.py install table
       - name: Fingerprint native engine sources, flags and toolchain
         id: inputs
         run: python ci/native-cache.py key
@@ -226,6 +224,10 @@ jobs:
           key: tasks-v1-${{ steps.gradle.outputs.cache-primary-key }}-${{ env.ANDROID_VARIANT }}-${{ hashFiles('table/native/engine/android/app/src/**', 'table/native/engine/android/app/res/**', 'table/native/engine/android/app/AndroidManifest.xml', 'client/version.json', 'client/icon.png', 'client/android/media/**', 'ci/game-media.py') }}
           restore-keys: |
             tasks-v1-${{ steps.gradle.outputs.cache-primary-key }}-${{ env.ANDROID_VARIANT }}-
+      # Only the APK tasks need the final textures, voices and compression flags.
+      # Keep them out of the engine and Gradle dependency fingerprints above.
+      - name: Verify and install offline game media
+        run: python ci/game-media.py install table
       - name: Assemble native APK
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
