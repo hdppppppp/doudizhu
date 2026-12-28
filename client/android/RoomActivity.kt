@@ -47,6 +47,7 @@ class RoomActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        UiSounds.prepare(this)
         window.statusBarColor = 0xff488ed7.toInt()
         window.navigationBarColor = 0xff245799.toInt()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
@@ -320,7 +321,8 @@ class RoomActivity : Activity() {
         }
         actions.forEachIndexed { i, (label, action) ->
             val x = 640 - actions.size * 170 + i * 340 + 13
-            page.action(label, x, 538, 314, 94, 32, action in setOf("add-bot", "start", "ready", "join")) {
+            page.action(label, x, 538, 314, 94, 32, action in setOf("add-bot", "start", "ready", "join"),
+                if (action in setOf("back", "leave", "unready")) UiCue.BACK else UiCue.CLICK) {
                 if (!busy && action == "back") { room = null; showPage() }
                 else if (!busy) send(action)
             }

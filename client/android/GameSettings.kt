@@ -15,18 +15,24 @@ import android.widget.Switch
 import android.widget.TextView
 import io.github.hdppppppp.doudizhu.R
 
-/** One native overlay for both games and lobby. The Cocos game owns persistence. */
+/** The lobby and table share the three Cocos preferences and voice language row. */
 internal class GameSettings(context: Context, motion: Boolean,
-                            change: (String) -> Unit, dismiss: () -> Unit) {
+                            change: (String) -> Unit, languages: () -> Unit, dismiss: () -> Unit) {
     val panel = RoomBoard(context, motion)
     private data class Row(val label: String, val control: Button, val state: ImageView)
     private val rows = mutableListOf<Row>()
     private val unavailable: TextView
+    private val language: TextView
+    private val languageButton: Button
 
     init {
         panel.apply {
             setBackgroundColor(0x9907234c.toInt())
-            setOnClickListener { dismiss() }
+            isSoundEffectsEnabled = false
+            setOnClickListener {
+                UiSounds.play(this, UiCue.BACK)
+                dismiss()
+            }
             art(R.drawable.room_panel, 312, 49, 656, 626).isClickable = true
             art(R.drawable.room_settings, 496, 78, 288, 88, "游戏设置")
 
@@ -34,28 +40,28 @@ internal class GameSettings(context: Context, motion: Boolean,
                     light: Int, dark: Int) {
                 place(View(context).apply {
                     background = shape(0xffacd3ef.toInt(), radius = 15f)
-                }, 400, y + 4, 480, 90)
+                }, 400, y + 4, 480, 80)
                 place(View(context).apply {
                     background = shape(Color.WHITE, 0xffbfdef4.toInt(), 15f)
-                }, 400, y, 480, 90)
+                }, 400, y, 480, 80)
                 // The gold artwork has an ivory outline. Keep it on a saturated field.
                 place(View(context).apply {
                     background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
                         intArrayOf(light, dark)).apply { shape = GradientDrawable.OVAL }
-                }, 420, y + 10, 70, 70)
-                art(graphic, 427, y + 17, 56, 56)
-                label(name, 510, y + 6, 180, 41, 31, ink, true).apply {
+                }, 422, y + 9, 62, 62)
+                art(graphic, 428, y + 15, 50, 50)
+                label(name, 508, y + 6, 200, 35, 29, ink, true).apply {
                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
-                label(detail, 510, y + 45, 180, 34, 21, muted).apply {
+                label(detail, 508, y + 42, 200, 29, 21, muted).apply {
                     gravity = Gravity.START or Gravity.CENTER_VERTICAL
                     importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 }
-                val state = art(R.drawable.room_switch_on, 714, y + 13, 140, 64)
+                val state = art(R.drawable.room_switch_on, 719, y + 11, 132, 58)
                 // One target covers the icon, both labels and the switch. Only update()
                 // changes the displayed value, after the game acknowledges the tap.
-                val control = linkButton("", 400, y, 480, 90, 25) {
+                val control = linkButton("", 400, y, 480, 80, 25) {
                     performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     change(key)
                 }.apply {
@@ -65,18 +71,43 @@ internal class GameSettings(context: Context, motion: Boolean,
                 }
                 rows.add(Row(name, control, state))
             }
-            row(211, "配音", "普通话报牌", "voice", R.drawable.lobby_voice,
+            row(178, "配音", "报牌与余牌提醒", "voice", R.drawable.lobby_voice,
                 0xff4793ed.toInt(), 0xff2052ae.toInt())
-            row(317, "音效", "发牌与出牌声", "sound", R.drawable.lobby_sound,
+            place(View(context).apply {
+                background = shape(0xffe9f4fc.toInt(), 0xffbfdef4.toInt(), 15f)
+            }, 400, 268, 480, 80)
+            label("配音语言", 428, 275, 253, 34, 27, ink, true).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            label("普通话与方言", 428, 309, 253, 29, 21, muted).apply {
+                gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            language = label("普通话  ›", 695, 288, 156, 40, 23, link, true).apply {
+                background = shape(0xffd5eafa.toInt(), radius = 24f)
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            languageButton = linkButton("", 400, 268, 480, 80, 24, languages).apply {
+                background = RippleDrawable(ColorStateList.valueOf(0x402580dc),
+                    null, shape(Color.WHITE, radius = 15f))
+            }
+            row(358, "音效", "按钮与牌桌声音", "sound", R.drawable.lobby_sound,
                 0xff20afbd.toInt(), 0xff08658b.toInt())
-            row(423, "动效", "按钮与牌桌动画", "motion", R.drawable.lobby_motion,
+            row(448, "动效", "按钮与牌桌动画", "motion", R.drawable.lobby_motion,
                 0xff9678ee.toInt(), 0xff5344ad.toInt())
-            unavailable = label("系统已关闭", 701, 423, 166, 90, 24, muted, true).apply {
+            unavailable = label("系统已关闭", 701, 448, 166, 80, 24, muted, true).apply {
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
                 visibility = View.INVISIBLE
             }
-            action("完成", 458, 538, 364, 92, 36) { dismiss() }.contentDescription = "完成"
+            action("完成", 458, 553, 364, 86, 34) { dismiss() }.contentDescription = "完成"
         }
+    }
+
+    fun updateLanguage(pack: VoicePack, available: Boolean) {
+        language.text = pack.label + if (available) "  ›" else ""
+        languageButton.contentDescription = "配音语言，" + pack.label
+        languageButton.isEnabled = available
     }
 
     fun update(voice: Boolean, sound: Boolean, motion: Boolean, allowed: Boolean) {

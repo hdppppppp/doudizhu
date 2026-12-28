@@ -36,7 +36,7 @@ const activity = 'com/cocos/game/RongxiaActivity';
 const bridge = 'com/cocos/game/LiveBridge';
 const motionKey = 'rongxia.reduceMotion';
 const home = (i: number, n = cards.length) => handX(i, n, gap);
-type Hotspot = { x: number, y: number, width: number, node: Node, run: () => void };
+type Hotspot = { x: number, y: number, width: number, node: Node, run: () => void, cue: 'uiClick' | 'uiBack' };
 type PlayingCard = { node: Node, paper: Node, highlight: Node, rank: Node, suit: Node };
 
 @ccclass('Table')
@@ -343,7 +343,9 @@ export class Table extends Component {
     private button(x: number, y: number, width: number, title: string, fill: string, edge: string, color: string,
         run: () => void, parent = this.controls?.node ?? this.practice) {
         const node = this.layer(parent, 'Button', x - center, 360 - y, width, 62);
-        this.buttons.push({ x, y, width, run, node });
+        const cue = title === '‹ 大厅' || title === '暂离' || title.startsWith('返回') || title.startsWith('离开')
+            ? 'uiBack' : 'uiClick';
+        this.buttons.push({ x, y, width, run, node, cue });
         if (this.art) {
             const style = fill === '#FFCE5B' ? 'gold' : fill === '#9DEBD1' ? 'hint' : 'cool';
             this.art.draw(node, style, 0, 0, width + 7, 70);
@@ -459,7 +461,7 @@ export class Table extends Component {
             lead.setScale(.63 + k * .37, .63 + k * .37, 1);
             alpha.opacity = Math.round(unit(t * 3) * 255);
         });
-        this.fx.play(dealSounds(current.lead, replay), this.voiceOn, !this.muted);
+        this.fx.play(dealSounds(current.lead, replay, this.round === finish), this.voiceOn, !this.muted);
         this.dealHand();
         console.log('[Rongxia] exercise ' + (this.round + 1) + ' hand ' + this.deck.length);
     }
@@ -997,7 +999,10 @@ export class Table extends Component {
             const { button } = this.pending;
             this.pending = undefined;
             this.press(button.node, false);
-            if (this.hit(x, y) === button) button.run();
+            if (this.hit(x, y) === button) {
+                this.sound(button.cue);
+                button.run();
+            }
         } else if (this.stroke && this.stroke.id === e.getID()) {
             this.move(e);
             const direction = this.stroke.correctionDirection;

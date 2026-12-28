@@ -30,7 +30,11 @@ internal class RulesView(
     init {
         setBackgroundColor(0xaa07234c.toInt())
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
-        setOnClickListener { dismiss() }
+        isSoundEffectsEnabled = false
+        setOnClickListener {
+            UiSounds.play(it, UiCue.BACK)
+            dismiss()
+        }
         setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= 28) {
                 val cut = insets.displayCutout
@@ -65,7 +69,7 @@ internal class RulesView(
                 tabs.add(place(tab, 45, 107 + index * 89, 304, 88, 31, bottom = 5))
             }
             art(R.drawable.rules_close, 1151, 31, 98, 98)
-            place(ruleButton("关闭玩法说明", dismiss).apply {
+            place(ruleButton("关闭玩法说明", UiCue.BACK, dismiss).apply {
                 background = StateListDrawable().apply {
                     addState(intArrayOf(android.R.attr.state_pressed), shape(0x55ffffff, radius = 70f))
                     addState(intArrayOf(android.R.attr.state_focused), shape(0x33ffffff, radius = 70f))
@@ -77,7 +81,7 @@ internal class RulesView(
         board.reveal(true)
     }
 
-    private fun ruleButton(name: String, click: () -> Unit) = Button(context, null, 0).apply {
+    private fun ruleButton(name: String, cue: UiCue = UiCue.CLICK, click: () -> Unit) = Button(context, null, 0).apply {
         contentDescription = name
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         isFocusable = true
@@ -86,7 +90,11 @@ internal class RulesView(
         setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         includeFontPadding = false
         isSingleLine = true
-        setOnClickListener { click() }
+        isSoundEffectsEnabled = false
+        setOnClickListener {
+            UiSounds.play(it, cue)
+            click()
+        }
     }
 
     private fun select(index: Int) {

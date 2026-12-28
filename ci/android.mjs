@@ -102,7 +102,11 @@ replace(build, 'android {', `kotlin {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8
     }
 }
-android {`);
+android {
+    androidResources {
+        noCompress += ['mp3', 'ogg']
+    }
+`);
 for (const file of readdirSync('client/android').filter(name => name.endsWith('.kt'))) {
   copyFileSync(join('client/android', file), join(app, 'src/com/cocos/game', file));
 }

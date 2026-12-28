@@ -7,7 +7,7 @@ export const landing = {
 } as const;
 export type Voice = `vo_${string}`;
 export type Sound = typeof landing[Combo] | 'pick' | 'drop' | 'throw' | 'pass' | 'invalid'
-    | 'deal' | 'fuse' | 'rocket' | Voice | 'stop' | 'stopVoice' | 'stopEffects';
+    | 'deal' | 'endgameDeal' | 'fuse' | 'rocket' | 'uiClick' | 'uiBack' | Voice | 'stop' | 'stopVoice' | 'stopEffects';
 export type Animation = 'straight' | 'pair' | 'bomb' | 'rocket' | 'basic';
 
 export function animation(type: Combo): Animation {
@@ -39,9 +39,9 @@ export function callout(combo: Combo, firstCard: string): Voice {
     return `vo_${group}_${rank === '大' ? 'big' : rank === '小' ? 'small' : rank}`;
 }
 
-export function dealSounds(lead: readonly string[], replay = false): SoundCue[] {
+export function dealSounds(lead: readonly string[], replay = false, endgame = false): SoundCue[] {
     if (replay) return [];
-    const cues: SoundCue[] = [{ at: 0, name: 'deal' }];
+    const cues: SoundCue[] = [{ at: 0, name: endgame ? 'endgameDeal' : 'deal' }];
     if (lead.length) {
         const combo = lead.length === 2 ? 'pair' : 'straight';
         const line = callout(combo, lead[0]);

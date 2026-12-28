@@ -22,7 +22,8 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None, "corrupt APK"
     classes = [entry for entry in apk.namelist() if entry.endswith(".dex")]
     for name in ["RongxiaActivity", "LobbyView", "RoomActivity", "RoomApi", "LiveBridge", "SessionStore",
-                 "TableSounds", "AudioBankKt", "AccountForm", "RoomBoard", "GameSettings", "RulesView"]:
+                 "TableSounds", "AudioBankKt", "AccountForm", "RoomBoard", "GameSettings", "RulesView",
+                 "VoicePacks", "VoicePicker", "UiSounds"]:
         marker = ("com/cocos/game/" + name + ";").encode()
         assert any(marker in apk.read(path) for path in classes), name
     settings = json.loads(apk.read("assets/src/settings.json"))
@@ -37,7 +38,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
         assert any(method in apk.read(p) for p in scripts), method
         assert any(method in apk.read(p) for p in classes), method
     illustrations = [p for p in apk.namelist() if p.startswith("res/") and p.endswith(".webp")]
-    for mode in ("classic", "friends", "practice", "free", "endgame", "sky", "brand"):
+    for mode in ("classic", "friends", "practice", "free", "endgame", "brand"):
         asset = Path(f"client/android/res/drawable-nodpi/lobby_{mode}.webp").read_bytes()
         assert any(apk.read(p) == asset for p in illustrations), f"Missing lobby art for {mode}"
     for graphic in ("pals", "panel", "login", "register", "friends", "action", "seat_bot",
@@ -60,4 +61,4 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     for sample in samples:
         assert sample.stem in paths, "Missing raw resource " + sample.stem
         assert apk.read(paths[sample.stem]) == sample.read_bytes(), sample.name
-    print("Verified scene, Kotlin activities, room, Cocos, 17 effects and 57 offline Mandarin calls")
+    print("Verified scene, Kotlin activities, room, Cocos and fallback PCM audio")

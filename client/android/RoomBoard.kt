@@ -117,7 +117,7 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
             if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
         }, x, y, w, h, size)
 
-    private fun control(title: String, color: Int, click: () -> Unit) =
+    private fun control(title: String, color: Int, cue: UiCue, click: () -> Unit) =
         Button(context, null, 0).apply {
             text = title
             isAllCaps = false
@@ -127,14 +127,18 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
             includeFontPadding = false
             isSingleLine = true
             stateListAnimator = null
-            setOnClickListener { click() }
+            isSoundEffectsEnabled = false
+            setOnClickListener {
+                UiSounds.play(it, cue)
+                click()
+            }
         }
 
     fun action(title: String, x: Int, y: Int, w: Int = 450, h: Int = 96, size: Int = 36,
-               primary: Boolean = true, click: () -> Unit): Button {
+               primary: Boolean = true, cue: UiCue = UiCue.CLICK, click: () -> Unit): Button {
         val normal = if (primary) R.drawable.room_action else R.drawable.room_blue
         val shadow = if (primary) 0xffa53e05.toInt() else 0xff1149a5.toInt()
-        return place(control(title, Color.WHITE, click).apply {
+        return place(control(title, Color.WHITE, cue, click).apply {
             background = RippleDrawable(ColorStateList.valueOf(0x60ffffff),
                 context.getDrawable(normal), null)
             setShadowLayer(3f, 0f, 2f, shadow)
@@ -143,12 +147,12 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
     }
 
     fun linkButton(title: String, x: Int, y: Int, w: Int, h: Int, size: Int,
-                   click: () -> Unit): Button = place(control(title, link, click).apply {
+                   click: () -> Unit): Button = place(control(title, link, UiCue.CLICK, click).apply {
         background = RippleDrawable(ColorStateList.valueOf(0x222380d0), null, shape(Color.WHITE, radius = 40f))
     }, x, y, w, h, size)
 
     fun back(title: String, click: () -> Unit) {
-        place(control(title, Color.WHITE, click).apply {
+        place(control(title, Color.WHITE, UiCue.BACK, click).apply {
             background = RippleDrawable(ColorStateList.valueOf(0x55ffffff),
                 shape(0xc41b4986.toInt(), 0x77defaff, 40f), null)
         }, 28, 18, 174, 70, 27, start = 39)

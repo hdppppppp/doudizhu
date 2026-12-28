@@ -7,7 +7,7 @@ import android.os.SystemClock
 import android.util.Log
 
 /** Preloaded offline PCM. All calls and load callbacks run on the main thread. */
-internal class TableSounds(context: Context) {
+internal class TableSounds(private val context: Context, initial: VoicePack) {
     private val pool = SoundPool.Builder()
         .setMaxStreams(6)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
@@ -15,7 +15,12 @@ internal class TableSounds(context: Context) {
         .build()
     private val ready = mutableSetOf<Int>()
     private val samples = mutableMapOf<String, Int>()
-    private val durations = mutableMapOf<String, Int>()
+    private var voices = emptyMap<String, Int>()
+    @Volatile private var durations = emptyMap<String, Int>()
+    private var voicePack: String? = null
+    private var effectsReady = false
+    private var voiceReady = false
+    private var preview: (() -> Boolean)? = null
     private val effects = IntArray(12)
     private var slot = 0
     private var speech = 0
@@ -28,41 +33,80 @@ internal class TableSounds(context: Context) {
         pool.setOnLoadCompleteListener { _, id, status ->
             if (!released && status == 0) {
                 ready.add(id)
-                if (ready.size == samples.size) Log.d("Rongxia", "SFX loaded " + ready.size)
-            } else if (!released) Log.w("Rongxia", "SFX unavailable " + status)
-        }
-        for ((name, clip) in audioBank) {
-            if (!loadAsset(context, name)) {
-                samples[name] = pool.load(context, clip.resource, 1)
-                durations[name] = clip.speechMs
+                reportReady()
+                playPreview()
+            } else if (!released && (id in samples.values || id in voices.values)) {
+                Log.w("Rongxia", "SFX unavailable $id status $status")
             }
         }
-        for (name in listOf("rocketBlast", "vo_pass", "vo_bid0", "vo_bid1", "vo_bid2", "vo_bid3")) {
-            loadAsset(context, name)
+        for ((name, clip) in audioBank) if (!name.startsWith("vo_")) {
+            samples[name] = loadAsset("rongxia/sfx/$name.mp3").takeIf { it > 0 }
+                ?: pool.load(context, clip.resource, 1)
+        }
+        for (name in listOf("rocketBlast", "endgameDeal")) {
+            loadAsset("rongxia/sfx/$name.mp3").takeIf { it > 0 }?.let { samples[name] = it }
+        }
+        selectVoice(initial)
+    }
+
+    // Both compressed audio formats are stored as individual APK entries.
+    private fun loadAsset(path: String): Int = try {
+        context.assets.openFd(path).use { pool.load(it, 1) }
+    } catch (_: java.io.IOException) {
+        0
+    }
+
+    fun selectVoice(pack: VoicePack) {
+        if (released || voicePack == pack.id) return
+        preview = null
+        stopVoice()
+        for (id in voices.values.toSet()) {
+            pool.unload(id)
+            ready.remove(id)
+        }
+        val loaded = mutableMapOf<String, Int>()
+        val ms = mutableMapOf<String, Int>()
+        val files = mutableMapOf<String, Int>()
+        // Load the short "对二" preview first.
+        for ((key, clip) in pack.clips.entries.sortedBy { it.key != "vo_pair_2" }) {
+            val id = files.getOrPut(clip.path) { loadAsset(clip.path) }
+            if (id > 0) {
+                loaded[key] = id
+                ms[key] = clip.ms
+            }
+        }
+        for ((name, clip) in audioBank) if (name.startsWith("vo_") && name !in loaded) {
+            loaded[name] = pool.load(context, clip.resource, 1)
+            ms[name] = clip.speechMs
+        }
+        voicePack = pack.id
+        voices = loaded
+        durations = ms
+        voiceReady = false
+        reportReady()
+    }
+
+    private fun reportReady() {
+        if (!effectsReady && samples.isNotEmpty() && samples.values.all(ready::contains)) {
+            effectsReady = true
+            Log.d("Rongxia", "SFX loaded " + samples.size)
+        }
+        if (!voiceReady && voices.isNotEmpty() && voices.values.all(ready::contains)) {
+            voiceReady = true
+            Log.d("Rongxia", "Voice loaded $voicePack " + voices.size)
         }
     }
 
-    // Store replacement PCM without ZIP compression so SoundPool can read it
-    // directly. The packager validates the header, length, channels and rate.
-    private fun loadAsset(context: Context, name: String): Boolean = try {
-        context.assets.openFd("rongxia/audio/$name.wav").use { file ->
-            val voiced = name.startsWith("vo_")
-            val size = file.declaredLength - 44
-            if (size !in 2L..320000L || size % 2 != 0L) false
-            else {
-                val id = pool.load(file, 1)
-                if (id == 0) false
-                else {
-                    samples[name] = id
-                    durations[name] = if (voiced) ((size + 47) / 48).toInt() else 0
-                    true
-                }
-            }
-        }
-    } catch (_: java.io.FileNotFoundException) {
-        false
-    } catch (_: java.io.IOException) {
-        false
+    fun previewVoice(allowed: () -> Boolean) {
+        preview = allowed
+        playPreview()
+    }
+
+    private fun playPreview() {
+        val allowed = preview ?: return
+        if (voices["vo_pair_2"] !in ready) return
+        preview = null
+        if (active && allowed()) play("vo_pair_2", audition = true)
     }
 
     fun speechMs(name: String): Int = durations[name] ?: 0
@@ -71,6 +115,7 @@ internal class TableSounds(context: Context) {
 
     fun pause() {
         active = false
+        preview = null
         if (released) return
         stopVoice()
         stopEffects()
@@ -87,16 +132,20 @@ internal class TableSounds(context: Context) {
         effects.fill(0)
     }
 
-    fun play(name: String) {
+    fun play(name: String, audition: Boolean = false) {
         if (released) return
         when (name) {
-            "stopVoice" -> return stopVoice()
+            "stopVoice" -> { preview = null; return stopVoice() }
             "stopEffects" -> return stopEffects()
             "stop" -> { stopVoice(); stopEffects(); return }
         }
         if (!active) return
-        val clip = if (name == "rocketBlast" && name !in samples) "blast" else name
-        val id = samples[clip] ?: return
+        val clip = when {
+            name == "rocketBlast" && name !in samples -> "blast"
+            name == "endgameDeal" && name !in samples -> "deal"
+            else -> name
+        }
+        val id = (if (clip.startsWith("vo_")) voices[clip] else samples[clip]) ?: return
         if (!ready.contains(id)) return
         val now = SystemClock.elapsedRealtime()
         if (name == "pick" || name == "drop") {
@@ -128,7 +177,8 @@ internal class TableSounds(context: Context) {
             effects[slot] = stream
             slot = (slot + 1) % effects.size
         }
-        Log.d("Rongxia", "SFX play $name $volume")
+        val source = if (duration > 0) " $voicePack" else ""
+        Log.d("Rongxia", (if (audition) "Voice preview " else "SFX play ") + "$name $volume$source")
     }
 
     fun release() {

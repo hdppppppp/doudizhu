@@ -30,10 +30,12 @@ class RongxiaActivity : AppActivity() {
                                      val motionOn: Boolean, val allowed: Boolean)
 
     private var sounds: TableSounds? = null
+    private lateinit var voicePacks: VoicePacks
     private lateinit var cover: FrameLayout
     private var lobby: LobbyView? = null
     private var settings: LobbySettings? = null
     private var sheet: GameSettings? = null
+    private var voicePicker: VoicePicker? = null
     private var overlay: FrameLayout? = null
     private var returnFocus: View? = null
     private lateinit var tableSettings: RoomBoard
@@ -47,6 +49,7 @@ class RongxiaActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         current = WeakReference(this)
         super.onCreate(savedInstanceState)
+        UiSounds.prepare(this)
         window.drawGameToEdges()
         if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
         if (Build.VERSION.SDK_INT >= 33) installBackCallback()
@@ -76,7 +79,11 @@ class RongxiaActivity : AppActivity() {
         tableSettings = GameSettings.tableButton(this, ::showSettings)
         tableSettings.visibility = View.GONE
         addContentView(tableSettings, FrameLayout.LayoutParams(-1, -1))
-        sounds = runCatching { TableSounds(applicationContext) }.getOrNull()
+        voicePacks = VoicePacks(applicationContext)
+        sounds = runCatching { TableSounds(applicationContext, voicePacks.selected) }.getOrElse {
+            Log.w("Rongxia", "Audio unavailable", it)
+            null
+        }
         Log.i("Rongxia", "Kotlin activity ready")
     }
 
@@ -130,6 +137,8 @@ class RongxiaActivity : AppActivity() {
         val value = settings ?: return
         lobby?.motion(value.motionOn)
         sheet?.update(value.voiceOn, value.soundOn, value.motionOn, value.allowed)
+        sheet?.updateLanguage(voicePacks.selected, voicePacks.packs.size > 1)
+        voicePicker?.update(voicePacks.selected, value.voiceOn)
     }
 
     private fun canOpen() = resumed && !switching && !openingRoom && overlay == null
@@ -145,11 +154,44 @@ class RongxiaActivity : AppActivity() {
         val prefs = settings ?: return
         val controls = GameSettings(this, prefs.motionOn, { key ->
             if (resumed && sheet != null) pendingLobby.add(key)
-        }, ::closeOverlay)
+        }, ::showVoicePicker, ::closeOverlay)
         sheet = controls
         applySettings()
         showOverlay(controls.panel, "游戏设置")
         controls.panel.reveal(true)
+    }
+
+    private fun showVoicePicker() {
+        val prefs = settings ?: return
+        if (!resumed || sheet == null || voicePacks.packs.size < 2) return
+        val picker = VoicePicker(this, prefs.motionOn, voicePacks.packs, voicePacks.selected, prefs.voiceOn,
+            { id ->
+                val pack = voicePacks.select(id)
+                if (pack != null && voicePicker != null) {
+                    sounds?.selectVoice(pack)
+                    applySettings()
+                    Log.i("Rongxia", "Voice selected " + pack.id)
+                    sounds?.previewVoice {
+                        voicePicker != null && settings?.voiceOn == true && hasWindowFocus()
+                    }
+                }
+            }, ::closeVoicePicker)
+        overlay?.visibility = View.GONE
+        voicePicker = picker
+        addContentView(picker.panel, FrameLayout.LayoutParams(-1, -1))
+        if (Build.VERSION.SDK_INT >= 28) picker.panel.accessibilityPaneTitle = "配音语言"
+        picker.panel.requestFocus()
+        picker.panel.reveal(true)
+    }
+
+    private fun closeVoicePicker() {
+        val picker = voicePicker ?: return
+        voicePicker = null
+        sounds?.play("stopVoice")
+        picker.panel.animate().cancel()
+        (picker.panel.parent as? ViewGroup)?.removeView(picker.panel)
+        overlay?.visibility = View.VISIBLE
+        overlay?.requestFocus()
     }
 
     // The panels share one slot. Block both D-pad and accessibility traversal
@@ -171,6 +213,7 @@ class RongxiaActivity : AppActivity() {
 
     private fun closeOverlay() {
         val view = overlay ?: return
+        closeVoicePicker()
         overlay = null
         sheet = null
         view.animate().cancel()
@@ -207,8 +250,16 @@ class RongxiaActivity : AppActivity() {
     }
 
     private fun handleBack() {
-        if (overlay != null) return closeOverlay()
+        if (voicePicker != null) {
+            UiSounds.play(window.decorView, UiCue.BACK)
+            return closeVoicePicker()
+        }
+        if (overlay != null) {
+            UiSounds.play(window.decorView, UiCue.BACK)
+            return closeOverlay()
+        }
         if (!resumed || switching || openingRoom) return
+        UiSounds.play(window.decorView, UiCue.BACK)
         if (cover.visibility == View.VISIBLE) moveTaskToBack(true)
         else pendingBack.set(true)
     }
@@ -264,6 +315,7 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun lobbySettings(voiceOn: Boolean, soundOn: Boolean, motionOn: Boolean, allowed: Boolean) =
             withActivity {
                 it.settings = LobbySettings(voiceOn, soundOn, motionOn, allowed)
+                UiSounds.sync(it, soundOn)
                 it.applySettings()
             }
 
@@ -294,7 +346,12 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun sound(name: String) {
             val activity = current.get() ?: return
             activity.runOnUiThread {
-                if (name.startsWith("stop") || (activity.hasWindowFocus() &&
+                if (name == "uiClick" || name == "uiBack") {
+                    if (activity.resumed && activity.overlay == null && activity.cover.visibility != View.VISIBLE)
+                        UiSounds.play(activity.window.decorView, if (name == "uiBack") UiCue.BACK else UiCue.CLICK)
+                    return@runOnUiThread
+                }
+                if (name.startsWith("stop") || (activity.voicePicker == null && activity.hasWindowFocus() &&
                     (activity.cover.visibility != View.VISIBLE || activity.switching))) activity.sounds?.play(name)
             }
         }

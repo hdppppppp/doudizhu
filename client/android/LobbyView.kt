@@ -141,7 +141,11 @@ internal class LobbyView(
             isFocusable = true
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
             foreground = RippleDrawable(ColorStateList.valueOf(0x55ffffff), null, round(Color.WHITE, 14f))
-            setOnClickListener { action() }
+            isSoundEffectsEnabled = false
+            setOnClickListener {
+                UiSounds.play(it)
+                action()
+            }
         }
         buttons.add(view)
         place(this, view, x, y, w, h)
