@@ -128,7 +128,9 @@ def lobby_controls():
     deadline = time.monotonic() + 12
     while time.monotonic() < deadline:
         foreground()
-        raw = adb("exec-out", "uiautomator", "dump", "/dev/tty", check=False)
+        # An uncompressed dump also exposes NO_HIDE_DESCENDANTS behind
+        # modal views. Exercise the same actionable tree as a screen reader.
+        raw = adb("exec-out", "uiautomator", "dump", "--compressed", "/dev/tty", check=False)
         if "<hierarchy" not in raw or "</hierarchy>" not in raw:
             time.sleep(.4)
             continue
