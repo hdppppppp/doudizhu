@@ -3,7 +3,6 @@ package com.cocos.game
 import android.animation.AnimatorSet
 import android.animation.ObjectAnimator
 import android.animation.StateListAnimator
-import android.app.AlertDialog
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -18,7 +17,6 @@ import android.view.View
 import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.ScrollView
 import android.widget.TextView
 import io.github.hdppppppp.doudizhu.R
 import kotlin.math.roundToInt
@@ -29,6 +27,7 @@ internal class LobbyView(
     context: Context,
     private val onMode: (String) -> Unit,
     private val onFriends: () -> Unit,
+    onRules: () -> Unit,
     onSettings: () -> Unit
 ) : FrameLayout(context) {
     private val arrange = mutableListOf<(Float, Int, Int) -> Unit>()
@@ -43,7 +42,6 @@ internal class LobbyView(
     private val username: TextView
     private val accountAction: TextView
     private var animated = false
-    private var help: AlertDialog? = null
     private var sideInset = 0
     private var topInset = 0
     private var bottomInset = 0
@@ -79,16 +77,16 @@ internal class LobbyView(
             contentDescription = "榕下牌局"
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         }
-        val rules = button("玩法说明", 873, 0, 218, 96) { showRules() }
-        val pill = View(context).apply { background = round(0x761c487d) }
+        val rules = button("玩法说明", 873, 0, 218, 96, onRules)
+        val pill = View(context).apply { background = GameSettings.entryBackground() }
         place(rules, pill, 4, 17, 208, 62)
         art(rules, R.drawable.lobby_rules, 16, 23, 51, 51)
         label(rules, "玩法说明", 69, 13, 126, 69, 26)
 
         val gear = button("设置", 1096, 0, 146, 96, onSettings)
-        place(gear, View(context).apply { background = round(0x761c487d) }, 3, 17, 135, 62)
-        art(gear, R.drawable.room_gear, 13, 22, 52, 52)
-        label(gear, "设置", 64, 13, 64, 69, 26)
+        place(gear, View(context).apply { background = GameSettings.entryBackground() }, 3, 17, 138, 62)
+        art(gear, R.drawable.room_gear, 12, 21, 52, 52)
+        label(gear, "设置", 64, 12, 64, 70, 26)
 
         mode("经典斗地主", R.drawable.lobby_classic, 47, 173, 530, 462) { onMode("classic") }
         mode("好友房", R.drawable.lobby_friends, 595, 173, action = onFriends)
@@ -222,34 +220,5 @@ internal class LobbyView(
         band(sky, 0, height)
         band(header, 0, top + (94 * scale).roundToInt())
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-    }
-
-    private fun showRules() {
-        if (help?.isShowing == true) return
-        val unit = resources.displayMetrics.density
-        val notes = TextView(context).apply {
-            val gap = (24 * unit).roundToInt()
-            setPadding(gap, gap / 2, gap, gap / 2)
-            textSize = 16f
-            setLineSpacing(4 * unit, 1f)
-            setTextColor(0xff20385a.toInt())
-            text = listOf(
-                "经典斗地主\n和两位电脑牌友离线对战。三人各发 17 张，留 3 张底牌。依次叫 1、2、3 分或不叫，最高分当地主并收下底牌。叫到 3 分直接定地主。",
-                "出牌\n地主先出。点按或滑动选牌，跟牌要同牌型、同张数且点数更大。两家都不出，上次出牌的人重新领出。可用「提示」选一手牌，再点「出牌」确认。",
-                "牌型\n单张、对子、三张、三带一、三带一对、顺子、连对、飞机、飞机带单或对、四带两单或两对、炸弹和王炸。顺子至少 5 张，连对至少 3 对，飞机至少两组相连的三张。2 和大小王不能连。",
-                "胜负\n任一方先出完就获胜。炸弹能压普通牌型，王炸最大。炸弹、王炸、春天和反春各使分数翻倍。仅计本局娱乐分。",
-                "好友房\n需要连接好友房服务。登录后创建房间，或输入好友的六位房号。不满三人时房主可以添加电脑。",
-                "练习\n「牌型练习」跟着提示学习接牌，「残局挑战」试着用最后六张牌收官，「自由出牌」可以自行组合手牌。"
-            ).joinToString("\n\n")
-        }
-        val page = ScrollView(context).apply { addView(notes) }
-        help = AlertDialog.Builder(context, android.R.style.Theme_Material_Light_Dialog_Alert)
-            .setTitle("斗地主玩法").setView(page).setPositiveButton("知道了", null)
-            .setOnDismissListener { help = null }.show()
-    }
-
-    override fun onDetachedFromWindow() {
-        help?.dismiss()
-        super.onDetachedFromWindow()
     }
 }

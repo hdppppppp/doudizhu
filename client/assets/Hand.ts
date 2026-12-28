@@ -30,6 +30,37 @@ export function drag(initial: ReadonlySet<number>, from: number, to: number): Se
     return next;
 }
 
+// Track card crossings, not pixel deltas. A little finger jitter inside one
+// card is harmless, while deliberately sliding back always wins over assistance.
+export class HandStroke {
+    readonly id: number;
+    readonly first: number;
+    readonly before: Set<number>;
+    private last: number;
+    private direction = 0;
+    private reversed = false;
+
+    constructor(id: number, first: number, selected: ReadonlySet<number>) {
+        this.id = id;
+        this.first = this.last = first;
+        this.before = new Set(selected);
+    }
+
+    to(index: number) {
+        const step = Math.sign(index - this.last);
+        if (step) {
+            if (this.direction && this.direction !== step) this.reversed = true;
+            this.direction = step;
+            this.last = index;
+        }
+        return drag(this.before, this.first, index);
+    }
+
+    get correctionDirection() {
+        return this.reversed || this.before.size > 0 ? 0 : this.direction;
+    }
+}
+
 function rank(card: string): number {
     return ['3','4','5','6','7','8','9','10','J','Q','K','A','2'].indexOf(card.slice(0, -1));
 }

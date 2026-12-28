@@ -22,7 +22,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None, "corrupt APK"
     classes = [entry for entry in apk.namelist() if entry.endswith(".dex")]
     for name in ["RongxiaActivity", "LobbyView", "RoomActivity", "RoomApi", "LiveBridge", "SessionStore",
-                 "TableSounds", "AudioBankKt", "AccountForm", "RoomBoard", "GameSettings"]:
+                 "TableSounds", "AudioBankKt", "AccountForm", "RoomBoard", "GameSettings", "RulesView"]:
         marker = ("com/cocos/game/" + name + ";").encode()
         assert any(marker in apk.read(path) for path in classes), name
     settings = json.loads(apk.read("assets/src/settings.json"))
@@ -44,6 +44,9 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
                     "settings", "gear", "switch_on", "switch_off"):
         asset = Path(f"client/android/res/drawable-nodpi/room_{graphic}.webp").read_bytes()
         assert any(apk.read(p) == asset for p in illustrations), f"Missing room art for {graphic}"
+    for graphic in ("panel", "close", "tab"):
+        asset = Path(f"client/android/res/drawable-nodpi/rules_{graphic}.webp").read_bytes()
+        assert any(apk.read(p) == asset for p in illustrations), f"Missing rules art for {graphic}"
     effects = sorted(Path("client/android/sfx").glob("rx_*.wav"))
     voices = sorted(Path("client/android/voice").glob("vo_*.wav"))
     lines = json.loads(Path("client/android/voice/lines.json").read_text(encoding="utf8"))

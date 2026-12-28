@@ -8,7 +8,7 @@ export type LiveEvent = {
     remaining: number, auto: boolean, at: number, bid?: number, type?: Combo, cards?: string[],
 };
 export type OnlineGame = {
-    gameId: string, version: number, turn: number, phase: 'bid' | 'play' | 'settled',
+    gameId: string, rulesVersion?: number, version: number, turn: number, phase: 'bid' | 'play' | 'settled',
     landlord: number | null, highBid: number, bids: (number | null)[], kitty: string[],
     hand: string[], hint: string[], counts: number[], target: Play | null, deal: number,
     serverTime: number, deadline: number, multiplier: number, winner: number | null,
@@ -92,16 +92,28 @@ export class LiveSession {
         if (reply.error) {
             // Only retry the snapshot. Never replay a bid, play or leave on an
             // ambiguous network failure, even if the user is still on turn.
-            this.offline = reply.action === 'refresh' ||
+            const retryLater = reply.action === 'refresh' ||
                 ['NETWORK_ERROR', 'DATABASE_UNAVAILABLE', 'INTERNAL_ERROR', 'TOO_MANY_REQUESTS'].includes(reply.error);
-            this.nextRefresh = now + (this.offline ? this.retryDelay : 0);
-            if (this.offline) this.retryDelay = Math.min(8000, this.retryDelay * 2);
+            // A rejected turn invalidates both its selected cards and the
+            // target used for swipe assistance. Request a snapshot immediately.
+            this.offline = this.offline || retryLater ||
+                ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER'].includes(reply.error);
+            this.nextRefresh = now + (retryLater ? this.retryDelay : 0);
+            if (retryLater) this.retryDelay = Math.min(8000, this.retryDelay * 2);
         }
         return 'apply';
     }
 
     canInteract(temporaryLeave = false) {
         return !this.sending && (!this.offline || temporaryLeave);
+    }
+
+    swipeTarget(): readonly string[] | null {
+        if (!this.table || !this.canInteract()) return null;
+        const { game, mySeat } = this.table;
+        if (game.phase !== 'play' || game.turn !== mySeat || game.rulesVersion !== 1) return null;
+        const target = game.target;
+        return target && (target.type === 'straight' || target.type === 'pairs') ? target.cards : null;
     }
 
     accept(table: TableView, now: number) {

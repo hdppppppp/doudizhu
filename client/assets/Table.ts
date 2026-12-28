@@ -2,7 +2,8 @@ import {
     _decorator, Color, Component, director, DirectorEvent, EventTouch, Game, game, Graphics, input, Input, Label,
     native, Node, Sprite, SpriteFrame, sys, UITransform, UIOpacity, Vec3,
 } from 'cc';
-import { cardAt, cards, cardWidth, check, drag, exercises, gap, handStart } from './Hand';
+import { cardAt, cards, cardWidth, check, exercises, gap, handStart, HandStroke } from './Hand';
+import { smartSwipe } from './SmartSwipe';
 import { finishingHand, freeHand, names, practiceHint, practicePlay } from './Practice';
 import type { Combo } from './Practice';
 import { alertTime, animation, CountAlert, CuePlayer, dealSounds, playSounds } from './Effects';
@@ -82,7 +83,7 @@ export class Table extends Component {
     private captions!: UIOpacity;
     private hand: PlayingCard[] = [];
     private selected = new Set<number>();
-    private stroke?: { id: number, first: number, before: Set<number> };
+    private stroke?: HandStroke;
     private pending?: { id: number, button: Hotspot };
     private buttons: Hotspot[] = [];
     private round = 0;
@@ -237,9 +238,7 @@ export class Table extends Component {
         this.fx.clear();
         this.hud.cancelLeave();
         this.replayIn = 0;
-        this.pending = undefined;
-        if (this.stroke) this.select(this.stroke.before, this.tip());
-        this.stroke = undefined;
+        this.cancelInput();
         this.clock.finish();
         this.buttons.forEach(button => button.node.setScale(1, 1, 1));
     }
@@ -275,6 +274,7 @@ export class Table extends Component {
     }
 
     private resize() {
+        this.cancelInput();
         const view = this.node.getComponent(UITransform)!;
         const scale = Math.min(view.width / 1280, view.height / 720);
         if (scale > 0) this.stage.setScale(scale, scale, 1);
@@ -413,7 +413,8 @@ export class Table extends Component {
         this.action.string = '出牌';
         this.hintAction.string = '提示';
         this.resetAction.string = '重选';
-        this.guide.string = this.round === free ? '试试双王、连对或飞机，出完即可过关' : '点按或滑动选牌，滑回可撤销';
+        this.guide.string = this.round === free ? '试试双王、连对或飞机，出完即可过关' :
+            this.round === 0 ? '滑选顺子，松手时可补齐一张，滑回可撤销' : '点按或滑动选牌，滑回可撤销';
         this.count.string = '已选 0 / ' + this.deck.length + ' 张';
         this.count.color = tint(cream);
         this.count.node.setScale(1, 1, 1);
@@ -715,7 +716,7 @@ export class Table extends Component {
             return;
         }
         if (reply.error) {
-            if (this.live.offline) this.stroke = undefined;
+            if (this.live.offline) this.cancelInput();
             this.message.color = tint('#FFD39C');
             this.message.string = liveError(reply.error);
             if (reply.action !== 'refresh') this.sound('invalid');
@@ -793,6 +794,9 @@ export class Table extends Component {
 
     private renderGame(table: TableView, first: boolean, event: LiveEvent | null) {
         const g = table.game, mine = table.mySeat;
+        // Never reinterpret a gesture for a different turn. Same-version
+        // clock corrections do not enter this path.
+        this.cancelInput();
         this.clock.finish();
         this.practice.active = this.controls.node.active = false;
         this.leads.forEach(lead => lead.active = false);
@@ -944,7 +948,7 @@ export class Table extends Component {
         }
         const first = cardAt(x, this.hand.length);
         if (this.won || this.busy || !this.live.canInteract() || first < 0 || y < 487 || y > 669) return;
-        this.stroke = { id: e.getID()!, first, before: new Set(this.selected) };
+        this.stroke = new HandStroke(e.getID()!, first, this.selected);
         this.move(e);
     }
 
@@ -953,8 +957,7 @@ export class Table extends Component {
         const x = this.point(e).x;
         const start = handStart(this.hand.length);
         const last = cardAt(Math.max(start, Math.min(x, 1280 - start - 1)), this.hand.length);
-        const { before, first } = this.stroke;
-        this.select(drag(before, first, last), this.tip());
+        this.select(this.stroke.to(last), this.tip());
     }
 
     private up(e: EventTouch) {
@@ -966,17 +969,34 @@ export class Table extends Component {
             if (this.hit(x, y) === button) button.run();
         } else if (this.stroke && this.stroke.id === e.getID()) {
             this.move(e);
+            const direction = this.stroke.correctionDirection;
             this.stroke = undefined;
+            // Snap only on release. The player still confirms the play.
+            const target = this.live.table ? this.live.swipeTarget() :
+                this.round === 0 ? exercises[0].lead : null;
+            if (direction && target) {
+                const count = this.selected.size;
+                const next = smartSwipe(this.deck, this.selected, target, direction);
+                if (next.size !== count) {
+                    const action = next.size > count ? '已补齐一张' : '已去掉一张重复牌';
+                    this.select(next, action + '，点「出牌」确认');
+                    console.log('[Rongxia] smart swipe ' + count + ' -> ' + next.size);
+                }
+            }
             console.log('[Rongxia] selected ' + this.selected.size);
         }
     }
 
     private cancel(e: EventTouch) {
-        if (this.pending && this.pending.id === e.getID()) {
+        if (this.pending?.id === e.getID() || this.stroke?.id === e.getID()) this.cancelInput();
+    }
+
+    private cancelInput() {
+        if (this.pending) {
             this.press(this.pending.button.node, false);
             this.pending = undefined;
         }
-        if (this.stroke && this.stroke.id === e.getID()) {
+        if (this.stroke) {
             this.select(this.stroke.before, this.tip());
             this.stroke = undefined;
         }

@@ -247,6 +247,41 @@ test('play, pass, next and leave honor the turn and send the current version onl
   assert.equal(settled.command('next'), null);
 });
 
+test('swipe assistance follows only a known run, on our turn and outside pending submissions', () => {
+  const run = { seat: 0, type: 'straight', cards: ['7S', '6D', '5S', '4D', '3H'] };
+  const game = { target: run, rulesVersion: 1 };
+  const live = session(game);
+  live.refreshing = true;
+  assert.deepEqual(live.swipeTarget(), run.cards);
+  assert.ok(live.command('pass'));
+  assert.equal(live.swipeTarget(), null);
+  for (const change of [{ turn: 2 }, { phase: 'bid' }, { phase: 'settled' }, { rulesVersion: 2 },
+    { rulesVersion: undefined }, { target }, { target: null }]) {
+    assert.equal(session({ ...game, ...change }).swipeTarget(), null);
+  }
+  const pairs = { seat: 0, type: 'pairs', cards: ['6D', '6C', '5D', '5C', '4D', '4C'] };
+  assert.deepEqual(session({ ...game, target: pairs }).swipeTarget(), pairs.cards);
+});
+
+test('a rejected stale turn blocks play and assistance until a current snapshot arrives', () => {
+  for (const error of ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER']) {
+    const game = { rulesVersion: 1, target: { seat: 0, type: 'straight', cards: ['7S', '6D', '5S', '4D', '3H'] } };
+    const live = session(game);
+    assert.ok(live.command('pass'));
+    live.finishRequest({ action: 'pass', error }, 200);
+    assert.equal(live.shouldRefresh(200), true);
+    assert.equal(live.command('pass'), null);
+    assert.equal(live.swipeTarget(), null);
+    assert.equal(live.canInteract(true), true);
+    assert.equal(live.accept(table({ ...game, version: 6 }), 210), null);
+    assert.equal(live.canInteract(), false);
+    const change = live.accept(table(game), 230);
+    assert.ok(change.recovered);
+    assert.deepEqual(live.swipeTarget(), game.target.cards);
+    assert.ok(live.command('pass'));
+  }
+});
+
 test('live tips describe the caller, available hints, errors and signed settlement', () => {
   assert.equal(player(table(), 1), '我');
   assert.equal(player(table(), 0), '小林');

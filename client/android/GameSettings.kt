@@ -1,10 +1,18 @@
 package com.cocos.game
 
 import android.content.Context
+import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.Switch
+import android.widget.TextView
 import io.github.hdppppppp.doudizhu.R
 
 /** One native overlay for both games and lobby. The Cocos game owns persistence. */
@@ -13,6 +21,7 @@ internal class GameSettings(context: Context, motion: Boolean,
     val panel = RoomBoard(context, motion)
     private data class Row(val label: String, val control: Button, val state: ImageView)
     private val rows = mutableListOf<Row>()
+    private val unavailable: TextView
 
     init {
         panel.apply {
@@ -21,49 +30,102 @@ internal class GameSettings(context: Context, motion: Boolean,
             art(R.drawable.room_panel, 312, 49, 656, 626).isClickable = true
             art(R.drawable.room_settings, 496, 78, 288, 88, "游戏设置")
 
-            fun row(y: Int, name: String, key: String, graphic: Int) {
+            fun row(y: Int, name: String, detail: String, key: String, graphic: Int,
+                    light: Int, dark: Int) {
                 place(View(context).apply {
-                    background = shape(0xeeffffff.toInt(), 0xffbbdcf5.toInt(), 15f)
-                }, 405, y, 470, 87)
-                art(graphic, 430, y + 12, 63, 63)
-                label(name, 514, y, 110, 87, 33, ink, true).importantForAccessibility =
-                    View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                val state = art(R.drawable.room_switch_on, 707, y + 12, 140, 64)
-                val control = linkButton("", 405, y, 470, 87, 25) { change(key) }
+                    background = shape(0xffacd3ef.toInt(), radius = 15f)
+                }, 400, y + 4, 480, 90)
+                place(View(context).apply {
+                    background = shape(Color.WHITE, 0xffbfdef4.toInt(), 15f)
+                }, 400, y, 480, 90)
+                // The gold artwork has an ivory outline. Keep it on a saturated field.
+                place(View(context).apply {
+                    background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+                        intArrayOf(light, dark)).apply { shape = GradientDrawable.OVAL }
+                }, 420, y + 10, 70, 70)
+                art(graphic, 427, y + 17, 56, 56)
+                label(name, 510, y + 6, 180, 41, 31, ink, true).apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                label(detail, 510, y + 45, 180, 34, 21, muted).apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                val state = art(R.drawable.room_switch_on, 714, y + 13, 140, 64)
+                // One target covers the icon, both labels and the switch. Only update()
+                // changes the displayed value, after the game acknowledges the tap.
+                val control = linkButton("", 400, y, 480, 90, 25) {
+                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    change(key)
+                }.apply {
+                    background = RippleDrawable(ColorStateList.valueOf(0x402580dc),
+                        null, shape(Color.WHITE, radius = 15f))
+                    setAccessibilityDelegate(switchAccessibility)
+                }
                 rows.add(Row(name, control, state))
             }
-            row(213, "配音", "voice", R.drawable.lobby_voice)
-            row(319, "音效", "sound", R.drawable.lobby_sound)
-            row(425, "动效", "motion", R.drawable.lobby_motion)
+            row(211, "配音", "普通话报牌", "voice", R.drawable.lobby_voice,
+                0xff4793ed.toInt(), 0xff2052ae.toInt())
+            row(317, "音效", "发牌与出牌声", "sound", R.drawable.lobby_sound,
+                0xff20afbd.toInt(), 0xff08658b.toInt())
+            row(423, "动效", "按钮与牌桌动画", "motion", R.drawable.lobby_motion,
+                0xff9678ee.toInt(), 0xff5344ad.toInt())
+            unavailable = label("系统已关闭", 701, 423, 166, 90, 24, muted, true).apply {
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                visibility = View.INVISIBLE
+            }
             action("完成", 458, 538, 364, 92, 36) { dismiss() }.contentDescription = "完成"
         }
     }
 
     fun update(voice: Boolean, sound: Boolean, motion: Boolean, allowed: Boolean) {
         val values = listOf(voice, sound, motion)
+        unavailable.visibility = if (allowed) View.INVISIBLE else View.VISIBLE
         rows.forEachIndexed { index, row ->
             val enabled = index != 2 || allowed
             val value = values[index]
             row.control.isEnabled = enabled
+            row.control.isActivated = enabled && value
             row.control.contentDescription = if (!enabled) "系统已关闭动效"
                 else row.label + (if (value) "，开" else "，关")
-            row.control.text = if (enabled) "" else "系统已关闭"
-            row.control.gravity = android.view.Gravity.CENTER_VERTICAL or android.view.Gravity.END
-            row.control.setTextColor(panel.muted)
             row.state.visibility = if (enabled) View.VISIBLE else View.INVISIBLE
             row.state.setImageResource(if (value) R.drawable.room_switch_on else R.drawable.room_switch_off)
         }
     }
 
     companion object {
+        private val switchAccessibility = object : View.AccessibilityDelegate() {
+            override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
+                super.onInitializeAccessibilityNodeInfo(host, info)
+                info.className = Switch::class.java.name
+                info.isCheckable = true
+                info.isChecked = host.isActivated
+            }
+        }
+
+        fun entryBackground() = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
+            intArrayOf(0xff4081bf.toInt(), 0xff245991.toInt(), 0xff11396d.toInt())).apply {
+            cornerRadius = 1000f
+            setStroke(2, 0x9de1f6ff.toInt())
+        }
+
         fun tableButton(context: Context, open: () -> Unit): RoomBoard =
             RoomBoard(context, false).apply {
                 isFocusableInTouchMode = false
                 isFocusable = false
-                val control = linkButton("设置", 1070, 669, 172, 51, 23, open)
-                control.setTextColor(Color.WHITE)
-                control.contentDescription = "设置"
-                art(R.drawable.room_gear, 1084, 673, 41, 41)
+                // Keep the hit area below the hand so swipes can still start on any card.
+                place(View(context).apply { background = entryBackground() }, 1074, 669, 124, 48)
+                art(R.drawable.room_gear, 1086, 671, 42, 42)
+                label("设置", 1131, 669, 56, 46, 23, Color.WHITE, true).apply {
+                    setShadowLayer(2f, 0f, 1f, 0x66102e60)
+                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+                }
+                linkButton("", 1060, 670, 152, 50, 23, open).apply {
+                    contentDescription = "设置"
+                    background = RippleDrawable(ColorStateList.valueOf(0x55ffffff),
+                        null, shape(Color.WHITE, radius = 40f))
+                }
             }
     }
 }

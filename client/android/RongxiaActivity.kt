@@ -34,6 +34,8 @@ class RongxiaActivity : AppActivity() {
     private var lobby: LobbyView? = null
     private var settings: LobbySettings? = null
     private var sheet: GameSettings? = null
+    private var overlay: FrameLayout? = null
+    private var returnFocus: View? = null
     private lateinit var tableSettings: RoomBoard
     private var resumed = false
     private var openingRoom = false
@@ -99,6 +101,7 @@ class RongxiaActivity : AppActivity() {
         if (current.get() === this) current.clear()
         unregisterBack?.invoke()
         unregisterBack = null
+        closeOverlay()
         cover.removeAllViews()
         lobby = null
         sounds?.release()
@@ -110,9 +113,9 @@ class RongxiaActivity : AppActivity() {
         pendingBack.set(false)
         switching = false
         sounds?.play("stop")
-        closeSettings()
+        closeOverlay()
         tableSettings.visibility = View.GONE
-        val view = lobby ?: LobbyView(this, ::chooseMode, { launchRoom(true) }, ::showSettings).also {
+        val view = lobby ?: LobbyView(this, ::chooseMode, { launchRoom(true) }, ::showRules, ::showSettings).also {
             lobby = it
             cover.removeAllViews()
             cover.addView(it, FrameLayout.LayoutParams(-1, -1))
@@ -129,31 +132,59 @@ class RongxiaActivity : AppActivity() {
         sheet?.update(value.voiceOn, value.soundOn, value.motionOn, value.allowed)
     }
 
-    private fun showSettings() {
-        if (!resumed || switching || openingRoom || sheet != null) return
-        val prefs = settings ?: return
-        val overlay = GameSettings(this, prefs.motionOn, { key ->
-            if (resumed && sheet != null) pendingLobby.add(key)
-        }, ::closeSettings)
-        sheet = overlay
-        applySettings()
-        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        tableSettings.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-        addContentView(overlay.panel, FrameLayout.LayoutParams(-1, -1))
-        overlay.panel.requestFocus()
-        overlay.panel.reveal(true)
+    private fun canOpen() = resumed && !switching && !openingRoom && overlay == null
+
+    private fun showRules() {
+        if (!canOpen() || cover.visibility != View.VISIBLE) return
+        val motion = settings?.motionOn ?: animationsEnabled()
+        showOverlay(RulesView(this, motion, ::closeOverlay), "玩法说明")
     }
 
-    private fun closeSettings() {
-        val view = sheet?.panel ?: return
+    private fun showSettings() {
+        if (!canOpen()) return
+        val prefs = settings ?: return
+        val controls = GameSettings(this, prefs.motionOn, { key ->
+            if (resumed && sheet != null) pendingLobby.add(key)
+        }, ::closeOverlay)
+        sheet = controls
+        applySettings()
+        showOverlay(controls.panel, "游戏设置")
+        controls.panel.reveal(true)
+    }
+
+    // The panels share one slot. Block both D-pad and accessibility traversal
+    // to the lobby or table while the panel owns input.
+    private fun showOverlay(view: FrameLayout, title: String) {
+        overlay = view
+        returnFocus = currentFocus
+        cover.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        tableSettings.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        tableSettings.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        view.isClickable = true
+        view.isFocusableInTouchMode = true
+        if (Build.VERSION.SDK_INT >= 28) view.accessibilityPaneTitle = title
+        addContentView(view, FrameLayout.LayoutParams(-1, -1))
+        view.requestFocus()
+        view.requestApplyInsets()
+    }
+
+    private fun closeOverlay() {
+        val view = overlay ?: return
+        overlay = null
         sheet = null
+        view.animate().cancel()
         (view.parent as? ViewGroup)?.removeView(view)
+        cover.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        tableSettings.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
         cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         tableSettings.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        returnFocus?.takeIf { resumed && it.isShown }?.requestFocus()
+        returnFocus = null
     }
 
     private fun chooseMode(mode: String) {
-        if (!resumed || switching || openingRoom || cover.visibility != View.VISIBLE) return
+        if (!canOpen() || cover.visibility != View.VISIBLE) return
         if (mode !in modes) return
         switching = true
         pendingLobby.add(mode)
@@ -161,7 +192,7 @@ class RongxiaActivity : AppActivity() {
     }
 
     private fun launchRoom(fromLobby: Boolean) {
-        if (!resumed || switching || openingRoom) return
+        if (!canOpen()) return
         // Don't pause the game thread ahead of queued preference changes.
         if (fromLobby && pendingLobby.isNotEmpty()) {
             switching = true
@@ -176,7 +207,7 @@ class RongxiaActivity : AppActivity() {
     }
 
     private fun handleBack() {
-        if (sheet != null) return closeSettings()
+        if (overlay != null) return closeOverlay()
         if (!resumed || switching || openingRoom) return
         if (cover.visibility == View.VISIBLE) moveTaskToBack(true)
         else pendingBack.set(true)

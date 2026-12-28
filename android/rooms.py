@@ -24,7 +24,8 @@ def call(path, token=None, method="POST", body=None):
         return json.load(response)
 
 
-def check_room(adb, tap, tap_pixels, screen, wait_for, foreground, play_live, restart_app=None):
+def check_room(adb, tap, tap_pixels, screen, wait_for, foreground, play_live, lobby_tap,
+               restart_app=None, *, existing_server=False):
     def focused_room():
         foreground()
         if not re.search(r"mCurrentFocus=.*com\.cocos\.game\.RoomActivity", adb("shell", "dumpsys", "window")):
@@ -71,15 +72,20 @@ def check_room(adb, tap, tap_pixels, screen, wait_for, foreground, play_live, re
             adb("shell", "input", "keyevent", "KEYCODE_BACK")
         time.sleep(.4)
 
-    if not os.environ.get("DATABASE_URL"):
-        raise RuntimeError("Set DATABASE_URL to the PostgreSQL test database before testing friend rooms.")
     server = Path(__file__).resolve().parents[1] / "backend/dist/main.js"
-    if not server.is_file():
-        raise RuntimeError("Missing backend/dist/main.js. Build the NestJS server before testing.")
-    if "tcp:8080" in adb("reverse", "--list"):
-        raise RuntimeError("An existing port mapping uses 8080. Nothing was changed.")
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 8080))
+    routes = adb("reverse", "--list")
+    if existing_server:
+        if not any(line.split()[-2:] == ["tcp:8080", "tcp:8080"] for line in routes.splitlines()):
+            raise RuntimeError("Expected a pre-existing 8080 to 8080 mapping on this test device.")
+        if call("/health", method="GET").get("status") != "ok":
+            raise RuntimeError("The existing test server is not ready.")
+    else:
+        if not os.environ.get("DATABASE_URL") or not server.is_file():
+            raise RuntimeError("Build backend/dist and set DATABASE_URL to the PostgreSQL test database.")
+        if "tcp:8080" in routes:
+            raise RuntimeError("An existing port mapping uses 8080. Nothing was changed.")
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 8080))
     added = False
     env = dict(os.environ, HOST="127.0.0.1", PORT="8080")
     with ExitStack() as processes:
@@ -102,6 +108,7 @@ def check_room(adb, tap, tap_pixels, screen, wait_for, foreground, play_live, re
                 time.sleep(.4)
 
         def interrupt_service():
+            assert not existing_server and process is not None
             foreground()
             process.terminate()
             process.wait(timeout=10)
@@ -112,17 +119,31 @@ def check_room(adb, tap, tap_pixels, screen, wait_for, foreground, play_live, re
             screen("09-restored")
             print("Restarted NestJS during the phone's turn. Checking that play can continue.", flush=True)
 
-        process = start()
+        process = None if existing_server else start()
         try:
-            adb("reverse", "--no-rebind", "tcp:8080", "tcp:8080")
-            added = True
-            tap(1133, 51)
+            if not existing_server:
+                adb("reverse", "--no-rebind", "tcp:8080", "tcp:8080")
+                added = True
+            lobby_tap("好友房")
             wait_for("Native waiting room ready")
             username, password = "app_" + secrets.token_hex(4), secrets.token_hex(10)
+            find("登录")
+            screen("05-login")
+            press("登录")
+            find("请输入用户名")
+            screen("05-username-error")
+            press("显示密码", "content-desc")
+            press("隐藏密码", "content-desc")
             press("注册账号")
             find("创建账号")
             screen("05-register")
             fill("用户名", username)
+            press("创建账号")
+            find("请输入密码")
+            press("返回登录")
+            assert find("用户名", "content-desc").get("text") == username
+            press("注册账号")
+            assert find("用户名", "content-desc").get("text") == username
             fill("密码", password)
             press("创建账号")
             find("欢迎，" + username)
@@ -141,9 +162,9 @@ def check_room(adb, tap, tap_pixels, screen, wait_for, foreground, play_live, re
             if restart_app:
                 restart_app("account-before-restart")
             else:
-                press(".*回牌桌")
+                press(".*回大厅")
                 time.sleep(1)
-            tap(1133, 51)
+            lobby_tap("好友房")
             find(r"房号\s+" + code)
             if restart_app:
                 screen("05-recovered-seat")
@@ -207,22 +228,22 @@ def check_room(adb, tap, tap_pixels, screen, wait_for, foreground, play_live, re
                   flush=True)
             if restart_app:
                 tap(952, 51)
-                wait_for("[Rongxia] practice resumed")
-                tap(1133, 51)
+                wait_for("[Rongxia] lobby resumed")
+                lobby_tap("好友房")
                 time.sleep(1.6)
                 screen("09-back-at-table")
-            play_live(interrupt_service if restart_app else None)
+            play_live(interrupt_service if restart_app and not existing_server else None)
             find("开始游戏")
             press("离开房间")
             press("退出登录")
             find("登录")
             if restart_app:
                 restart_app("live-before-logout-restart")
-                tap(1133, 51)
+                lobby_tap("好友房")
                 find("登录")
                 screen("12-logged-out")
                 print("Logout survived a cold start.", flush=True)
-            press(".*回牌桌")
+            press(".*回大厅")
             time.sleep(1)
         finally:
             if added:
