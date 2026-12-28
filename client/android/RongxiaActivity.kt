@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.View
+import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -32,6 +33,8 @@ class RongxiaActivity : AppActivity() {
     private lateinit var cover: FrameLayout
     private var lobby: LobbyView? = null
     private var settings: LobbySettings? = null
+    private var sheet: GameSettings? = null
+    private lateinit var tableSettings: RoomBoard
     private var resumed = false
     private var openingRoom = false
     private var switching = false
@@ -68,6 +71,9 @@ class RongxiaActivity : AppActivity() {
             setPadding(0, size + (60 * resources.displayMetrics.density).roundToInt(), 0, 0)
         }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
         addContentView(cover, FrameLayout.LayoutParams(-1, -1))
+        tableSettings = GameSettings.tableButton(this, ::showSettings)
+        tableSettings.visibility = View.GONE
+        addContentView(tableSettings, FrameLayout.LayoutParams(-1, -1))
         sounds = runCatching { TableSounds(applicationContext) }.getOrNull()
         Log.i("Rongxia", "Kotlin activity ready")
     }
@@ -104,7 +110,9 @@ class RongxiaActivity : AppActivity() {
         pendingBack.set(false)
         switching = false
         sounds?.play("stop")
-        val view = lobby ?: LobbyView(this, ::chooseMode, { launchRoom(true) }).also {
+        closeSettings()
+        tableSettings.visibility = View.GONE
+        val view = lobby ?: LobbyView(this, ::chooseMode, { launchRoom(true) }, ::showSettings).also {
             lobby = it
             cover.removeAllViews()
             cover.addView(it, FrameLayout.LayoutParams(-1, -1))
@@ -117,17 +125,35 @@ class RongxiaActivity : AppActivity() {
 
     private fun applySettings() {
         val value = settings ?: return
-        lobby?.settings(value.voiceOn, value.soundOn, value.motionOn, value.allowed)
+        lobby?.motion(value.motionOn)
+        sheet?.update(value.voiceOn, value.soundOn, value.motionOn, value.allowed)
+    }
+
+    private fun showSettings() {
+        if (!resumed || switching || openingRoom || sheet != null) return
+        val prefs = settings ?: return
+        val overlay = GameSettings(this, prefs.motionOn, { key ->
+            if (resumed && sheet != null) pendingLobby.add(key)
+        }, ::closeSettings)
+        sheet = overlay
+        applySettings()
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        tableSettings.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        addContentView(overlay.panel, FrameLayout.LayoutParams(-1, -1))
+        overlay.panel.requestFocus()
+        overlay.panel.reveal(true)
+    }
+
+    private fun closeSettings() {
+        val view = sheet?.panel ?: return
+        sheet = null
+        (view.parent as? ViewGroup)?.removeView(view)
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        tableSettings.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
     private fun chooseMode(mode: String) {
         if (!resumed || switching || openingRoom || cover.visibility != View.VISIBLE) return
-        // Keep each toggle, including two quick taps on the same setting. The
-        // game owns persistence and sends its resulting values back to the UI.
-        if (mode in settingsCommands) {
-            pendingLobby.add(mode)
-            return
-        }
         if (mode !in modes) return
         switching = true
         pendingLobby.add(mode)
@@ -150,6 +176,7 @@ class RongxiaActivity : AppActivity() {
     }
 
     private fun handleBack() {
+        if (sheet != null) return closeSettings()
         if (!resumed || switching || openingRoom) return
         if (cover.visibility == View.VISIBLE) moveTaskToBack(true)
         else pendingBack.set(true)
@@ -178,7 +205,6 @@ class RongxiaActivity : AppActivity() {
         @Volatile private var current = WeakReference<RongxiaActivity>(null)
         private const val FRIENDS = "friends"
         private val modes = setOf("classic", "practice", "endgame", "free")
-        private val settingsCommands = setOf("voice", "sound", "motion")
 
         private fun withActivity(run: (RongxiaActivity) -> Unit) {
             val activity = current.get() ?: return
@@ -217,6 +243,7 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun hideLobby() = withActivity {
             it.switching = false
             it.cover.visibility = View.GONE
+            it.tableSettings.visibility = View.VISIBLE
             Log.i("Rongxia", "Native lobby hidden")
         }
 

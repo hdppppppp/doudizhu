@@ -57,8 +57,6 @@ export class Table extends Component {
     private flightLayer!: Node;
     private leads: Node[] = [];
     private title!: Label;
-    private soundAction!: Label;
-    private voiceAction!: Label;
     private shortcut!: Label;
     private otherCount!: Label;
     private oldTrick!: Node;
@@ -78,7 +76,6 @@ export class Table extends Component {
     private action!: Label;
     private hintAction!: Label;
     private resetAction!: Label;
-    private motionAction!: Label;
     private count!: Label;
     private guide!: Label;
     private controls!: UIOpacity;
@@ -166,15 +163,9 @@ export class Table extends Component {
 
         this.badge(86, 690, 104, 35, '#FFD375', '#FFF0AA', '我  地主', 18, '#743805');
         this.count = this.text(this.board, '', 244, 690, 20, cream);
-        this.guide = this.text(this.board, '', 563, 690, 19, '#BCE0CD');
+        this.guide = this.text(this.board, '', 640, 690, 19, '#BCE0CD');
         this.muted = sys.localStorage.getItem(silentKey) === '1';
         this.voiceOn = sys.localStorage.getItem(voiceKey) !== '1';
-        this.voiceAction = this.text(this.board, this.voiceOn ? '配音 · 开' : '配音 · 关', 867, 690, 21, cream);
-        this.buttons.push({ x: 867, y: 690, width: 144, node: this.voiceAction.node, run: () => this.toggleVoice() });
-        this.soundAction = this.text(this.board, this.muted ? '音效 · 关' : '音效 · 开', 1017, 690, 21, '#BCE0CD');
-        this.buttons.push({ x: 1017, y: 690, width: 144, node: this.soundAction.node, run: () => this.toggleSound() });
-        this.motionAction = this.text(this.board, '', 1175, 690, 21, '#BCE0CD');
-        this.buttons.push({ x: 1175, y: 690, width: 158, node: this.motionAction.node, run: () => this.toggleMotion() });
         this.syncMotion();
         game.on(Game.EVENT_SHOW, this.resumeTable, this);
         game.on(Game.EVENT_HIDE, this.pauseTable, this);
@@ -227,7 +218,6 @@ export class Table extends Component {
     private toggleVoice() {
         this.voiceOn = !this.voiceOn;
         sys.localStorage.setItem(voiceKey, this.voiceOn ? '0' : '1');
-        this.voiceAction.string = this.voiceOn ? '配音 · 开' : '配音 · 关';
         if (!this.voiceOn) this.fx.mute(true);
         this.publishSettings();
         console.log('[Rongxia] voice ' + this.voiceOn);
@@ -236,7 +226,6 @@ export class Table extends Component {
     private toggleSound() {
         this.muted = !this.muted;
         sys.localStorage.setItem(silentKey, this.muted ? '1' : '0');
-        this.soundAction.string = this.muted ? '音效 · 关' : '音效 · 开';
         if (this.muted) this.fx.mute(false);
         else if (this.board.active) this.sound('pick');
         this.publishSettings();
@@ -276,7 +265,6 @@ export class Table extends Component {
         this.systemAnimations = allowed;
         this.clock.reduced = !allowed || sys.localStorage.getItem(motionKey) === '1';
         if (this.clock.reduced) this.clock.finish();
-        this.motionAction.string = !allowed ? '系统已关动效' : this.clock.reduced ? '动效 · 关' : '动效 · 开';
         this.publishSettings();
     }
 
@@ -696,13 +684,14 @@ export class Table extends Component {
             const reply = native.reflection.callStaticMethod(bridge, 'poll', '()Ljava/lang/String;');
             if (reply) this.receive(JSON.parse(reply), now);
         }
+        // The native settings sheet is shared by the lobby and every game.
+        const mode = native.reflection.callStaticMethod(activity, 'pollLobby', '()Ljava/lang/String;');
+        if (mode === 'voice') this.toggleVoice();
+        else if (mode === 'sound') this.toggleSound();
+        else if (mode === 'motion') this.toggleMotion();
         if (!this.board.active) {
-            const mode = native.reflection.callStaticMethod(activity, 'pollLobby', '()Ljava/lang/String;');
             if (mode === 'classic') this.startClassic();
             else if (mode === 'practice' || mode === 'endgame' || mode === 'free') this.startPractice(mode);
-            else if (mode === 'voice') this.toggleVoice();
-            else if (mode === 'sound') this.toggleSound();
-            else if (mode === 'motion') this.toggleMotion();
             return;
         }
         if (native.reflection.callStaticMethod(activity, 'pollBack', '()Z')) this.backPending = true;

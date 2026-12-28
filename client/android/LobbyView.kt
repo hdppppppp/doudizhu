@@ -28,18 +28,17 @@ import kotlin.math.roundToInt
 internal class LobbyView(
     context: Context,
     private val onMode: (String) -> Unit,
-    private val onFriends: () -> Unit
+    private val onFriends: () -> Unit,
+    onSettings: () -> Unit
 ) : FrameLayout(context) {
     private val arrange = mutableListOf<(Float, Int, Int) -> Unit>()
     private val buttons = mutableListOf<FrameLayout>()
-    private val switches = mutableListOf<Pair<FrameLayout, TextView>>()
     private val sky = ImageView(context).apply {
         setImageResource(R.drawable.lobby_sky)
         scaleType = ImageView.ScaleType.CENTER_CROP
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val header = View(context).apply { setBackgroundColor(0x94255399.toInt()) }
-    private val footer = View(context).apply { setBackgroundColor(0xb11d5495.toInt()) }
     private val account: FrameLayout
     private val username: TextView
     private val accountAction: TextView
@@ -53,7 +52,6 @@ internal class LobbyView(
         isClickable = true
         addView(sky, LayoutParams(-1, -1))
         addView(header, LayoutParams(-1, 1))
-        addView(footer, LayoutParams(-1, 1))
         setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= 28) {
                 val cut = insets.displayCutout
@@ -81,24 +79,22 @@ internal class LobbyView(
             contentDescription = "榕下牌局"
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         }
-        val rules = button("玩法说明", 1020, 0, 222, 96) { showRules() }
+        val rules = button("玩法说明", 873, 0, 218, 96) { showRules() }
         val pill = View(context).apply { background = round(0x761c487d) }
         place(rules, pill, 4, 17, 208, 62)
         art(rules, R.drawable.lobby_rules, 16, 23, 51, 51)
         label(rules, "玩法说明", 69, 13, 126, 69, 26)
 
-        mode("经典斗地主", R.drawable.lobby_classic, 47, 126, 530, 462) { onMode("classic") }
-        mode("好友房", R.drawable.lobby_friends, 595, 126, action = onFriends)
-        mode("残局挑战", R.drawable.lobby_endgame, 923, 126) { onMode("endgame") }
-        mode("牌型练习", R.drawable.lobby_practice, 595, 366) { onMode("practice") }
-        mode("自由出牌", R.drawable.lobby_free, 923, 366) { onMode("free") }
+        val gear = button("设置", 1096, 0, 146, 96, onSettings)
+        place(gear, View(context).apply { background = round(0x761c487d) }, 3, 17, 135, 62)
+        art(gear, R.drawable.room_gear, 13, 22, 52, 52)
+        label(gear, "设置", 64, 13, 64, 69, 26)
 
-        setting("配音", "voice", R.drawable.lobby_voice, 288)
-        setting("音效", "sound", R.drawable.lobby_sound, 536)
-        setting("动效", "motion", R.drawable.lobby_motion, 784)
-        for (x in listOf(515, 763)) {
-            place(this, View(context).apply { setBackgroundColor(0x54dff7ff) }, x, 646, 2, 46)
-        }
+        mode("经典斗地主", R.drawable.lobby_classic, 47, 173, 530, 462) { onMode("classic") }
+        mode("好友房", R.drawable.lobby_friends, 595, 173, action = onFriends)
+        mode("残局挑战", R.drawable.lobby_endgame, 923, 173) { onMode("endgame") }
+        mode("牌型练习", R.drawable.lobby_practice, 595, 413) { onMode("practice") }
+        mode("自由出牌", R.drawable.lobby_free, 923, 413) { onMode("free") }
         refresh()
         // Restore an existing account off the UI thread. A missing or unreachable
         // friend server must never delay entry to the offline game.
@@ -122,7 +118,7 @@ internal class LobbyView(
         account.contentDescription = if (name == null) "登录或注册" else "$name，管理账号"
     }
 
-    fun settings(voiceOn: Boolean, soundOn: Boolean, motionOn: Boolean, allowed: Boolean) {
+    fun motion(motionOn: Boolean) {
         if (animated != motionOn) {
             animated = motionOn
             buttons.forEach {
@@ -131,26 +127,6 @@ internal class LobbyView(
                 it.scaleY = 1f
             }
         }
-        val values = listOf(voiceOn, soundOn, motionOn)
-        switches.forEachIndexed { index, (button, status) ->
-            val enabled = index != 2 || allowed
-            val on = values[index]
-            val name = button.tag as String
-            status.text = if (on) "开" else "关"
-            status.setTextColor(if (on) 0xff104b4e.toInt() else Color.WHITE)
-            status.background = round(if (on) 0xff9cf6d7.toInt() else 0xff345881.toInt())
-            button.isEnabled = enabled
-            button.alpha = if (enabled) 1f else .7f
-            button.contentDescription = if (enabled) name + "，" + status.text else "系统已关闭动效"
-        }
-    }
-
-    private fun setting(name: String, key: String, icon: Int, x: Int) {
-        val control = button(name, x, 620, 208, 100) { onMode(key) }
-        control.tag = name
-        art(control, icon, 5, 20, 58, 58)
-        label(control, name, 64, 9, 72, 80, 29)
-        switches.add(control to label(control, "", 145, 30, 53, 39, 23))
     }
 
     private fun mode(name: String, res: Int, x: Int, y: Int,
@@ -245,8 +221,6 @@ internal class LobbyView(
         }
         band(sky, 0, height)
         band(header, 0, top + (94 * scale).roundToInt())
-        val edge = top + (620 * scale).roundToInt()
-        band(footer, edge, height - edge)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 

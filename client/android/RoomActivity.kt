@@ -49,7 +49,6 @@ class RoomActivity : Activity() {
         super.onCreate(savedInstanceState)
         window.statusBarColor = 0xff488ed7.toInt()
         window.navigationBarColor = 0xff245799.toInt()
-        window.drawGameToEdges()
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
             WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
         page = RoomBoard(this, intent.getBooleanExtra(MOTION, true) && RongxiaActivity.animationsEnabled())
@@ -67,6 +66,7 @@ class RoomActivity : Activity() {
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         fitWindow(root)
         setContentView(root)
+        window.drawGameToEdges()
         note = page.label("正在恢复登录…", 390, 312, 500, 96, 30, page.ink, true).apply {
             background = page.shape(0xf5f2fbff.toInt(), Color.WHITE)
         }

@@ -73,7 +73,9 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val w = MeasureSpec.getSize(widthMeasureSpec)
-        val h = canvasHeight.takeIf { it > 0 } ?: (w * 720f / 1280).roundToInt()
+        val h = canvasHeight.takeIf { it > 0 }
+            ?: MeasureSpec.getSize(heightMeasureSpec).takeIf { MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.EXACTLY }
+            ?: (w * 720f / 1280).roundToInt()
         val unit = minOf(w / 1280f, h / 720f).coerceAtLeast(.01f)
         val left = ((w - 1280 * unit) / 2).roundToInt()
         val top = ((h - 720 * unit) / 2).roundToInt()
