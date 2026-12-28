@@ -1,6 +1,43 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cards, cardAt, cardWidth, check, drag, exercises, gap, HandStroke, start } from '../client/assets/Hand.ts';
+import { cards, cardAt, cardHeight, cardWidth, check, drag, exercises, gap, handSpacing, handStart, HandStroke, start } from '../client/assets/Hand.ts';
+import { handFace, kitty, kittyFace, kittyX, trickFace, trickWidth } from '../client/assets/CardLayout.ts';
+import { handX, handY, tableSpacing } from '../client/assets/Motion.ts';
+
+test('every exposed rank stays tappable from one to twenty cards across landscape sizes', () => {
+  for (const width of [1280, 1330, 1440, 1560, 1600, 1680]) {
+    const spacing = handSpacing(width);
+    for (let count = 1; count <= 20; count++) {
+      const left = handStart(count, spacing);
+      assert.ok(left - (1280 - width) / 2 >= 50);
+      assert.equal(cardAt(left - 1, count, spacing), -1);
+      assert.equal(cardAt(1280 - left - 1, count, spacing), count - 1);
+      assert.equal(cardAt(1280 - left, count, spacing), -1);
+      for (let i = 0; i < count; i++) {
+        const x = handX(i, count, spacing);
+        for (const [dx, , w] of [handFace.rank, handFace.suit, handFace.joker]) {
+          for (const edge of [-.5, .5]) assert.equal(cardAt(x + dx + w * edge, count, spacing), i);
+        }
+      }
+    }
+  }
+  assert.ok(handY - cardHeight / 2 - 16 >= 444 + 36);
+  assert.ok(handY + cardHeight / 2 < 690 - 18);
+  assert.ok(Math.abs(cardWidth / cardHeight - 157 / 210) < .01);
+});
+
+test('compact kitty sits above the trick and shows each index even on overlapping cards', () => {
+  assert.ok(kitty.y - kitty.panelHeight / 2 > 50 + 27);
+  assert.ok(kitty.y + kitty.panelHeight / 2 < 166);
+  assert.equal(kittyX(0) + kittyX(2), 1280);
+  for (const [face, w, exposed] of [[kittyFace, kitty.width, kitty.spacing], [trickFace, trickWidth, tableSpacing(20)]]) {
+    for (const [dx, , width] of [face.rank, face.suit, face.joker]) {
+      const center = dx + w / 2;
+      assert.ok(center - width / 2 > 0 && center + width / 2 <= exposed);
+    }
+    assert.ok(face.joker[3] > face.joker[2] * 5);
+  }
+});
 
 test('the exposed corner of every card and the right edge of the hand', () => {
   assert.equal(cards.length, 20);

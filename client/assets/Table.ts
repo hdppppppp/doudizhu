@@ -2,7 +2,8 @@ import {
     _decorator, Color, Component, director, DirectorEvent, EventTouch, Game, game, Graphics, input, Input, Label,
     native, Node, Sprite, SpriteFrame, sys, UITransform, UIOpacity, Vec3,
 } from 'cc';
-import { cardAt, cards, cardWidth, check, exercises, gap, handStart, HandStroke } from './Hand';
+import { cardAt, cards, cardHeight, cardWidth, check, exercises, gap, handSpacing, handStart, HandStroke } from './Hand';
+import { kitty, kittyFace, kittyX, trickFace, trickHeight, trickWidth } from './CardLayout';
 import { smartSwipe } from './SmartSwipe';
 import { finishingHand, freeHand, names, practiceHint, practicePlay } from './Practice';
 import type { Combo } from './Practice';
@@ -10,6 +11,7 @@ import { animation, callout, CountAlert, CuePlayer, dealSounds, playSounds } fro
 import type { Animation, Sound } from './Effects';
 import { PlayFlare } from './Flare';
 import { TableArt } from './TableArt';
+import type { Marks } from './TableArt';
 import { Classic } from './Classic';
 import { LiveSession, liveError, liveTip, player } from './Live';
 import type { Play, Reply, TableView, LiveEvent } from './Live';
@@ -35,9 +37,8 @@ const isAndroid = () => sys.isNative && sys.os === sys.OS.ANDROID;
 const activity = 'com/cocos/game/RongxiaActivity';
 const bridge = 'com/cocos/game/LiveBridge';
 const motionKey = 'rongxia.reduceMotion';
-const home = (i: number, n = cards.length) => handX(i, n, gap);
 type Hotspot = { x: number, y: number, width: number, node: Node, run: () => void, cue: 'uiClick' | 'uiBack' };
-type PlayingCard = { node: Node, paper: Node, highlight: Node, rank: Node, suit: Node };
+type PlayingCard = Marks & { node: Node, paper: Node, highlight: Node };
 
 @ccclass('Table')
 export class Table extends Component {
@@ -83,6 +84,7 @@ export class Table extends Component {
     private controls!: UIOpacity;
     private captions!: UIOpacity;
     private hand: PlayingCard[] = [];
+    private spacing = gap;
     private selected = new Set<number>();
     private stroke?: HandStroke;
     private pending?: { id: number, button: Hotspot };
@@ -122,10 +124,10 @@ export class Table extends Component {
         this.button(1133, 51, 166, '好友房  ›', '#9DEBD1', '#DAFFEB', '#105041', () => {
             if (isAndroid()) native.reflection.callStaticMethod(activity, 'openRoom', '()V');
         });
-        this.badge(center, 166, 404, 62, '#103E37', '#ECB669', '', 0, cream);
-        this.text(this.practice, '底牌', 503, 165, 21, cream);
-        ['2H', 'KC', '6S'].forEach((id, i) => this.card(this.practice, id, 584 + i * 47, 165, 40, 53));
-        this.text(this.practice, '地主', 777, 165, 21, gold);
+        this.badge(center, kitty.y, kitty.panelWidth, kitty.panelHeight, '#103E37', '#ECB669', '', 0, cream);
+        this.text(this.practice, '底牌', 528, kitty.y, 21, cream);
+        ['2H', 'KC', '6S'].forEach((id, i) => this.card(this.practice, id, kittyX(i), kitty.y, true));
+        this.text(this.practice, '地主', 752, kitty.y, 21, gold);
         this.leftName = this.text(this.board, '阿橘', 144, 337, 27, cream);
         this.opponentCount = this.text(this.board, '', 144, 372, 20, '#C6EAD1');
         this.rightName = this.text(this.board, '白团', 1136, 337, 27, cream);
@@ -137,7 +139,7 @@ export class Table extends Component {
         this.leads = lessons.map(exercise => {
             const group = this.layer(this.board, 'Opponent', 0, 360 - tableY, 400, 96);
             group.addComponent(UIOpacity);
-            exercise.lead.forEach((c, i) => this.card(group, c, tableX(i, exercise.lead.length), 360, 66, 96));
+            exercise.lead.forEach((c, i) => this.card(group, c, tableX(i, exercise.lead.length), 360));
             return group;
         });
         this.message = this.text(captions, '', center, 380, 22, cream);
@@ -150,14 +152,7 @@ export class Table extends Component {
             text: (...args) => this.text(live, ...args),
             box: (...args) => this.box(live, ...args),
             button: (...args) => this.button(...args, live),
-            card: (parent, id, x) => {
-                if (id) this.card(parent, id, x, 360, 40, 53);
-                else if (this.art) this.art.draw(parent, 'back', x - center, 0, 40, 53);
-                else {
-                    const back = this.box(parent, x, 360, 40, 53, 5, '#AD4635', '#FFE4AC');
-                    this.text(back, '◆', center, 360, 22, gold);
-                }
-            },
+            card: (parent, id, x) => this.card(parent, id, x, 360, true),
         }, (action, bid) => this.choose(action, bid));
         const back = this.layer(this.board, 'Glow', 0, 0, 1280, 720);
         this.handLayer = this.layer(this.board, 'Hand', 0, 0, 1280, 720);
@@ -290,7 +285,16 @@ export class Table extends Component {
         this.cancelInput();
         const view = this.node.getComponent(UITransform)!;
         const scale = Math.min(view.width / 1280, view.height / 720);
-        if (scale > 0) this.stage.setScale(scale, scale, 1);
+        if (scale <= 0) return;
+        this.stage.setScale(scale, scale, 1);
+        const spacing = handSpacing(view.width / scale);
+        if (spacing === this.spacing) return;
+        this.spacing = spacing;
+        if (!this.hand.length) return;
+        this.clock.finish();
+        this.hand.forEach(({ node }, i) => {
+            node.setPosition(handX(i, this.hand.length, spacing) - center, node.position.y, 0);
+        });
     }
 
     // All game coordinates below use a 1280 x 720 board, with origin at the top left.
@@ -362,12 +366,17 @@ export class Table extends Component {
         });
     }
 
-    private card(parent: Node, id: string, x: number, y: number, w: number, h: number) {
+    private card(parent: Node, id: string, x: number, y: number, mini = false) {
+        const w = mini ? kitty.width : trickWidth, h = mini ? kitty.height : trickHeight;
         if (this.art) {
-            const paper = this.art.draw(parent, 'paper', x - center, 360 - y, w, h);
-            const marks = this.art.symbols(paper, id, h > 60 ? 36 : 24);
-            marks.rank.setPosition(0, h * .214, 0);
-            marks.suit.setPosition(0, -h * .215, 0);
+            const holder = this.layer(parent, id || 'Back', x - center, 360 - y, w, h);
+            this.art.paper(holder, w, h, mini, !id);
+            if (id) this.art.symbols(holder, id, mini ? kittyFace : trickFace);
+            return;
+        }
+        if (!id) {
+            const back = this.box(parent, x, y, w, h, 5, '#AD4635', '#FFE4AC');
+            this.text(back, '◆', center, 360, 22, gold);
             return;
         }
         const node = this.box(parent, x, y, w, h, Math.min(w / 8, 10), '#FFFDF6', '#E3DAC3');
@@ -378,16 +387,17 @@ export class Table extends Component {
         this.text(node, labels[suit], center, 360 + h * .22, size - 2, color);
     }
 
-    // Keep the actual paper, corner rank and suit together for the entire play.
-    // Each paper surface is drawn once. The glyphs move and scale uniformly.
+    // Reuse one paper and its marks for selection, flight and the settled trick.
     private playingCard(id: string, i: number): PlayingCard {
-        const node = this.layer(this.handLayer, id, home(i) - center, 360 - handY, cardWidth, 154);
-        const paper = this.art?.draw(node, 'paper', 0, 0, cardWidth, 154) ??
-            this.box(node, center, 360, cardWidth, 154, 10, '#FFFDF6', '#E3DAC3');
-        const highlight = this.layer(paper, 'Selected', 0, 0, cardWidth, 154);
-        this.paint(highlight.addComponent(Graphics), cardWidth, 154, 10, '#FFEDBD', '#FFB93A', 5);
+        const node = this.layer(this.handLayer, id, handX(i, this.deck.length, this.spacing) - center,
+            360 - handY, cardWidth, cardHeight);
+        const paper = this.layer(node, 'Face', 0, 0, cardWidth, cardHeight);
+        if (this.art) this.art.paper(paper, cardWidth, cardHeight);
+        else this.box(paper, center, 360, cardWidth, cardHeight, 8, '#FFFDF6', '#E3DAC3');
+        const highlight = this.layer(paper, 'Selected', 0, 0, cardWidth, cardHeight);
+        this.paint(highlight.addComponent(Graphics), cardWidth - 3, cardHeight - 3, 7, '#FFEDBD', '#FFB93A', 4);
         highlight.active = false;
-        if (this.art) return { node, paper, highlight, ...this.art.symbols(node, id, 47) };
+        if (this.art) return { node, paper, highlight, ...this.art.symbols(node, id) };
         const suitId = id.slice(-1);
         const color = (suitId === 'D' || suitId === 'H' || suitId === 'R') ? '#BF352D' : ink;
         const rank = this.text(node, id.slice(0, -1), center, 360, labels[suitId] === '王' ? 34 : 39, color).node;
@@ -396,9 +406,10 @@ export class Table extends Component {
     }
 
     private face(card: PlayingCard, t: number) {
+        card.paper.setScale(mix(1, trickWidth / cardWidth, t), mix(1, trickHeight / cardHeight, t), 1);
+        if (this.art) return this.art.layout(card, t);
         const x = mix(25 - cardWidth / 2, 0, t);
         const k = mix(1, 29 / 39, t);
-        card.paper.setScale(mix(1, 66 / cardWidth, t), mix(1, 96 / 154, t), 1);
         card.rank.setPosition(x, mix(49.7, 27.7, t), 0);
         card.suit.setPosition(x, mix(4, -21.12, t), 0);
         card.rank.setScale(k, k, 1);
@@ -488,7 +499,7 @@ export class Table extends Component {
             for (let i = 0; i < this.hand.length; i++) {
                 const f = unit((elapsed - i * .006) / .285);
                 const rest = (1 - f) ** 3;
-                const x = home(i, this.hand.length) - center;
+                const x = handX(i, this.hand.length, this.spacing) - center;
                 const node = this.hand[i].node;
                 node.setPosition(x * (1 - rest * .61), 360 - handY - 107 * rest + 5 * Math.sin(Math.PI * f), 0);
                 node.angle = -x * .017 * rest;
@@ -603,7 +614,7 @@ export class Table extends Component {
         }, alert ? cues[cues.length - 1].at : hit);
         rest.forEach(({ node }, slot) => {
             const x = node.position.x, y = node.position.y;
-            const dest = home(slot, remaining) - center;
+            const dest = handX(slot, remaining, this.spacing) - center;
             this.clock.play(node, .229, t => {
                 node.setPosition(mix(x, dest, smooth(t)), mix(y, 360 - handY, out(t)), 0);
             }, .084);
@@ -888,7 +899,7 @@ export class Table extends Component {
                 this.hand.forEach(({ node, highlight }, slot) => {
                     highlight.active = false;
                     const x = node.position.x, y = node.position.y;
-                    const end = home(slot, this.hand.length) - center;
+                    const end = handX(slot, this.hand.length, this.spacing) - center;
                     this.clock.play(node, .229, t => {
                         node.setPosition(mix(x, end, smooth(t)), mix(y, 360 - handY, out(t)), 0);
                     }, .055);
@@ -947,10 +958,10 @@ export class Table extends Component {
             if (this.selected.has(i) === up && !(wave && up)) return;
             highlight.active = up;
             const y = node.position.y;
-            const dest = 360 - handY + (up ? 24 : 0);
+            const dest = 360 - handY + (up ? 16 : 0);
             this.clock.play(node, wave && up ? .171 : .094, t => {
-                const lift = wave && up ? 7 * Math.sin(t * Math.PI) : 0;
-                node.setPosition(home(i, this.hand.length) - center, mix(y, dest, out(t)) + lift, 0);
+                const lift = wave && up ? 3 * Math.sin(t * Math.PI) : 0;
+                node.setPosition(handX(i, this.hand.length, this.spacing) - center, mix(y, dest, out(t)) + lift, 0);
             }, wave && up ? .03 * order++ : 0);
         });
         this.selected = next;
@@ -979,8 +990,9 @@ export class Table extends Component {
             this.press(button.node, true);
             return;
         }
-        const first = cardAt(x, this.hand.length);
-        if (this.won || this.busy || !this.live.canInteract() || first < 0 || y < 487 || y > 669) return;
+        const first = cardAt(x, this.hand.length, this.spacing);
+        if (this.won || this.busy || !this.live.canInteract() || first < 0 ||
+            y < handY - cardHeight / 2 - 16 || y > handY + cardHeight / 2) return;
         this.stroke = new HandStroke(e.getID()!, first, this.selected);
         this.move(e);
     }
@@ -988,8 +1000,8 @@ export class Table extends Component {
     private move(e: EventTouch) {
         if (!this.stroke || e.getID() !== this.stroke.id) return;
         const x = this.point(e).x;
-        const start = handStart(this.hand.length);
-        const last = cardAt(Math.max(start, Math.min(x, 1280 - start - 1)), this.hand.length);
+        const start = handStart(this.hand.length, this.spacing);
+        const last = cardAt(Math.max(start, Math.min(x, 1280 - start - 1)), this.hand.length, this.spacing);
         this.select(this.stroke.to(last), this.tip());
     }
 

@@ -1,5 +1,6 @@
 import { Color, Label, Node, UIOpacity } from 'cc';
 import { player } from './Live';
+import { kitty, kittyX } from './CardLayout';
 import type { LiveAction, TableView } from './Live';
 
 const cream = '#FFF1C6', gold = '#FFCE67', mint = '#9DEBD1';
@@ -53,9 +54,9 @@ export class LiveHud {
                 this.leave.string = this.classic ? '确认重开' : '确认离开';
             }
         });
-        this.kitty = draw.box(640, 166, 422, 62, 11, '#103E37', '#ECB669');
-        draw.text('底牌', 497, 165, 21, cream);
-        this.status = draw.text('', 781, 165, 21, gold);
+        this.kitty = draw.box(640, kitty.y, kitty.panelWidth, kitty.panelHeight, 11, '#103E37', '#ECB669');
+        draw.text('底牌', 528, kitty.y, 21, cream);
+        this.status = draw.text('', 752, kitty.y, 21, gold);
         this.summary = draw.text('', 640, 297, 37, gold);
         draw.box(86, 690, 104, 35, 11, '#FFD375', '#FFF0AA');
         this.role = draw.text('', 86, 690, 18, '#743805');
@@ -97,7 +98,7 @@ export class LiveHud {
         if (this.kittyKey !== key) {
             this.kittyKey = key;
             for (const child of [...this.kitty.children]) child.destroy();
-            for (let i = 0; i < 3; ++i) this.draw.card(this.kitty, bidding ? '' : g.kitty[i], 575 + i * 48);
+            for (let i = 0; i < 3; ++i) this.draw.card(this.kitty, bidding ? '' : g.kitty[i], kittyX(i));
         }
         this.summary.string = bidding ? (g.deal > 1 ? '重新发牌  ·  第 ' + g.deal + ' 轮' : '叫地主') : '';
         this.choices.forEach((label, i) => {

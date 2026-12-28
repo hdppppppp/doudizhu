@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cards, check, exercises, gap, start, cardWidth } from '../client/assets/Hand.ts';
+import { cards, check, exercises, gap, start, cardWidth, cardHeight } from '../client/assets/Hand.ts';
+import { trickWidth, trickHeight } from '../client/assets/CardLayout.ts';
 import { center, flight, handX, handY, impact, MotionClock, pose, projectile, seatY, stagger, tableX, tableY, travel } from '../client/assets/Motion.ts';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, a + ' != ' + b);
@@ -30,8 +31,8 @@ for (const [round, exercise] of exercises.entries()) {
             flight(p, pattern, i, n, x[i], y, t - stagger(pattern, i));
             assert.ok(p.y <= handY && p.x >= 70 && p.x <= 1210);
             const radians = p.angle * Math.PI / 180;
-            const halfHeight = (77 - 29 * p.face) * Math.cos(radians)
-              + (47 - 14 * p.face) * Math.abs(Math.sin(radians));
+            const halfHeight = (cardHeight + (trickHeight - cardHeight) * p.face) / 2 * Math.cos(radians)
+              + (cardWidth + (trickWidth - cardWidth) * p.face) / 2 * Math.abs(Math.sin(radians));
             assert.ok(p.y - p.scale * halfHeight >= 205, 'card corners clear the bottom of the kitty');
             assert.ok(p.scale >= .9 && p.scale <= 1.22);
             assert.ok(p.face >= lastFace && p.face <= 1);

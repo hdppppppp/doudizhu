@@ -204,24 +204,22 @@ def packed_audio(media):
 
 
 def check_jokers(deck):
-    # Match the 64x64 frames in TableArt. Silhouettes must be legible even
-    # without color: neither 大 nor 小 may be a cropped J from a JOKER strip.
-    def ink(x, y, red):
-        pixels = set()
-        for row in range(64):
-            offset = ((y + row) * 1024 + x) * 4
-            for col in range(64):
-                i = offset + col * 4
-                if deck[i + 3] > 127:
-                    pixels.add((row, col))
-                    require((deck[i] > deck[i + 1] + 70) == red, "Wrong card mark color")
-        require(pixels, "Missing card mark")
-        return pixels
-
-    small, big = ink(256, 128, False), ink(320, 128, True)
-    for a, b in [(small, big), (small, ink(640, 0, False)), (big, ink(640, 64, True))]:
-        require(len(a & b) < len(a | b) * .45, "Joker rank too similar to another rank")
-    require(ink(384, 128, False) == ink(448, 128, True), "Mismatched 王 glyphs")
+    # TableArt draws these narrow marks beside the illustration. Check each
+    # letter band independently so a cropped or stretched J cannot pass.
+    for x, width, red in [(176, 32, False), (212, 31, True)]:
+        bands = []
+        for letter in range(5):
+            pixels = []
+            for row in range(35):
+                offset = ((192 + 35 * letter + row) * 1024 + x) * 4
+                for col in range(width):
+                    i = offset + 4 * col
+                    if deck[i + 3] > 127:
+                        pixels.append((row, col))
+                        require((deck[i] > deck[i + 1] + 70) == red, "Wrong JOKER color")
+            require(len(pixels) >= 200 and pixels[-1][0] - pixels[0][0] >= 24, "Incomplete JOKER strip")
+            bands.append(tuple(pixels))
+        require(len(set(bands)) == 5, "Repeated letter in JOKER strip")
 
 
 def packed_art(media):

@@ -1,4 +1,4 @@
-"""Prepare the skin locally with Pillow and Noto Sans SC Variable. CI uses the baked atlas."""
+"""Prepare the Android skin from the supplied picture index. Requires Pillow."""
 
 import argparse
 import csv
@@ -8,7 +8,7 @@ import json
 from pathlib import Path
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
 
-from PIL import Image, ImageDraw, ImageEnhance, ImageFont, ImageOps
+from PIL import Image, ImageChops, ImageEnhance, ImageOps
 
 ROOT = Path(__file__).resolve().parents[1]
 MEDIA = ROOT / "client/android/media"
@@ -56,21 +56,7 @@ def encoded(image, ext, **options):
     return result.getvalue()
 
 
-def joker_marks(deck, font_path):
-    # TableArt.symbols uses two square slots per card. A single letter from the
-    # vertical JOKER strip is indistinguishable from a jack in an overlapping hand.
-    # Match the Chinese marks in RulesView and in the untextured card renderer.
-    font = ImageFont.truetype(str(font_path), 256)
-    font.set_variation_by_axes([780])
-    black, red = "#221c2b", "#c41621"
-    for x, char, color in [(256, "小", black), (320, "大", red), (384, "王", black), (448, "王", red)]:
-        tile = Image.new("RGBA", (320, 320))
-        ImageDraw.Draw(tile).text((160, 160), char, font=font, anchor="mm", fill=color)
-        # Keep both strokes and antialiasing inside the exposed 53-pixel strip.
-        aligned(deck, tile, (x + 7, 135, 50, 50))
-
-
-def deck_art(index, joker_font):
+def deck_art(index):
     deck = Image.new("RGBA", (1024, 512))
     ranks = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13]
     for y, color in [(0, "hei"), (64, "hong")]:
@@ -80,9 +66,23 @@ def deck_art(index, joker_font):
     for col in range(4):
         image = index.card(f"LargeCard_huase_{col + 1}")
         aligned(deck, image, (col * 64 + 7, 135, 50, 50))
-    joker_marks(deck, joker_font)
-    for x, key in [(0, "S06605"), (184, "S06588")]:
-        deck.paste(index.image(key).resize((184, 300), LANCZOS), (x, 192))
+    # Keep the source paper, compact kitty faces, backs and both *whole*
+    # vertical JOKER strips at native resolution. See TableArt.loadFrames.
+    for x, key, size in [(0, "S06605", (171, 225)), (176, "S06617", (32, 176)),
+                         (212, "S06542", (31, 176)), (252, "S07305", (48, 63)),
+                         (304, "S07250", (48, 63))]:
+        tile = index.image(key)
+        if tile.size != size:
+            raise ValueError(f"Unexpected card art dimensions for {key}")
+        deck.paste(tile, (x, 192))
+    # A white gutter keeps all five letters readable against the illustration,
+    # including in a 20-card hand. The art is revealed as the card separates.
+    for x, key in [(368, "S06561"), (496, "S06612")]:
+        figure = index.image(key).resize((116, 156), LANCZOS)
+        fade = Image.new("L", (116, 1))
+        fade.putdata([min(255, max(0, (col - 25) * 10)) for col in range(116)])
+        figure.putalpha(ImageChops.multiply(figure.getchannel("A"), fade.resize(figure.size)))
+        deck.paste(figure, (x, 354))
     # Crop the two head-and-shoulders portraits from the indexed lobby artwork.
     seats = index.image("S00615")
     for x, crop in [(368, (0, 0, 125, 148)), (528, (120, 5, 240, 153))]:
@@ -94,13 +94,13 @@ def deck_art(index, joker_font):
     return deck
 
 
-def collect(source, output, joker_font):
+def collect(source, output):
     index = ImageIndex(source / "图片")
     sky = ImageOps.fit(index.image("P01118").convert("RGB"), (2700, 1080), LANCZOS, centering=(.5, .48))
     table = ImageOps.fit(index.image("P00855").convert("RGB"), (1760, 720), LANCZOS, centering=(.5, .47))
     # Lower the backdrop contrast where the gold and cream live labels sit.
     table = ImageEnhance.Brightness(table).enhance(.83)
-    deck = deck_art(index, joker_font)
+    deck = deck_art(index)
 
     # Keep the timed frames and flight path. Overlay the supplied impact art
     # on the peak frames, and give the rocket its original sprite.
@@ -142,6 +142,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path)
     parser.add_argument("--media", type=Path, default=MEDIA)
-    parser.add_argument("--joker-font", default="NotoSansSC-VF.ttf", help="Noto Sans SC variable font file")
     args = parser.parse_args()
-    collect(args.source, args.media, args.joker_font)
+    collect(args.source, args.media)

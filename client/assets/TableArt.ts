@@ -1,4 +1,7 @@
 import { native, Node, Rect, Size, Sprite, SpriteFrame, Texture2D, UITransform } from 'cc';
+import { handFace, trickFace } from './CardLayout';
+import type { Face, Mark } from './CardLayout';
+import { mix } from './Motion';
 
 // A local skin can supply one tightly packed RGBA8 texture. The app never
 // fetches art at runtime. The built-in vector table remains fully usable.
@@ -6,6 +9,12 @@ const path = 'rongxia/deck.rgba';
 const width = 1024, height = 512;
 const ranks = ['A', '2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'];
 const suits = ['S', 'H', 'C', 'D'];
+export type Marks = { rank: Node, suit: Node, corner?: Node, joker?: boolean };
+
+function position(node: Node, start: Mark, end: Mark, t: number) {
+    node.setPosition(mix(start[0], end[0], t), mix(start[1], end[1], t), 0);
+    node.setScale(mix(start[2], end[2], t) / 64, mix(start[3], end[3], t) / 64, 1);
+}
 
 export class TableArt {
     private texture = new Texture2D();
@@ -40,12 +49,13 @@ export class TableArt {
             tile('red' + rank, index * 64, 64, 64, 64);
         });
         suits.forEach((id, i) => tile(id, i * 64, 128, 64, 64));
-        tile('小', 256, 128, 64, 64);
-        tile('大', 320, 128, 64, 64);
-        tile('B', 384, 128, 64, 64);
-        tile('R', 448, 128, 64, 64);
-        tile('paper', 0, 192, 184, 300);
-        tile('back', 184, 192, 184, 300);
+        tile('paper', 0, 192, 171, 225);
+        tile('小', 176, 192, 32, 176);
+        tile('大', 212, 192, 31, 176);
+        tile('mini', 252, 192, 48, 63);
+        tile('back', 304, 192, 48, 63);
+        tile('B', 368, 354, 116, 156);
+        tile('R', 496, 354, 116, 156);
         tile('left', 368, 192, 160, 160);
         tile('right', 528, 192, 160, 160);
         tile('cool', 704, 140, 316, 104);
@@ -66,14 +76,37 @@ export class TableArt {
         return node;
     }
 
-    symbols(parent: Node, id: string, size: number) {
+    paper(parent: Node, w: number, h: number, mini = false, hidden = false) {
+        // The original files include soft shadows. Align the opaque area
+        // to the hit box, not the transparent margins around the sheet.
+        if (mini) return this.draw(parent, hidden ? 'back' : 'mini', 0, -h / 53, w * 48 / 40, h * 63 / 53);
+        return this.draw(parent, 'paper', 0, -h * 5.5 / 210, w * 171 / 157, h * 225 / 210);
+    }
+
+    symbols(parent: Node, id: string, face: Face = handFace): Marks {
         const suit = id.slice(-1);
+        const joker = suit === 'R' || suit === 'B';
         const color = suit === 'D' || suit === 'H' ? 'red' : 'black';
-        const rank = (suit === 'R' || suit === 'B' ? '' : color) + id.slice(0, -1);
-        return {
-            rank: this.draw(parent, rank, 0, 0, size, size),
-            suit: this.draw(parent, suit, 0, 0, size * .92, size * .92),
+        const rank = (joker ? '' : color) + id.slice(0, -1);
+        const marks: Marks = {
+            joker,
+            suit: this.draw(parent, suit, 0, 0, 64, 64),
+            rank: this.draw(parent, rank, 0, 0, 64, 64),
+            corner: !joker && face.corner ? this.draw(parent, suit, 0, 0, 64, 64) : undefined,
         };
+        this.layout(marks, 0, face);
+        return marks;
+    }
+
+    layout(marks: Marks, t: number, from: Face = handFace) {
+        if (marks.joker) {
+            position(marks.suit, from.portrait, trickFace.portrait, t);
+            position(marks.rank, from.joker, trickFace.joker, t);
+        } else {
+            position(marks.rank, from.rank, trickFace.rank, t);
+            position(marks.suit, from.suit, trickFace.suit, t);
+            if (marks.corner && from.corner) position(marks.corner, from.corner, trickFace.corner!, t);
+        }
     }
 
     destroy() {

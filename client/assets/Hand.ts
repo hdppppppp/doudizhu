@@ -8,16 +8,20 @@ export const exercises = [
     { name: '接对子', lead: ['AS', 'AD'], hint: [0, 1], tip: '用更大的对子压过对 A' },
     { name: '找炸弹', lead: ['2C', '2D'], hint: [3, 4, 5, 6], tip: '想一想，什么牌能压过对 2？' },
 ];
-export const cardWidth = 94;
-export const gap = 53;
-export const handStart = (count: number) => (1280 - (count - 1) * gap - cardWidth) / 2;
+// Dimensions describe the solid face of S06605. Its transparent shadow does
+// not get a hit target. A wide screen can expose more of each card.
+export const cardWidth = 128, cardHeight = 172;
+export const gap = 55;
+export const handSpacing = (width: number) =>
+    Math.min(64, Math.max(gap, Math.floor((width - cardWidth - 100) / 19)));
+export const handStart = (count: number, spacing = gap) => (1280 - (count - 1) * spacing - cardWidth) / 2;
 export const start = handStart(cards.length);
 
-export function cardAt(x: number, count = cards.length): number {
-    const last = count - 1, start = handStart(count);
+export function cardAt(x: number, count = cards.length, spacing = gap): number {
+    const last = count - 1, start = handStart(count, spacing);
     if (!count) return -1;
-    if (x < start || x >= start + last * gap + cardWidth) return -1;
-    return Math.min(last, Math.floor((x - start) / gap));
+    if (x < start || x >= start + last * spacing + cardWidth) return -1;
+    return Math.min(last, Math.floor((x - start) / spacing));
 }
 
 // Rebuild the selection from its pre-drag state, even if touch events skip cards.
