@@ -76,15 +76,15 @@ internal class GameSettings(context: Context, motion: Boolean,
             place(View(context).apply {
                 background = shape(0xffe9f4fc.toInt(), 0xffbfdef4.toInt(), 15f)
             }, 400, 268, 480, 80)
-            label("配音语言", 428, 275, 253, 34, 27, ink, true).apply {
+            label("配音语言", 428, 275, 188, 34, 27, ink, true).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            label("普通话与方言", 428, 309, 253, 29, 21, muted).apply {
+            label("切换语言和声线", 428, 309, 188, 29, 21, muted).apply {
                 gravity = Gravity.START or Gravity.CENTER_VERTICAL
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
-            language = label("普通话  ›", 695, 288, 156, 40, 23, link, true).apply {
+            language = label("", 625, 285, 229, 46, 23, link, true).apply {
                 background = shape(0xffd5eafa.toInt(), radius = 24f)
                 importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             }
@@ -105,8 +105,8 @@ internal class GameSettings(context: Context, motion: Boolean,
     }
 
     fun updateLanguage(pack: VoicePack, available: Boolean) {
-        language.text = pack.label + if (available) "  ›" else ""
-        languageButton.contentDescription = "配音语言，" + pack.label
+        language.text = pack.label + " · " + pack.speaker + if (available) "  ›" else ""
+        languageButton.contentDescription = "配音语言，" + pack.label + "，" + pack.speaker
         languageButton.isEnabled = available
     }
 

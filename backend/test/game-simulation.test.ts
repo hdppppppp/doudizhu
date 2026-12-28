@@ -35,7 +35,11 @@ function simulation(seed: number) {
   ok(game.landlord !== null && game.winner !== null);
   const won = game.winner === game.landlord;
   equal(game.scores.reduce((a, b) => a + b), 0);
-  equal(game.scores[game.landlord], (won ? 2 : -2) * game.highBid * 2 ** (game.bombs + Number(!!game.spring)));
+  const product = game.doubles.reduce<number>((total, value) => {
+    ok(value === 1 || value === 2 || value === 4);
+    return total * value;
+  }, 1);
+  equal(game.scores[game.landlord], (won ? 2 : -2) * product * 2 ** (game.bombs + Number(!!game.spring)));
   equal(game.hands[game.winner].length, 0);
   equal(game.version, game.events.length + 1);
   for (const event of game.events) {
@@ -65,6 +69,12 @@ test('F01 one to three human players can finish a game using only their snapshot
     let now = 0;
     while (game.phase !== 'settled') {
       ok(game.version < 170);
+      if (game.phase === 'double') {
+        const human = game.doubles.findIndex((value, seat) => value === null && !computers[seat]);
+        if (human === -1) advance(game, now = game.deadline);
+        else act(game, human, 'double', { factor: 2 }, ++now);
+        continue;
+      }
       const seat = game.turn;
       if (computers[seat]) {
         now = game.deadline;
@@ -72,7 +82,7 @@ test('F01 one to three human players can finish a game using only their snapshot
       } else {
         const snapshot = view(game, seat, ++now);
         if (snapshot.phase === 'bid') {
-          act(game, seat, 'bid', { bid: 3 }, now);
+          act(game, seat, 'bid', { bid: 1 }, now);
         } else {
           const cards = hint(game, seat);
           ok(cards.every(c => snapshot.hand.includes(c)));

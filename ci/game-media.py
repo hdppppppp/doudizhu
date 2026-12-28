@@ -30,12 +30,16 @@ COMBOS = {
 }
 RANKS = {**{str(n): str(n) for n in range(2, 11)}, "j": "11", "q": "12", "k": "13", "a": "1"}
 CPU = {"vo_cpu_straight": "shunzi", "vo_cpu_pair_a": "dui1", "vo_cpu_pair_2": "dui2"}
+DECISIONS = {
+    "vo_call": "order", "vo_no_call": "noorder", "vo_rob": "rob1", "vo_no_rob": "norob",
+    "vo_double_1": "bujiabei", "vo_double_2": "jiabei", "vo_double_4": "chaojijiabei",
+}
 VOICE_CALLS = {
     **{f"vo_{group}_{rank}": prefix + number for group, prefix in
        (("single", ""), ("pair", "dui"), ("triple", "tuple")) for rank, number in RANKS.items()},
     **{"vo_single_small": "14", "vo_single_big": "15"},
     **{"vo_" + name: key for name, key in COMBOS.items()},
-    **CPU,
+    **CPU, **DECISIONS,
 }
 
 
@@ -88,24 +92,30 @@ def archive(path, entries):
             bundle.writestr(info, data, compresslevel=9)
 
 
-def make_pack(output, pack_id, title, folder, get, rel, size, seconds):
+def make_pack(output, decisions, language, title, gender, folder, primary, opponent, rel, seconds):
+    pack_id = language + ("_male" if gender == "male" else "")
     files, clips, aliases = {}, {}, {}
     for cue, key in sorted(VOICE_CALLS.items()):
-        row = get(cue, key)
+        row = (opponent if cue in CPU else primary)[key]
         if row["SHA-256"] in aliases:
             clips[cue] = aliases[row["SHA-256"]]
             continue
-        src, data = source(folder, row, rel, size)
+        src, data = source(folder, row, rel, "字节数")
         ext = track(src, data)
         ms = round(float(row[seconds]) * 1000)
         require(100 <= ms <= 5300, f"Unexpected duration in {pack_id}: {cue} = {ms} ms")
         canonical = "vo_plane" if cue in ("vo_planepairs", "vo_planesingles") else cue
         filename = canonical + ext
         require(filename not in files, f"Duplicate voice file {pack_id}/{filename}")
-        files[filename] = data
+        # Keep all original language archives byte-identical. Only the new
+        # decision lines and additional male recordings need uploading.
+        if cue in DECISIONS:
+            decisions[f"{pack_id}/{filename}"] = data
+        else:
+            files[filename] = data
         clips[cue] = aliases[row["SHA-256"]] = [filename, ms, row["SHA-256"].lower(), row["编号"]]
     archive(output / (pack_id + ".zip"), files)
-    return {"id": pack_id, "label": title, "clips": clips}
+    return {"id": pack_id, "language": language, "gender": gender, "label": title, "clips": clips}
 
 
 def collect(root, output):
@@ -117,12 +127,26 @@ def collect(root, output):
                        and r["使用场景"] != "快捷聊天"),
                       lambda row: row["文件名或资源名"].casefold())
 
-    def standard(cue, key):
-        prefix = "man_" if cue in CPU else "woman_"
-        return mandarin[prefix + key + ".mp3"]
+    packs, decisions = [], {}
 
-    packs = [make_pack(output, MANDARIN, "普通话", audio, standard,
-                       "包内相对路径", "字节数", "时长（秒）")]
+    def add_language(code, label, voices, folder, rel, seconds):
+        if set(voices) == {"未分声别"}:
+            variants = [("original", voices["未分声别"], voices["未分声别"])]
+        else:
+            require(set(voices) == {"女声", "男声"}, f"Incomplete voice selection for {code}")
+            variants = [("female", voices["女声"], voices["男声"]), ("male", voices["男声"], voices["女声"])]
+        for gender, primary, opponent in variants:
+            packs.append(make_pack(output, decisions, code, label, gender, folder, primary, opponent, rel, seconds))
+
+    standard = {}
+    for label, prefix, special in [("女声", "woman_", "V018"), ("男声", "man_", "V017")]:
+        standard[label] = {name[len(prefix):-4]: row for name, row in mandarin.items()
+                           if name.startswith(prefix) and name.endswith(".mp3")}
+        # The supplied Mandarin super-double recordings use numeric file names.
+        row = index[special]
+        require(row["中文名称"] == "超级加倍" and label in row["包内相对路径"], "Wrong Mandarin super double")
+        standard[label]["chaojijiabei"] = row
+    add_language(MANDARIN, "普通话", standard, audio, "包内相对路径", "时长（秒）")
     dialects = audio / "10 方言对局语音"
     indexed = {}
     for row in rows(dialects / "方言语音对照表.csv"):
@@ -135,16 +159,8 @@ def collect(root, output):
         records[key] = row
     require(0 < len(indexed) <= 19, "Voice picker supports up to 19 dialects")
     for code, record in indexed.items():
-        voices = record["voices"]
-        primary = voices.get("女声") or voices.get("未分声别") or voices["男声"]
-        opponent = voices.get("男声", primary)
-
-        def dialect(cue, key):
-            table = opponent if cue in CPU else primary
-            return table[key]
-
-        packs.append(make_pack(output, code, record["label"], dialects, dialect,
-                               "相对路径", "字节数", "秒数"))
+        add_language(code, record["label"], record["voices"], dialects, "相对路径", "秒数")
+    archive(output / "decisions.zip", decisions)
     effects, effect_index = {}, {}
     for key, code in SFX.items():
         row = index[code]
@@ -155,9 +171,10 @@ def collect(root, output):
         effect_index[key] = {"row": code, "sha256": row["SHA-256"].lower()}
     archive(output / "sfx.zip", effects)
     (output / "index.json").write_text(
-        json.dumps({"version": 1, "packs": packs, "effects": effect_index},
+        json.dumps({"version": 2, "packs": packs, "effects": effect_index},
                    ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
-    print(f"Selected {len(VOICE_CALLS)} cues per language across {len(packs)} languages and {len(effects)} effects")
+    print(f"Selected {len(VOICE_CALLS)} cues per voice across {len(indexed)+1} languages, "
+          f"{len(packs)} voices and {len(effects)} effects")
 
 
 def verified(path, expected):
@@ -177,28 +194,41 @@ def verified(path, expected):
 def packed_audio(media):
     index = json.loads((media / "index.json").read_text("utf-8"))
     packs = unique(index["packs"], lambda pack: pack["id"])
-    require(index["version"] == 1 and 1 <= len(packs) <= 20 and next(iter(packs)) == MANDARIN,
+    require(index["version"] == 2 and 1 <= len(packs) <= 40 and next(iter(packs)) == MANDARIN,
             "Unexpected voice pack index")
     originals = json.loads((ROOT / "client/android/voice/lines.json").read_text("utf-8"))
-    require(set(VOICE_CALLS) == set(originals) | VOICE_EXTRAS, "Incomplete game cue mapping")
+    require(set(VOICE_CALLS) == set(originals) | VOICE_EXTRAS | set(DECISIONS), "Incomplete game cue mapping")
+    languages, decisions = {}, {}
     for pack_id, pack in packs.items():
-        require(re.fullmatch("[a-z0-9]+", pack_id) and 0 < len(pack["label"]) <= 8, "Invalid pack label or ID")
+        lang, gender = pack["language"], pack["gender"]
+        require(re.fullmatch("[a-z0-9]+", lang) and 0 < len(pack["label"]) <= 8 and
+                pack_id == lang + ("_male" if gender == "male" else ""), "Invalid pack label or ID")
+        languages.setdefault(lang, set()).add(gender)
         require(set(pack["clips"]) == set(VOICE_CALLS), f"Incomplete pack {pack_id}")
         expected = {}
-        for name, ms, digest, row in pack["clips"].values():
+        for cue, (name, ms, digest, row) in pack["clips"].items():
             require(re.fullmatch(r"vo_[a-z0-9_]+\.(mp3|ogg)", name) and 100 <= ms <= 5300 and
                     re.fullmatch(r"[DV]\d+", row) and re.fullmatch("[a-f0-9]{64}", digest),
                     f"Invalid clip in pack {pack_id}")
-            require(expected.setdefault(name, digest) == digest, "Conflicting digest")
+            if cue in DECISIONS:
+                require(Path(name).stem == cue, "Mismatched decision line")
+                decisions[f"{pack_id}/{name}"] = digest
+            else:
+                require(expected.setdefault(name, digest) == digest, "Conflicting digest")
         for filename, data in verified(media / (pack_id + ".zip"), expected):
             yield f"voice/{pack_id}/{filename}", data
+    require(len(languages) <= 20 and all(voices in ({"original"}, {"female", "male"})
+                                        for voices in languages.values()), "Incomplete language variants")
+    for filename, data in verified(media / "decisions.zip", decisions):
+        yield "voice/" + filename, data
     require(set(index["effects"]) == set(SFX), "Wrong sound effect list")
     effects = {key + ".mp3": row["sha256"] for key, row in index["effects"].items()}
     for filename, data in verified(media / "sfx.zip", effects):
         yield "sfx/" + filename, data
     # Keep the paths and durations in the APK. Source paths and checksums stay at build time.
     runtime = {"packs": [{
-        "id": pack["id"], "label": pack["label"], "clips": {key: clip[:2] for key, clip in pack["clips"].items()},
+        "id": pack["id"], "language": pack["language"], "gender": pack["gender"], "label": pack["label"],
+        "clips": {key: clip[:2] for key, clip in pack["clips"].items()},
     } for pack in packs.values()]}
     yield "voice/index.json", json.dumps(runtime, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 

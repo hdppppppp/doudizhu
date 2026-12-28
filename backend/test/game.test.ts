@@ -6,7 +6,8 @@ import { deck, sorted } from '../src/game/cards';
 function start(): GameState {
   const game = newGame([false, false, false], 0);
   game.turn = 0;
-  for (const bid of [2, 0, 0]) act(game, game.turn, 'bid', { bid }, 1);
+  for (const bid of [1, 0, 0]) act(game, game.turn, 'bid', { bid }, 1);
+  for (const seat of [0, 1, 2]) act(game, seat, 'double', { factor: 1 }, 1);
   equal(game.landlord, 0);
   equal(game.turn, 0);
   return game;
@@ -18,8 +19,8 @@ function rejected(game: GameState, code: string, attempt: () => void) {
   deepStrictEqual(game, before);
 }
 
-test('R01/N05 a complete deck, three private snapshots, hidden kitty and instant bid of 3', () => {
-  const game = newGame([false, true, false], 0);
+test('R01/N05 the kitty stays hidden until all three decisions, then the last caller gets it once', () => {
+  const game = newGame([false, false, false], 0);
   deepStrictEqual(sorted([...game.hands.flat(), ...game.kitty]), sorted(deck));
   for (let seat = 0; seat < 3; seat++) {
     const snapshot = view(game, seat, 100);
@@ -34,16 +35,23 @@ test('R01/N05 a complete deck, three private snapshots, hidden kitty and instant
     equal(game.hands[seat].length, 17);
   }
   game.turn = 0;
-  act(game, 0, 'bid', { bid: 3 }, 1);
+  act(game, 0, 'bid', { bid: 1 }, 1);
+  act(game, 1, 'bid', { bid: 1 }, 2);
+  deepStrictEqual(view(game, 2, 2).kitty, []);
+  act(game, 2, 'bid', { bid: 0 }, 3);
   const viewer = view(game, 1, 5);
-  deepStrictEqual(viewer.counts, [20, 17, 17]);
+  deepStrictEqual(viewer.counts, [17, 20, 17]);
   deepStrictEqual(viewer.kitty, game.kitty);
-  ok(game.kitty.every(c => game.hands[0].includes(c)));
-  equal(viewer.phase, 'play');
-  equal(viewer.turn, 0);
-  equal(viewer.deadline, 20001);
-  equal(viewer.highBid, 3);
-  equal(viewer.version, 2);
+  ok(game.kitty.every(c => game.hands[1].includes(c)));
+  equal(viewer.phase, 'double');
+  equal(viewer.landlord, 1);
+  equal(viewer.turn, -1);
+  equal(viewer.deadline, 10003);
+  equal(viewer.highBid, 1);
+  equal(viewer.version, 4);
+  deepStrictEqual(viewer.events.map(e => e.rob), [false, true, true]);
+  deepStrictEqual(viewer.doubles, [null, null, null]);
+  equal('doubling' in viewer, false);
   rejected(game, 'INVALID_SEAT', () => view(game, -1, 5));
 });
 
@@ -60,7 +68,7 @@ test('R01 all pass redeals, then the third deal has a bounded one-point fallback
   const opener = game.turn;
   for (let i = 0; i < 3; i++) pass();
   equal(game.deal, 3);
-  equal(game.phase, 'play');
+  equal(game.phase, 'double');
   equal(game.landlord, opener);
   equal(game.highBid, 1);
   equal(game.hands[opener].length, 20);
@@ -69,18 +77,80 @@ test('R01 all pass redeals, then the third deal has a bounded one-point fallback
 test('invalid bids, out-of-turn actions and expired turns preserve all state', () => {
   const game = newGame([false, false, false], 0);
   const seat = game.turn;
-  for (const bid of [NaN, 0.5, -1, 4, undefined]) {
+  for (const bid of [NaN, 0.5, -1, 2, 3, 4, undefined]) {
     rejected(game, 'INVALID_BID', () => act(game, seat, 'bid', { bid }, 20));
   }
   rejected(game, 'NOT_YOUR_TURN', () => act(game, (seat + 1) % 3, 'bid', { bid: 1 }, 20));
   rejected(game, 'INVALID_ACTION', () => act(game, seat, 'pass', {}, 20));
   rejected(game, 'TURN_EXPIRED', () => act(game, seat, 'bid', { bid: 2 }, 10000));
-  act(game, seat, 'bid', { bid: 2 }, 30);
-  for (const bid of [1, 2]) {
-    rejected(game, 'INVALID_BID', () => act(game, game.turn, 'bid', { bid }, 40));
+  act(game, seat, 'bid', { bid: 0 }, 30);
+  act(game, game.turn, 'bid', { bid: 1 }, 40);
+  act(game, game.turn, 'bid', { bid: 1 }, 50);
+  equal(game.landlord, (seat + 2) % 3);
+  deepStrictEqual(game.events.map(e => e.rob), [false, false, true]);
+});
+
+test('each player chooses once in any order, and all choices, bombs and spring multiply together', () => {
+  for (const x of [1, 2, 4]) for (const y of [1, 2, 4]) for (const z of [1, 2, 4]) {
+    const game = newGame([false, false, false], 0);
+    game.turn = 0;
+    for (const bid of [1, 0, 0]) act(game, game.turn, 'bid', { bid }, 1);
+    rejected(game, 'INVALID_ACTION', () => act(game, 0, 'play', { cards: [game.kitty[0]] }, 2));
+    for (const factor of [0, -1, 1.5, 3, 8, NaN, undefined]) {
+      rejected(game, 'INVALID_DOUBLE', () => act(game, 1, 'double', { factor }, 2));
+    }
+    act(game, 2, 'double', { factor: z }, 3);
+    rejected(game, 'ALREADY_DOUBLED', () => act(game, 2, 'double', { factor: 4 }, 4));
+    act(game, 0, 'double', { factor: x }, 5);
+    equal(game.phase, 'double');
+    equal(game.deadline, 10001);
+    deepStrictEqual(hint(game, 0), []);
+    const restored: GameState = JSON.parse(JSON.stringify(game));
+    act(restored, 1, 'double', { factor: y }, 6);
+    equal(restored.phase, 'play');
+    equal(restored.turn, 0);
+    equal(restored.deadline, 20006);
+    deepStrictEqual(restored.doubles, [x, y, z]);
+    const product = x * y * z;
+    equal(restored.multiplier, product);
+    restored.hands = [['大R', '小B'], ['3C'], ['4D']];
+    act(restored, 0, 'play', { cards: restored.hands[0] }, 7);
+    equal(restored.multiplier, 4 * product);
+    deepStrictEqual(restored.scores, [8 * product, -4 * product, -4 * product]);
   }
-  act(game, game.turn, 'bid', { bid: 3 }, 50);
-  equal(game.landlord, (seat + 1) % 3);
+});
+
+test('pending doubles survive takeover, fixed deadlines and repeated catch-up', () => {
+  const game = newGame([false, false, false], 0);
+  game.turn = 0;
+  for (const bid of [1, 0, 0]) act(game, game.turn, 'bid', { bid }, 1);
+  act(game, 0, 'double', { factor: 4 }, 200);
+  takeOver(game, 0, 250);
+  takeOver(game, 1, 500);
+  equal(view(game, 2, 500).deadline, 10001);
+  equal(game.deadline, 1700);
+  advance(game, 1700);
+  equal(game.doubles[0], 4);
+  ok(game.doubles[1]);
+  rejected(game, 'TURN_EXPIRED', () => act(game, 2, 'double', { factor: 4 }, 10001));
+  advance(game, 10001);
+  advance(game, 10001);
+  equal(game.phase, 'play');
+  equal(game.doubles[2], 1);
+  equal(game.multiplier, 4 * game.doubles[1]);
+  equal(game.events.filter(e => e.action === 'double').length, 3);
+});
+
+test('a persisted v1 auction still finishes with its old score and without a doubling stage', () => {
+  const game = newGame([false, false, false], 0);
+  game.rulesVersion = 1;
+  const first = game.turn;
+  act(game, first, 'bid', { bid: 2 }, 1);
+  rejected(game, 'INVALID_BID', () => act(game, game.turn, 'bid', { bid: 2 }, 2));
+  act(game, game.turn, 'bid', { bid: 3 }, 3);
+  equal(game.phase, 'play');
+  equal(game.landlord, (first + 1) % 3);
+  equal(game.highBid, 3);
 });
 
 test('R02/R03/R05 invalid plays are atomic and two passes return a fresh lead', () => {
@@ -113,7 +183,7 @@ test('R06 bomb and spring, rocket and reverse spring, and final scores only once
   equal(game.spring, 'spring');
   equal(game.winner, 0);
   equal(game.multiplier, 4);
-  deepStrictEqual(game.scores, [16, -8, -8]);
+  deepStrictEqual(game.scores, [8, -4, -4]);
   rejected(game, 'GAME_OVER', () => act(game, 0, 'pass', {}, 5));
   const settled = structuredClone(game);
   advance(game, 1e9);
@@ -126,7 +196,7 @@ test('R06 bomb and spring, rocket and reverse spring, and final scores only once
   equal(reverse.spring, 'reverse');
   equal(reverse.winner, 1);
   equal(reverse.bombs, 1);
-  deepStrictEqual(reverse.scores, [-16, 8, 8]);
+  deepStrictEqual(reverse.scores, [-8, 4, 4]);
 });
 
 test('ordinary scoring, public trick history, and isolated snapshots after a JSON round trip', () => {
@@ -149,7 +219,7 @@ test('ordinary scoring, public trick history, and isolated snapshots after a JSO
   equal(restored.spring, null);
   equal(restored.bombs, 0);
   equal(restored.multiplier, 1);
-  deepStrictEqual(restored.scores, [4, -2, -2]);
+  deepStrictEqual(restored.scores, [2, -1, -1]);
 });
 
 test('N02/N03 reconnect after timeout consumes each deadline once with the legal default', () => {
@@ -177,8 +247,9 @@ test('all humans offline since bidding still settle after a long interruption', 
   equal(restored.phase, 'settled');
   equal(restored.highBid, 1);
   equal(restored.spring, 'spring');
-  equal(restored.events.length, 9 + 19 * 3 + 1);
-  equal(restored.events.at(-1)?.at, 100 + 9 * 10000 + 58 * 20000);
+  deepStrictEqual(restored.doubles, [1, 1, 1]);
+  equal(restored.events.length, 9 + 3 + 19 * 3 + 1);
+  equal(restored.events.at(-1)?.at, 100 + 10 * 10000 + 58 * 20000);
   equal(restored.scores.reduce((a, b) => a + b), 0);
   equal(restored.turn, -1);
 });

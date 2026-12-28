@@ -20,9 +20,31 @@ test('each selectable voice covers the same calls and finishes before its one- o
   const { packs, effects } = JSON.parse(readFileSync('client/android/media/index.json', 'utf8'));
   assert.equal(packs[0].id, 'mandarin');
   assert.equal(new Set(packs.map(pack => pack.id)).size, packs.length);
-  assert.equal(new Set(packs.map(pack => pack.label)).size, packs.length);
-  assert.ok(packs.length >= 17 && packs.length <= 20);
-  const expected = [...Object.keys(lines), 'vo_bid0', 'vo_bid1', 'vo_bid2', 'vo_bid3', 'vo_pass'].sort();
+  const languages = [...new Set(packs.map(pack => pack.language))];
+  assert.equal(languages.length, 17);
+  assert.equal(packs.length, 33);
+  for (const lang of languages) {
+    const variants = packs.filter(pack => pack.language === lang);
+    if (lang === 'guangxi') {
+      assert.deepEqual(variants.map(pack => pack.gender), ['original']);
+      continue;
+    }
+    assert.deepEqual(variants.map(pack => pack.gender), ['female', 'male']);
+    const [female, male] = variants;
+    assert.equal(female.id, lang);
+    assert.equal(male.id, lang + '_male');
+    assert.equal(female.label, male.label);
+    for (const cue of Object.keys(female.clips)) {
+      assert.notEqual(female.clips[cue][2], male.clips[cue][2], lang + '/' + cue);
+    }
+    for (const cue of ['pair_2', 'pair_a', 'straight']) {
+      assert.equal(female.clips['vo_cpu_' + cue][2], male.clips['vo_' + cue][2]);
+      assert.equal(male.clips['vo_cpu_' + cue][2], female.clips['vo_' + cue][2]);
+    }
+  }
+  assert.deepEqual(packs.slice(0, 2).map(pack => pack.clips.vo_double_4[3]), ['V018', 'V017']);
+  const expected = [...Object.keys(lines), 'vo_bid0', 'vo_bid1', 'vo_bid2', 'vo_bid3', 'vo_pass',
+    'vo_call', 'vo_no_call', 'vo_rob', 'vo_no_rob', 'vo_double_1', 'vo_double_2', 'vo_double_4'].sort();
   for (const { id, clips } of packs) {
     assert.deepEqual(Object.keys(clips).sort(), expected, id);
     assert.notEqual(clips.vo_left_1[2], clips.vo_left_2[2], id);

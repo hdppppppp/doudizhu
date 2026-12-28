@@ -1,13 +1,12 @@
 import { Color, Label, Node, UIOpacity } from 'cc';
-import { player } from './Live';
-import { kitty, kittyX } from './CardLayout';
+import { bidName, factorName, factors, myTurn, player } from './Live';
+import { kitty } from './CardLayout';
 import type { LiveAction, TableView } from './Live';
 
 const cream = '#FFF1C6', gold = '#FFCE67', mint = '#9DEBD1';
 type Draw = {
     text: (str: string, x: number, y: number, size: number, ink: string) => Label,
     box: (x: number, y: number, w: number, h: number, r: number, fill: string, edge: string) => Node,
-    card: (parent: Node, id: string, x: number) => void,
     button: (x: number, y: number, width: number, title: string, fill: string, edge: string, color: string,
         run: () => void) => Label,
 };
@@ -26,19 +25,17 @@ export class LiveHud {
     private leave: Label;
     private summary: Label;
     private status: Label;
+    private auction: Label[];
+    private doubling: Label[];
     private choices: Label[];
     private buttons: UIOpacity[];
     private next: Label;
-    private kitty: Node;
-    private kittyKey = '';
-    private draw: Draw;
     private classic = false;
     private leaveUntil = 0;
     private lastSecond = -1;
 
-    constructor(root: Node, draw: Draw, run: (action: Control, bid?: number) => void) {
+    constructor(root: Node, draw: Draw, run: (action: Control, value?: number) => void) {
         this.root = root;
-        this.draw = draw;
         root.active = false;
         draw.box(158, 50, 248, 54, 24, '#123633', '#88B79D');
         this.room = draw.text('', 158, 49, 24, cream);
@@ -54,12 +51,15 @@ export class LiveHud {
                 this.leave.string = this.classic ? '确认重开' : '确认离开';
             }
         });
-        this.kitty = draw.box(640, kitty.y, kitty.panelWidth, kitty.panelHeight, 11, '#103E37', '#ECB669');
-        draw.text('底牌', 528, kitty.y, 21, cream);
         this.status = draw.text('', 752, kitty.y, 21, gold);
         this.summary = draw.text('', 640, 297, 37, gold);
         draw.box(86, 690, 104, 35, 11, '#FFD375', '#FFF0AA');
         this.role = draw.text('', 86, 690, 18, '#743805');
+        this.auction = [0, 1].map(i => draw.button(512 + i * 256, 444, 224, '',
+            i ? '#FFCE5B' : '#19564D', i ? '#FFF3A7' : '#9EC1A8', i ? '#733413' : cream, () => run('bid', i)));
+        this.doubling = factors.map((factor, i) => draw.button(396 + i * 244, 444, 220,
+            factorName[factor] + ' ×' + factor, ['#19564D', mint, '#FFCE5B'][i],
+            ['#9EC1A8', '#DAFFEB', '#FFF3A7'][i], [cream, '#105041', '#733413'][i], () => run('double', factor)));
         const actions: Control[] = ['pass', 'reset', 'hint', 'play'];
         this.choices = actions.map((action, i) => draw.button(319 + 214 * i, 444, 191, '',
             i === 3 ? '#FFCE5B' : i === 2 ? mint : '#19564D',
@@ -75,7 +75,7 @@ export class LiveHud {
 
     show(table: TableView, classic: boolean) {
         const g = table.game, bidding = g.phase === 'bid', settled = g.phase === 'settled';
-        const mine = g.turn === table.mySeat;
+        const mine = myTurn(table), calling = bidding && g.rulesVersion === 2, doubling = g.phase === 'double';
         this.root.active = true;
         this.bidding = bidding;
         if (this.classic !== classic || settled) {
@@ -86,23 +86,33 @@ export class LiveHud {
         this.back.string = classic ? '‹ 大厅' : '暂离';
         this.leave.node.parent!.active = !classic || !settled;
         this.next.string = classic ? '再来一局' : '返回好友房';
-        this.score.string = bidding ? '最高叫分  ' + g.highBid : '底分 ' + g.highBid + '  ·  ' + g.multiplier + ' 倍';
+        this.score.string = calling ? '底分  1' : bidding ? '最高叫分  ' + g.highBid :
+            '底分 ' + g.highBid + '  ·  ' + g.multiplier + ' 倍';
         this.turn.string = settled ? (g.scores[table.mySeat] > 0 ? '本局胜利' : '本局失利') :
+            doubling ? (mine ? '请选择倍数' : '等待其他玩家') :
+            calling && mine ? bidName(1, !!g.highBid) :
             mine ? bidding ? '请叫分' : '请出牌' : player(table, g.turn) + '  思考中';
         this.turn.node.setPosition((settled ? 693 : 665) - 640, 360 - 49, 0);
         this.turn.color = new Color().fromHEX(settled && g.scores[table.mySeat] > 0 ? gold : mine ? mint : cream);
         this.timer.node.active = !settled;
         this.role.string = bidding ? '我  待定' : g.landlord === table.mySeat ? '我  地主' : '我  农民';
         this.status.string = bidding ? '待揭晓' : g.landlord === table.mySeat ? '我是地主' : '已揭晓';
-        const key = bidding ? 'hidden' : g.kitty.join('/');
-        if (this.kittyKey !== key) {
-            this.kittyKey = key;
-            for (const child of [...this.kitty.children]) child.destroy();
-            for (let i = 0; i < 3; ++i) this.draw.card(this.kitty, bidding ? '' : g.kitty[i], kittyX(i));
+        if (doubling) {
+            const factor = g.doubles?.[table.mySeat];
+            this.summary.string = factor ? '我已选  ' + factorName[factor] + ' ×' + factor : '是否加倍';
+        } else if (g.phase === 'play' && g.events[g.events.length - 1]?.action === 'double' && g.doubles) {
+            this.summary.string = g.doubles.join(' × ') + ' = ' + g.multiplier + ' 倍';
+        } else {
+            this.summary.string = !bidding ? '' : calling && g.highBid ? '抢地主' :
+                g.deal > 1 ? '重新发牌  ·  第 ' + g.deal + ' 轮' : '叫地主';
         }
-        this.summary.string = bidding ? (g.deal > 1 ? '重新发牌  ·  第 ' + g.deal + ' 轮' : '叫地主') : '';
+        this.auction.forEach((label, i) => {
+            label.node.parent!.active = calling && mine;
+            label.string = bidName(i, !!g.highBid);
+        });
+        for (const label of this.doubling) label.node.parent!.active = doubling && mine;
         this.choices.forEach((label, i) => {
-            label.node.parent!.active = !settled;
+            label.node.parent!.active = !settled && !calling && !doubling;
             label.string = bidding ? (i ? i + ' 分' : '不叫') : ['不出', '重选', '提示', '出牌'][i];
             const enabled = bidding ? mine && (i === 0 || i > g.highBid) :
                 i === 1 || (mine && (i !== 0 || !!g.target));

@@ -1,6 +1,6 @@
 import { HttpException } from '@nestjs/common';
 import { type User } from '../auth/auth.guard';
-import { act, advance, GameError, type GameState, type GameView, hint, newGame, takeOver, view } from '../game';
+import { act, advance, type Action, GameError, type GameState, type GameView, hint, newGame, type Payload, takeOver, view } from '../game';
 
 export type Seat = { userId: string | null; username: string | null; ready: boolean };
 type Result = { mySeat: number; seats: ReturnType<typeof publicSeats>; game: GameView };
@@ -60,9 +60,10 @@ function leave(room: Room, seat: number, now: number) {
   }
 }
 
-function checkedMove(game: Pick<GameView, 'gameId' | 'version'>, body: unknown) {
-  const input = body as { gameId?: unknown; version?: unknown; bid?: number; cards?: string[] } | null;
-  if (!input || input.gameId !== game.gameId || input.version !== game.version) fail('STALE_GAME');
+function checkedMove(game: Pick<GameView, 'gameId' | 'version'>, body: unknown, earliest = game.version) {
+  const input = body as (Payload & { gameId?: unknown; version?: unknown }) | null;
+  if (!input || input.gameId !== game.gameId || typeof input.version !== 'number'
+    || !Number.isInteger(input.version) || input.version < earliest || input.version > game.version) fail('STALE_GAME');
   return input;
 }
 
@@ -86,12 +87,14 @@ function clearResult(room: Room, userId: string) {
   room.pending = Object.keys(remaining).length ? remaining : null;
 }
 
-function play(room: Room, seat: number, action: 'bid' | 'play' | 'pass', body: unknown, now: number) {
+function play(room: Room, seat: number, action: Action, body: unknown, now: number) {
   const game = room.game;
   if (!game) fail('NO_GAME');
-  const input = checkedMove(game, body);
+  // Three users may submit independently from the same double-phase snapshot.
+  // act() still enforces one decision per seat. All other moves require exact versions.
+  const input = checkedMove(game, body, action === 'double' ? game.doubling?.version : undefined);
   try {
-    act(game, seat, action, { bid: input.bid, cards: input.cards }, now);
+    act(game, seat, action, input, now);
   } catch (error) {
     if (error instanceof GameError) fail(error.code);
     throw error;
@@ -127,7 +130,7 @@ export function change(room: Room, user: User, action: string, body: unknown, no
     return resetLobby(room);
   }
   if (pending) fail('GAME_IN_PROGRESS');
-  if (action === 'bid' || action === 'pass' || action === 'play') {
+  if (action === 'bid' || action === 'double' || action === 'pass' || action === 'play') {
     return play(room, seat, action, body, now);
   }
   if (room.game) fail('GAME_IN_PROGRESS');

@@ -24,9 +24,11 @@ test('retrying a join after the table started catches up an overdue turn exactly
 function finishedRoom() {
   const host = { id: 'a', username: 'host' };
   const guest = { id: 'b', username: 'guest' };
-  const game = newGame([false, true, false], 0);
+  const game = newGame([false, false, false], 0);
   game.turn = 0;
-  act(game, 0, 'bid', { bid: 3 }, 1);
+  for (const bid of [1, 0, 0]) act(game, game.turn, 'bid', { bid }, 1);
+  for (const seat of [0, 1, 2]) act(game, seat, 'double', { factor: 1 }, 1);
+  game.computers[1] = true;
   game.hands = [['3H'], ['4D'], ['5C']];
   act(game, 0, 'play', { cards: ['3H'] }, 2);
   const bot = { userId: null, username: null, ready: true };
@@ -46,7 +48,7 @@ test('a departing winner preserves the original seats and result for the newly p
   assert.equal(result.game.phase, 'settled');
   assert.deepEqual(result.game.hand, ['5C']);
   assert.equal('hands' in result.game, false);
-  assert.deepEqual(result.game.scores, [12, -6, -6]);
+  assert.deepEqual(result.game.scores, [4, -2, -2]);
   change(room, guest, 'next', resultId, 5);
   const lobby = project(room, guest, 6);
   assert.equal(lobby.mySeat, 0);

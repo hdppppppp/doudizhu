@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LiveSession, liveError, liveTip, player } from '../client/assets/Live.ts';
+import { LiveSession, bidName, decisionVoice, liveError, liveTip, myTurn, playedKitty, player } from '../client/assets/Live.ts';
 
 const target = { seat: 0, cards: ['3D'], type: 'single' };
 const played = {
@@ -32,6 +32,35 @@ function session(overrides) {
   live.accept(table(overrides), 100);
   return live;
 }
+
+test('only the exact kitty cards played by the landlord fade, including grouped plays', () => {
+  const g = table({ kitty: ['5H', '6C', '7D'] }).game;
+  g.events.push({ ...played, cards: ['5S'] }, { ...played, deal: 0, cards: ['6C'] },
+    { ...played, seat: 2, cards: ['7D'] });
+  assert.deepEqual(playedKitty(g), []);
+  g.events.push({ ...played, cards: ['5H'] });
+  assert.deepEqual(playedKitty(g), ['5H']);
+  g.events.push({ ...played, auto: true, type: 'straight', cards: ['10H', '9D', '8S', '7D', '6C'] });
+  assert.deepEqual(playedKitty(g), ['5H', '6C', '7D']);
+  assert.deepEqual(playedKitty({ ...g, phase: 'bid' }), []);
+  assert.deepEqual(playedKitty({ ...g, deal: 2 }), []);
+  assert.deepEqual(playedKitty({ ...g, landlord: null }), []);
+});
+
+test('catch-up restores the faded kitty after the trick clears and resets on a new game', () => {
+  const live = session();
+  live.offline = true;
+  const snapshot = table({ version: 10, kitty: ['小B', '大R', '10D'], events: [
+    { ...played, type: 'rocket', cards: ['大R', '小B'] },
+    { ...played, seat: 1, version: 9, action: 'pass', cards: undefined },
+    { ...played, seat: 2, version: 10, action: 'pass', cards: undefined },
+  ] });
+  assert.equal(live.accept(snapshot, 500).event, null);
+  assert.deepEqual(playedKitty(live.table.game), ['小B', '大R']);
+  assert.deepEqual(playedKitty({ ...snapshot.game, phase: 'settled' }), ['小B', '大R']);
+  live.accept(table({ gameId: 'round-two', kitty: snapshot.game.kitty }), 600);
+  assert.deepEqual(playedKitty(live.table.game), []);
+});
 
 test('live clock uses server time and refreshes on unchanged versions without replaying', () => {
   const live = new LiveSession();
@@ -204,7 +233,43 @@ test('resume respects terminal replies, settled scores and offline practice', ()
   assert.equal(settled.finishRequest({ action: 'next', done: true }, 400), 'done');
 });
 
-test('bid commands accept a pass or a higher integer and lock until the reply', () => {
+test('call and rob follow seat order and the current phase determines the spoken action', () => {
+  const auction = { rulesVersion: 2, phase: 'bid', landlord: null, kitty: [] };
+  for (const [rob, bid, label, voice] of [
+    [false, 0, '不叫', 'vo_no_call'], [false, 1, '叫地主', 'vo_call'],
+    [true, 0, '不抢', 'vo_no_rob'], [true, 1, '抢地主', 'vo_rob'],
+  ]) {
+    const live = session({ ...auction, highBid: Number(rob) });
+    assert.equal(bidName(bid, rob), label);
+    assert.equal(decisionVoice({ action: 'bid', bid, rob }), voice);
+    assert.equal(liveTip(live.table), rob ? '轮到你抢地主' : '轮到你叫地主');
+    assert.equal(live.command('bid', { bid: 3 }), null);
+    assert.equal(live.command('double', { factor: 2 }), null);
+    assert.equal(JSON.parse(live.command('bid', { bid })).bid, bid);
+  }
+});
+
+test('the simultaneous factor choice is independent of turn, locked on submit and restored on reconnect', () => {
+  const phase = { rulesVersion: 2, phase: 'double', turn: -1, doubles: [2, null, 4] };
+  for (const factor of [1, 2, 4]) {
+    const live = session(phase);
+    assert.ok(myTurn(live.table));
+    assert.match(liveTip(live.table), /相乘/);
+    for (const invalid of [undefined, 0, 1.5, 3, 5, '2']) assert.equal(live.command('double', { factor: invalid }), null);
+    assert.equal(live.command('bid', { bid: 1 }), null);
+    assert.equal(live.command('play', { cards: ['AS'] }), null);
+    assert.equal(live.command('pass'), null);
+    assert.equal(decisionVoice({ action: 'double', factor }), 'vo_double_' + factor);
+    assert.deepEqual(JSON.parse(live.command('double', { factor })), { gameId: 'round-one', version: 7, factor });
+    assert.equal(live.command('double', { factor }), null);
+    const restored = session({ ...phase, doubles: [null, factor, 4] });
+    assert.equal(myTurn(restored.table), false);
+    assert.match(liveTip(restored.table), /等待/);
+    assert.equal(restored.command('double', { factor }), null);
+  }
+});
+
+test('legacy bid commands accept a pass or a higher integer and lock until the reply', () => {
   const auction = { phase: 'bid', highBid: 1, bids: [1, null, null], landlord: null, kitty: [] };
   const live = session(auction);
   for (const bid of [undefined, -1, 1, 1.5, 4, '2', NaN]) {
@@ -255,7 +320,8 @@ test('swipe assistance follows only a known run, on our turn and outside pending
   assert.deepEqual(live.swipeTarget(), run.cards);
   assert.ok(live.command('pass'));
   assert.equal(live.swipeTarget(), null);
-  for (const change of [{ turn: 2 }, { phase: 'bid' }, { phase: 'settled' }, { rulesVersion: 2 },
+  assert.deepEqual(session({ ...game, rulesVersion: 2 }).swipeTarget(), run.cards);
+  for (const change of [{ turn: 2 }, { phase: 'bid' }, { phase: 'double' }, { phase: 'settled' }, { rulesVersion: 3 },
     { rulesVersion: undefined }, { target }, { target: null }]) {
     assert.equal(session({ ...game, ...change }).swipeTarget(), null);
   }

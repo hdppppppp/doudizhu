@@ -1,15 +1,16 @@
 import type { Combo } from './Practice';
 
-export type LiveAction = 'bid' | 'play' | 'pass' | 'next' | 'leave';
+export type LiveAction = 'bid' | 'double' | 'play' | 'pass' | 'next' | 'leave';
 type Action = LiveAction | 'refresh' | 'enter';
 export type Play = { seat: number, cards: string[], type: Combo };
 export type LiveEvent = {
-    version: number, deal: number, seat: number, action: 'bid' | 'play' | 'pass',
-    remaining: number, auto: boolean, at: number, bid?: number, type?: Combo, cards?: string[],
+    version: number, deal: number, seat: number, action: 'bid' | 'double' | 'play' | 'pass',
+    remaining: number, auto: boolean, at: number, bid?: number, rob?: boolean, factor?: number, type?: Combo, cards?: string[],
 };
 export type OnlineGame = {
-    gameId: string, rulesVersion?: number, version: number, turn: number, phase: 'bid' | 'play' | 'settled',
+    gameId: string, rulesVersion?: number, version: number, turn: number, phase: 'bid' | 'double' | 'play' | 'settled',
     landlord: number | null, highBid: number, bids: (number | null)[], kitty: string[],
+    doubles?: (number | null)[],
     hand: string[], hint: string[], counts: number[], target: Play | null, deal: number,
     serverTime: number, deadline: number, multiplier: number, winner: number | null,
     spring: 'spring' | 'reverse' | null, scores: number[], events: LiveEvent[],
@@ -19,6 +20,33 @@ export type TableView = {
     game: OnlineGame,
 };
 export type Reply = { action: Action, table?: TableView, error?: string, done?: boolean };
+
+export const factors = [1, 2, 4];
+export const factorName: Record<number, string> = { 1: '不加倍', 2: '加倍', 4: '超级加倍' };
+
+export function myTurn({ game, mySeat }: TableView) {
+    return game.phase === 'double' ? game.doubles?.[mySeat] === null : game.turn === mySeat;
+}
+
+export function bidName(bid: number, rob?: boolean) {
+    if (rob === undefined) return bid ? bid + ' 分' : '不叫';
+    return rob ? bid ? '抢地主' : '不抢' : bid ? '叫地主' : '不叫';
+}
+
+export function decisionVoice(event: LiveEvent): `vo_${string}` | null {
+    if (event.action === 'double') return `vo_double_${event.factor}`;
+    if (event.action !== 'bid') return null;
+    if (event.rob === undefined) return `vo_bid${event.bid}`;
+    return event.rob ? event.bid ? 'vo_rob' : 'vo_no_rob' : event.bid ? 'vo_call' : 'vo_no_call';
+}
+
+// Public history survives missed turns and reconnects. Match the whole card
+// ID so playing a different suit of the same rank leaves the kitty untouched.
+export function playedKitty(g: OnlineGame): string[] {
+    if (g.phase === 'bid' || g.landlord === null) return [];
+    return g.kitty.filter(id => g.events.some(event => event.deal === g.deal &&
+        event.seat === g.landlord && event.action === 'play' && event.cards?.includes(id)));
+}
 
 export function player(table: TableView, seat: number) {
     if (seat === table.mySeat) return '我';
@@ -36,6 +64,13 @@ export function liveTip(table: TableView) {
         return (g.winner === g.landlord ? '地主胜' : '农民胜') + spring + '  ·  本局 ' +
             (score > 0 ? '+' : '') + score + ' 分';
     }
+    if (g.phase === 'double') {
+        return myTurn(table) ? '三家倍数相乘，超时默认不加倍' : '等待其他玩家选择倍数';
+    }
+    if (g.phase === 'bid' && g.rulesVersion === 2) {
+        const action = g.highBid ? '抢地主' : '叫地主';
+        return myTurn(table) ? '轮到你' + action : '等待' + player(table, g.turn) + action;
+    }
     if (g.turn !== table.mySeat) return '等待' + player(table, g.turn) + (g.phase === 'bid' ? '叫分' : '出牌');
     if (g.phase === 'bid') return g.highBid ? '当前最高 ' + g.highBid + ' 分，请叫更高分或不叫' : '轮到你叫分，叫 3 分直接当地主';
     return g.target ? g.hint.length ? '轮到你了，试试压过上家' : '没有更大的牌，可点「不出」' : '由你领出这一轮';
@@ -43,7 +78,8 @@ export function liveTip(table: TableView) {
 
 export function liveError(code: string) {
     const messages: Record<string, string> = {
-        INVALID_BID: '请叫更高分或不叫', INVALID_COMBO: '这组牌不成牌型，请重选',
+        INVALID_BID: '请选择当前可用的叫牌选项', INVALID_COMBO: '这组牌不成牌型，请重选',
+        INVALID_DOUBLE: '请选择不加倍、加倍或超级加倍', ALREADY_DOUBLED: '你已经选过倍数，正在同步',
         NOT_YOUR_TURN: '还没轮到你，正在同步', STALE_GAME: '牌局已更新，正在同步',
         CANNOT_BEAT: '请出同牌型更大的牌，或用炸弹', CANNOT_PASS: '轮到你领出，不能不出',
         CARDS_NOT_OWNED: '手牌有变化，正在同步', INVALID_CARDS: '请重新选牌',
@@ -97,7 +133,7 @@ export class LiveSession {
             // A rejected turn invalidates both its selected cards and the
             // target used for swipe assistance. Request a snapshot immediately.
             this.offline = this.offline || retryLater ||
-                ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER'].includes(reply.error);
+                ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER', 'ALREADY_DOUBLED'].includes(reply.error);
             this.nextRefresh = now + (retryLater ? this.retryDelay : 0);
             if (retryLater) this.retryDelay = Math.min(8000, this.retryDelay * 2);
         }
@@ -111,7 +147,7 @@ export class LiveSession {
     swipeTarget(): readonly string[] | null {
         if (!this.table || !this.canInteract()) return null;
         const { game, mySeat } = this.table;
-        if (game.phase !== 'play' || game.turn !== mySeat || game.rulesVersion !== 1) return null;
+        if (game.phase !== 'play' || game.turn !== mySeat || (game.rulesVersion !== 1 && game.rulesVersion !== 2)) return null;
         const target = game.target;
         return target && (target.type === 'straight' || target.type === 'pairs') ? target.cards : null;
     }
@@ -142,14 +178,16 @@ export class LiveSession {
             (this.table.game.phase !== 'settled' || this.offline);
     }
 
-    command(action: LiveAction, data: { bid?: number, cards?: string[] } = {}) {
+    command(action: LiveAction, data: { bid?: number, factor?: number, cards?: string[] } = {}) {
         if (!this.table || !this.canInteract()) return null;
-        const { mySeat, game: g } = this.table;
+        const g = this.table.game;
         if (action === 'next' && g.phase !== 'settled') return null;
         if (action !== 'next' && action !== 'leave') {
-            if (g.turn !== mySeat || (action === 'bid') !== (g.phase === 'bid')) return null;
-            if (action === 'bid' && (!Number.isInteger(data.bid) ||
-                (data.bid !== 0 && !(data.bid! > g.highBid && data.bid! <= 3)))) return null;
+            if (!myTurn(this.table) || (action === 'bid') !== (g.phase === 'bid') ||
+                (action === 'double') !== (g.phase === 'double')) return null;
+            if (action === 'double' && !factors.includes(data.factor!)) return null;
+            if (action === 'bid' && data.bid !== 0 && (g.rulesVersion === 2 ? data.bid !== 1 :
+                !Number.isInteger(data.bid) || !(data.bid! > g.highBid && data.bid! <= 3))) return null;
             if (action === 'pass' && !g.target) return null;
             if (action === 'play' && !data.cards?.length) return null;
         }

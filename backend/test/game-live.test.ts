@@ -1,7 +1,7 @@
 import { deepStrictEqual, equal, ok, throws } from 'node:assert/strict';
 import { test } from 'node:test';
 import { HttpException } from '@nestjs/common';
-import { advance, newGame } from '../src/game';
+import { act, advance, newGame } from '../src/game';
 import { change, human, project, type Room } from '../src/rooms/room';
 
 const host = { id: 'host', username: '小林' };
@@ -10,14 +10,16 @@ const friend = { id: 'friend', username: '阿南' };
 // Near-finish fixtures with explicit physical cards. Use the actual room
 // projection and command paths, without a network connection or wall clock.
 function table(hands: string[][], twoHumans: boolean): Room {
-  const game = newGame([false, !twoHumans, true], 0);
+  const game = newGame([false, false, false], 0);
   const bot = () => ({ userId: null, username: null, ready: true });
   const room: Room = {
     id: 'table', code: '012345', game,
     seats: [human(host), twoHumans ? human(friend) : bot(), bot()],
   };
   game.turn = 0;
-  change(room, host, 'bid', { gameId: game.gameId, version: game.version, bid: 3 }, 1);
+  for (const bid of [1, 0, 0]) act(game, game.turn, 'bid', { bid }, 1);
+  for (const seat of [0, 1, 2]) act(game, seat, 'double', { factor: 1 }, 1);
+  game.computers = [false, !twoHumans, true];
   game.kitty = ['9C', '10C', 'AC'];
   game.hands = hands;
   return room;
@@ -71,7 +73,7 @@ test('a hinted pair, a forced pass and a bot pass restore the lead without dupli
   stale(room, host, finish, 1006);
   const result = poll(room, friend, 1100);
   equal(result.spring, 'spring');
-  deepStrictEqual(result.scores, [12, -6, -6]);
+  deepStrictEqual(result.scores, [4, -2, -2]);
   deepStrictEqual(result.hint, []);
 });
 
@@ -105,7 +107,7 @@ test('a bot finishing for the farmers settles once and both human snapshots agre
   equal(result.winner, 2);
   equal(result.bombs, 1);
   equal(result.spring, 'reverse');
-  deepStrictEqual(result.scores, [-24, 12, 12]);
+  deepStrictEqual(result.scores, [-8, 4, 4]);
   stale(room, friend, follow, 3006);
   const recovered = poll(room, host, 86400000);
   equal(recovered.version, result.version);

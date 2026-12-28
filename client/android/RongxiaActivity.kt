@@ -137,7 +137,7 @@ class RongxiaActivity : AppActivity() {
         val value = settings ?: return
         lobby?.motion(value.motionOn)
         sheet?.update(value.voiceOn, value.soundOn, value.motionOn, value.allowed)
-        sheet?.updateLanguage(voicePacks.selected, voicePacks.packs.size > 1)
+        sheet?.updateLanguage(voicePacks.selected, voicePacks.languages.size > 1)
         voicePicker?.update(voicePacks.selected, value.voiceOn)
     }
 
@@ -163,10 +163,10 @@ class RongxiaActivity : AppActivity() {
 
     private fun showVoicePicker() {
         val prefs = settings ?: return
-        if (!resumed || sheet == null || voicePacks.packs.size < 2) return
-        val picker = VoicePicker(this, prefs.motionOn, voicePacks.packs, voicePacks.selected, prefs.voiceOn,
-            { id ->
-                val pack = voicePacks.select(id)
+        if (!resumed || sheet == null || voicePacks.languages.size < 2) return
+        val picker = VoicePicker(this, prefs.motionOn, voicePacks.languages, voicePacks.selected, prefs.voiceOn,
+            { language, gender ->
+                val pack = voicePacks.select(language, gender)
                 if (pack != null && voicePicker != null) {
                     sounds?.selectVoice(pack)
                     applySettings()

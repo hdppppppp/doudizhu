@@ -201,12 +201,31 @@ test('three human seats can reconnect, finish a full deal via hints and play aga
   await reject(act(observer, room, 'join'), 409, 'GAME_IN_PROGRESS');
   await reject(act(observer, room, 'play'), 403, 'NOT_SEATED');
   await reject(act(owner, room, 'add-bot'), 409, 'GAME_IN_PROGRESS');
-  const opening = { gameId: first.gameId, version: first.version, bid: 3 };
+  const opening = { gameId: first.gameId, version: first.version, bid: 1 };
   await reject(act(players[(first.turn + 1) % 3], room, 'bid', opening), 409, 'NOT_YOUR_TURN');
-  const lead = game(await act(players[first.turn], room, 'bid', opening));
-  assert.equal(lead.hand.length, 20);
-  assert.equal(lead.landlord, first.turn);
+  let auction = game(await act(players[first.turn], room, 'bid', opening));
+  for (const bid of [0, 0]) {
+    assert.deepEqual(auction.kitty, []);
+    auction = game(await act(players[auction.turn], room, 'bid', { ...opening, version: auction.version, bid }));
+  }
+  assert.equal(auction.phase, 'double');
+  assert.equal(auction.landlord, first.turn);
+  assert.deepEqual((await read(observer, room.code)).game, { phase: 'double' });
   await reject(act(players[first.turn], room, 'bid', opening), 409, 'STALE_GAME');
+  const pick = { gameId: first.gameId, version: auction.version, factor: 1 };
+  await reject(act(owner, room, 'double', { ...pick, version: pick.version - 1 }), 409, 'STALE_GAME');
+  await reject(act(owner, room, 'double', { ...pick, factor: 3 }), 409, 'INVALID_DOUBLE');
+  await act(owner, room, 'double', pick);
+  await reject(act(owner, room, 'double', { ...pick, factor: 4 }), 409, 'ALREADY_DOUBLED');
+  await Promise.all([act(friend, room, 'double', { ...pick, factor: 2 }),
+    act(rival, room, 'double', { ...pick, factor: 4 })]);
+  const lead = game(await read(players[first.turn]));
+  assert.equal(lead.hand.length, 20);
+  assert.equal(lead.turn, first.turn);
+  assert.deepEqual(lead.doubles, [1, 2, 4]);
+  assert.equal(lead.multiplier, 8);
+  assert.equal(lead.version, auction.version + 3);
+  await reject(act(owner, room, 'double', pick), 409, 'STALE_GAME');
   await reject(act(owner, room, 'next', { ...opening, version: lead.version }), 409, 'GAME_IN_PROGRESS');
   assert.deepEqual((await read(observer, room.code)).game, { phase: 'play' });
 

@@ -85,22 +85,25 @@ npm start
 
 ### 对局
 
-`game` 在等待阶段为 `null`，开局后依次经历 `bid`、`play`、`settled`。每人先发 17 张，确定地主后公开 3 张底牌并交给地主。玩家只收到自己的 `hand`、各席余牌数 `counts`、公开底牌 `kitty`、行动席 `turn`、当前需压过的牌 `target`、历史动作 `events` 等。轮到本人出牌时 `hint` 给出建议牌组。
+`game` 在等待阶段为 `null`。新版对局使用 `rulesVersion: 2`，依次经历 `bid`、`double`、`play`、`settled`。每人先发 17 张，确定地主后公开 3 张底牌并交给地主。玩家只收到自己的 `hand`、各席余牌数 `counts`、公开底牌 `kitty`、行动席 `turn`、当前需压过的牌 `target`、历史动作 `events` 等。轮到本人出牌时 `hint` 给出建议牌组。请使用 1.0.4 或更新的客户端参与新规则对局。原先已保存的版本 1 牌局继续按叫分规则完成。
 
-继续使用 `POST /v1/rooms/{roomId}/{action}`。以下四种操作必须提交最新快照中的 `gameId` 和 `version`。服务端校验局号和版本，过期时刷新快照再决定操作。
+继续使用 `POST /v1/rooms/{roomId}/{action}`。以下操作要提交快照中的 `gameId` 和 `version`。除了同一次加倍阶段的并发选择，服务端只接受当前版本。过期时刷新快照再决定操作。
 
 | `action` | JSON 请求体示例 | 规则 |
 | --- | --- | --- |
-| `bid` | `{"gameId":"<uuid>","version":1,"bid":3}` | 0 表示不叫，1 至 3 需高于当前分数，3 分直接确定地主 |
-| `play` | `{"gameId":"<uuid>","version":2,"cards":["2S","2H"]}` | 必须使用手牌中的实际牌 ID，如黑桃 2 与红桃 2 |
-| `pass` | `{"gameId":"<uuid>","version":3}` | 跟牌时过牌，首出不能过牌 |
+| `bid` | `{"gameId":"<uuid>","version":1,"bid":1}` | 按座位顺序，每人一次。0 表示不叫或不抢，1 表示叫地主或抢地主。有人叫过后事件携带 `rob: true`，最后叫或抢的人当地主 |
+| `double` | `{"gameId":"<uuid>","version":4,"factor":4}` | 三家同时选择，1 表示不加倍，2 表示加倍，4 表示超级加倍。每席一次 |
+| `play` | `{"gameId":"<uuid>","version":7,"cards":["2S","2H"]}` | 必须使用手牌中的实际牌 ID，如黑桃 2 与红桃 2 |
+| `pass` | `{"gameId":"<uuid>","version":8}` | 跟牌时过牌，首出不能过牌 |
 | `next` | `{"gameId":"<uuid>","version":40}` | 仅在结算后可用。本人确认本局分数并返回等待房，保留座位 |
 
 普通牌的 ID 为点数 `3` 至 `10`、`J`、`Q`、`K`、`A`、`2` 加花色 `S/H/C/D`，大小王为 `大R` 和 `小B`。支持单张、对子、三张与带牌、顺子、连对、飞机及带牌、四带二、炸弹和王炸。三人全不叫时重新发牌，第三次发牌仍全不叫时由该轮首叫者以 1 分当地主。
 
 ### 计时与同步
 
-**客户端需定期请求当前房间。** 服务端按在座玩家的查询和操作推进对局。`serverTime` 与 `deadline` 使用 Unix 毫秒时间戳。真人叫分限时 10 秒，出牌限时 20 秒。超时自动不叫、过牌或领出最小单张。无人请求时不运行后台计时任务，下次查询会按原截止时间依次补算超时和电脑动作。服务重启后仍沿用原截止时间。
+**客户端需定期请求当前房间。** 服务端按在座玩家的查询和操作推进对局。`serverTime` 与 `deadline` 使用 Unix 毫秒时间戳。真人叫抢限时 10 秒，加倍共用 10 秒倒计时，出牌限时 20 秒。超时自动不叫、不抢、不加倍、过牌或领出最小单张。无人请求时不运行后台计时任务，下次查询会按原截止时间依次补算超时和电脑动作。服务重启后仍沿用原截止时间。
+
+加倍时 `turn` 为 -1，`doubles` 按座位列出已选倍数，未选为 `null`。此阶段用 `doubles[mySeat] === null` 判断是否可选。三个选择都确定后，地主获得首出权。出牌阶段根据同一轮 `deal` 里地主的 `play` 事件，按完整牌 ID 匹配底牌，重连也可恢复灰色标记。
 
 电脑通常在轮到后 1 秒行动。为给上一手的报牌和动效留出时间，上一手是单张时等 1.15 秒，三张、三带一、三带一对、飞机带单或带对、四带两对时等 1.35 秒，炸弹或王炸后等 1.7 秒。上一位刚出牌后只剩 1 张或 2 张时，优先等 3 秒。以上是服务端安排的间隔，客户端还需等下一次请求收到结果。
 
@@ -108,7 +111,7 @@ npm start
 
 ### 结算与再开一局
 
-`winner` 是先出完手牌的座位。若其为农民，两名农民一起获胜。每位农民的得分绝对值为 `highBid × multiplier`，地主为两倍，按胜负决定正负。`scores` 按本局座位排列，合计为零。炸弹、王炸每次翻倍，春天或反春天再翻倍，`spring` 分别为 `"spring"`、`"reverse"`，未触发时为 `null`。
+`winner` 是先出完手牌的座位。若其为农民，两名农民一起获胜。新版底分 `highBid` 为 1，三家选择的倍数相乘计入全桌 `multiplier`。每位农民的得分绝对值为 `highBid × multiplier`，地主为两倍，按胜负决定正负。`scores` 按本局座位排列，合计为零。炸弹、王炸每次翻倍，春天或反春天再翻倍，`spring` 分别为 `"spring"`、`"reverse"`，未触发时为 `null`。
 
 例如，小林先点「返回好友房」，阿南断网还没看到最后一手。小林回到等待房，看到阿南的座位标记为 `settling: true`。阿南重新登录并查询 `GET /v1/rooms/current`，仍能看到本局的 `settled` 快照、原座位和分数，即使房主已离开或座位已调整。阿南用这份快照的 `gameId`、`version` 提交 `next` 后，会拿到当前等待房的座次。
 
@@ -126,6 +129,7 @@ npm start
 | 404 | `ROOM_NOT_FOUND` 未找到房间或没有当前房间，`UNKNOWN_ACTION` 未知操作 |
 | 409 | `USERNAME_TAKEN`、`ALREADY_SEATED`、`ROOM_FULL`、`NO_BOT`、`NOT_READY`，检查账号或房间状态 |
 | 409 | `STALE_GAME`、`NOT_YOUR_TURN`、`NO_GAME`、`GAME_IN_PROGRESS`、`GAME_OVER`，刷新当前房间 |
+| 409 | `INVALID_DOUBLE` 需使用 1、2 或 4，`ALREADY_DOUBLED` 表示该席已选，请刷新房间 |
 | 409 | `INVALID_BID`、`INVALID_CARDS`、`CARDS_NOT_OWNED`、`INVALID_COMBO`、`CANNOT_BEAT`、`CANNOT_PASS`、`INVALID_ACTION`，检查出牌和阶段 |
 | 429 | `TOO_MANY_REQUESTS`，稍后再试 |
 | 500 / 503 | `INTERNAL_ERROR`、`DATABASE_UNAVAILABLE`、`LOBBY_FULL`，检查服务及数据库状态 |

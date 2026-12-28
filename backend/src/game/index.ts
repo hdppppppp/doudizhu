@@ -11,9 +11,10 @@ export class GameError extends Error {
   }
 }
 
-export type Action = 'bid' | 'play' | 'pass';
+export type Action = 'bid' | 'double' | 'play' | 'pass';
 export interface Payload {
   bid?: number;
+  factor?: number;
   cards?: string[];
 }
 
@@ -22,6 +23,7 @@ export interface GameEvent extends Payload {
   deal: number;
   seat: number;
   action: Action;
+  rob?: boolean;
   type?: Combo;
   remaining: number;
   auto: boolean;
@@ -39,7 +41,7 @@ export interface GameState {
   gameId: string;
   rulesVersion: number;
   version: number;
-  phase: 'bid' | 'play' | 'settled';
+  phase: 'bid' | 'double' | 'play' | 'settled';
   computers: boolean[];
   turn: number;
   deadline: number;
@@ -48,6 +50,8 @@ export interface GameState {
   kitty: string[];
   bids: (number | null)[];
   highBid: number;
+  doubles: (number | null)[];
+  doubling?: { version: number; due: number[] };
   landlord: number | null;
   target: Target | null;
   plays: number[];
@@ -74,6 +78,7 @@ function deal(game: GameState) {
   game.kitty = cards.slice(51);
   game.turn = randomInt(3);
   game.bids = [null, null, null];
+  game.doubles = [null, null, null];
 }
 
 function turnDuration(game: GameState): number {
@@ -97,9 +102,9 @@ export function newGame(computers: boolean[], now: number): GameState {
     throw new GameError('INVALID_SEAT');
   }
   const game: GameState = {
-    gameId: randomUUID(), rulesVersion: 1, version: 1, phase: 'bid',
+    gameId: randomUUID(), rulesVersion: 2, version: 1, phase: 'bid',
     computers: [...computers], turn: 0, deadline: 0, deal: 0, hands: [], kitty: [],
-    bids: [], highBid: 0, landlord: null, target: null, plays: [0, 0, 0],
+    bids: [], highBid: 0, doubles: [], landlord: null, target: null, plays: [0, 0, 0],
     bombs: 0, multiplier: 1, spring: null, winner: null, scores: [0, 0, 0], events: [],
   };
   deal(game);
@@ -107,9 +112,11 @@ export function newGame(computers: boolean[], now: number): GameState {
   return game;
 }
 
-function bid(game: GameState, seat: number, value: number | undefined) {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 3
-    || (value > 0 && value <= game.highBid)) throw new GameError('INVALID_BID');
+function bid(game: GameState, seat: number, value: number | undefined, now: number) {
+  // An existing v1 room may still be in a scored auction after a server upgrade.
+  const legacy = game.rulesVersion === 1;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > (legacy ? 3 : 1)
+    || (legacy && value > 0 && value <= game.highBid)) throw new GameError('INVALID_BID');
   game.bids[seat] = value;
   game.highBid = Math.max(game.highBid, value);
   game.turn = (seat + 1) % 3;
@@ -120,12 +127,41 @@ function bid(game: GameState, seat: number, value: number | undefined) {
   }
   // Three silent auctions in a row: the starter of this deal takes 1 point.
   // Preserve the actual zero bids so the public history matches the actions.
-  const landlord = game.highBid ? game.bids.indexOf(game.highBid) : game.turn;
+  // Each seat gets one decision in order. The last affirmative call wins.
+  const landlord = game.highBid
+    ? [seat, (seat + 2) % 3, game.turn].find(s => game.bids[s] === game.highBid)!
+    : game.turn;
   game.highBid ||= 1;
   game.landlord = landlord;
   game.hands[landlord] = sorted([...game.hands[landlord], ...game.kitty]);
-  game.turn = landlord;
-  game.phase = 'play';
+  if (legacy) {
+    game.turn = landlord;
+    game.phase = 'play';
+    return;
+  }
+  game.phase = 'double';
+  game.turn = -1;
+  let bots = 0;
+  game.doubling = {
+    version: game.version + 1,
+    due: game.computers.map(bot => now + (bot ? ++bots * 1200 : 10000)),
+  };
+}
+
+function pendingDeadlines(game: GameState) {
+  return game.doubling!.due.filter((_, seat) => game.doubles[seat] === null);
+}
+
+function chooseFactor(game: GameState, seat: number, factor: number | undefined) {
+  if (game.doubles[seat] !== null) throw new GameError('ALREADY_DOUBLED');
+  if (factor !== 1 && factor !== 2 && factor !== 4) throw new GameError('INVALID_DOUBLE');
+  game.doubles[seat] = factor;
+  game.multiplier *= factor;
+  if (!game.doubles.includes(null)) {
+    delete game.doubling;
+    game.phase = 'play';
+    game.turn = game.landlord!;
+  }
 }
 
 function settle(game: GameState, winner: number) {
@@ -166,15 +202,18 @@ function play(game: GameState, seat: number, cards: string[] | undefined): Targe
   return game.target;
 }
 
-function apply(game: GameState, action: Action, payload: Payload, now: number, auto: boolean) {
-  const seat = game.turn;
+function apply(game: GameState, action: Action, payload: Payload, now: number, auto: boolean, seat = game.turn) {
   const event: GameEvent = {
     version: game.version + 1, deal: game.deal, seat, action, remaining: game.hands[seat].length,
     auto, at: now,
   };
   if (game.phase === 'bid' && action === 'bid') {
-    bid(game, seat, payload?.bid);
+    if (game.rulesVersion === 2) event.rob = game.highBid > 0;
+    bid(game, seat, payload?.bid, now);
     event.bid = payload.bid;
+  } else if (game.phase === 'double' && action === 'double') {
+    chooseFactor(game, seat, payload?.factor);
+    event.factor = payload.factor;
   } else if (game.phase === 'play' && action === 'play') {
     const target = play(game, seat, payload?.cards);
     event.type = target.type;
@@ -189,15 +228,17 @@ function apply(game: GameState, action: Action, payload: Payload, now: number, a
   }
   game.version++;
   game.events.push(event);
-  game.deadline = game.turn === -1 ? 0 : now + turnDuration(game);
+  // Wake for each bot independently without shortening the human countdown.
+  game.deadline = game.phase === 'double' ? Math.min(...pendingDeadlines(game)) :
+    game.turn === -1 ? 0 : now + turnDuration(game);
 }
 
 export function act(game: GameState, seat: number, action: Action, payload: Payload, now: number): void {
   checkSeat(seat);
   if (game.phase === 'settled') throw new GameError('GAME_OVER');
-  if (seat !== game.turn || game.computers[seat]) throw new GameError('NOT_YOUR_TURN');
-  if (now >= game.deadline) throw new GameError('TURN_EXPIRED');
-  apply(game, action, payload, now, false);
+  if (game.computers[seat] || (game.phase !== 'double' && seat !== game.turn)) throw new GameError('NOT_YOUR_TURN');
+  if (now >= (game.doubling?.due[seat] ?? game.deadline)) throw new GameError('TURN_EXPIRED');
+  apply(game, action, payload, now, false, seat);
 }
 
 export function hint(game: GameState, seat: number): string[] {
@@ -217,12 +258,19 @@ export function advance(game: GameState, now: number): void {
   // Apply at each original deadline, so a stalled connection or process restart
   // cannot pause the table. Every two passes force a lead and a smaller hand.
   while (game.phase !== 'settled' && game.deadline <= now) {
+    if (game.phase === 'double') {
+      const seat = game.doubling!.due.findIndex((due, i) => due === game.deadline && game.doubles[i] === null);
+      const strength = game.computers[seat] ? chooseBid(game.hands[seat], 0) : 0;
+      const factor = strength === 3 ? 4 : strength === 2 ? 2 : 1;
+      apply(game, 'double', { factor }, game.deadline, true, seat);
+      continue;
+    }
     const seat = game.turn;
     const hand = game.hands[seat];
     const computer = game.computers[seat];
     if (game.phase === 'bid') {
       const value = computer ? chooseBid(hand, game.highBid) : 0;
-      apply(game, 'bid', { bid: value }, game.deadline, true);
+      apply(game, 'bid', { bid: game.rulesVersion === 1 ? value : Math.min(value, 1) }, game.deadline, true);
     } else {
       const cards = computer ? botPlay(game, seat) : game.target ? [] : [hand[hand.length - 1]];
       apply(game, cards.length ? 'play' : 'pass', { cards }, game.deadline, true);
@@ -236,6 +284,10 @@ export function takeOver(game: GameState, seat: number, now: number): void {
   if (game.phase === 'settled' || game.computers[seat]) return;
   game.computers[seat] = true;
   game.version++;
+  if (game.doubling && game.doubles[seat] === null) {
+    game.doubling.due[seat] = Math.min(game.doubling.due[seat], now + 1200);
+    game.deadline = Math.min(...pendingDeadlines(game));
+  }
   if (game.turn === seat) game.deadline = Math.min(game.deadline, now + turnDuration(game));
 }
 
@@ -244,10 +296,12 @@ export function view(game: GameState, seat: number, now: number) {
   return {
     gameId: game.gameId, rulesVersion: game.rulesVersion, version: game.version, phase: game.phase,
     turn: game.turn, landlord: game.landlord, highBid: game.highBid, bids: [...game.bids], deal: game.deal,
+    doubles: [...(game.doubles ?? [null, null, null])],
     kitty: game.phase === 'bid' ? [] : [...game.kitty],
     hand: [...game.hands[seat]], counts: game.hands.map(hand => hand.length),
     target: game.target && { ...game.target, cards: [...game.target.cards] },
-    deadline: game.deadline, serverTime: now, bombs: game.bombs, multiplier: game.multiplier,
+    deadline: game.doubling ? Math.max(...pendingDeadlines(game)) : game.deadline,
+    serverTime: now, bombs: game.bombs, multiplier: game.multiplier,
     winner: game.winner, spring: game.spring, scores: [...game.scores],
     events: game.events.map(event => event.cards ? { ...event, cards: [...event.cards] } : { ...event }),
   };

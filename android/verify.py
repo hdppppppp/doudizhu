@@ -283,36 +283,59 @@ def wait_for_audio():
     if count == "74" and not args.media:
         return
     assert count == "19", "Expected 19 table effects, got " + count
-    return wait_for(r"Voice loaded ([a-z0-9]+) 62$", 24, regex=True).group(1)
+    return wait_for(r"Voice loaded ([a-z0-9_]+) (?:62|69)$", 24, regex=True).group(1)
 
 
 def check_media_settings(original):
     """Select each offline pack, including MP3 and OGG, and check the saved choice."""
     index = json.loads(Path("client/android/media/index.json").read_text(encoding="utf-8"))
-    packs = {pack["id"]: pack["label"] for pack in index["packs"]}
-    # End with an OGG pack for the next drill, regardless of the CSV order.
-    order = [key for key in packs if key != "mapu"] + ["mapu"]
+    packs = {pack["id"]: pack for pack in index["packs"]}
+    labels = {"male": "男声", "female": "女声", "original": "原声"}
+    original_pack = packs[original]
+    original_label = original_pack["label"]
+    original_speaker = labels[original_pack["gender"]]
     lobby_tap("设置")
     wait_for("UI play uiClick")
     screen("00-media-settings")
-    lobby_tap("配音语言，" + packs[original])
+    lobby_tap(f"配音语言，{original_label}，{original_speaker}")
     screen("00-voice-picker")
     controls = {n.get("content-desc").removesuffix("，已选"): n for n in lobby_controls()
                 if n.get("clickable") == "true" and n.get("content-desc")}
-    assert controls[packs[original]].get("selected") == "true"
-    for key in order:
-        tap_control(controls[packs[key]])
-        wait_for("Voice loaded " + key + " 62", 24)
+    assert controls[original_label].get("selected") == "true"
+    # Check both sets of cues. Return to the female OGG pack for the next drill.
+    if original_speaker == "原声":
+        lobby_tap("普通话")
+        controls = {n.get("content-desc").removesuffix("，已选"): n for n in lobby_controls()
+                    if n.get("clickable") == "true" and n.get("content-desc")}
+        original_speaker = next(name for name in ["男声", "女声"] if controls[name].get("selected") == "true")
+    for speaker, suffix in [("男声", "_male"), ("女声", "")]:
+        tap_control(controls[speaker])
+        for key, pack in packs.items():
+            if pack["gender"] != ("male" if suffix else "female"):
+                continue
+            tap_control(controls[pack["label"]])
+            wait_for("Voice loaded " + key + " 69", 24)
+            wait_for_preview(key)
+        if suffix:
+            tap_control(controls["广西靓仔"])
+            wait_for("Voice loaded guangxi 69", 24)
+            wait_for_preview("guangxi")
+            assert not any((n.get("text") or "") in ("男声", "女声") for n in lobby_controls())
+            tap_control(controls["马普"])
+            assert any(n.get("content-desc") == "男声，已选" for n in lobby_controls())
+    if list(packs.values())[-1]["language"] != "mapu":
+        key = "mapu"
+        tap_control(controls["马普"])
         wait_for_preview(key)
     lobby_tap("返回设置")
     wait_for("UI play uiBack")
-    assert any(n.get("content-desc") == "配音语言，" + packs["mapu"] for n in lobby_controls())
+    assert any(n.get("content-desc") == "配音语言，马普，女声" for n in lobby_controls())
     lobby_tap("完成")
     restart_app("voice-all-packs")
     assert wait_for_audio() == "mapu"
     print(f"All {len(packs)} language packs loaded and previewed, and the selected one survived restart.",
           flush=True)
-    return original, packs[original]
+    return original, original_label, original_speaker
 
 
 def wait_for_preview(pack_id):
@@ -321,7 +344,7 @@ def wait_for_preview(pack_id):
     wait_for(r"Voice preview vo_pair_2 [\d.]+ " + re.escape(pack_id) + r"$", regex=True)
 
 
-def check_table_voice(original, original_label):
+def check_table_voice(original, original_label, original_speaker):
     """Use actual practice moves in one OGG and one MP3 pack, and exercise independent mute switches."""
     lobby_tap("牌型练习")
     wait_for("exercise 1 hand 20")
@@ -350,9 +373,9 @@ def check_table_voice(original, original_label):
     lobby_tap("设置")
     lobby_tap("音效，开")
     assert any(n.get("content-desc") == "音效，关" for n in lobby_controls())
-    lobby_tap("配音语言，马普")
+    lobby_tap("配音语言，马普，女声")
     lobby_tap("四川话")
-    wait_for("Voice loaded sc 62")
+    wait_for("Voice loaded sc 69")
     wait_for_preview("sc")
     lobby_tap("返回设置")
     lobby_tap("完成")
@@ -363,15 +386,15 @@ def check_table_voice(original, original_label):
     lobby_tap("设置")
     lobby_tap("音效，关")
     lobby_tap("配音，开")
-    lobby_tap("配音语言，四川话")
+    lobby_tap("配音语言，四川话，女声")
     before = len(markers())
     lobby_tap("普通话")
-    wait_for("Voice loaded mandarin 62")
+    wait_for("Voice loaded mandarin 69")
     assert not any("Voice preview" in line for line in markers()[before:]), "Preview played with voice off"
     foreground()
     adb("shell", "input", "keyevent", "KEYCODE_BACK")
     time.sleep(.65)
-    assert any(n.get("content-desc") == "配音语言，普通话" for n in lobby_controls())
+    assert any(n.get("content-desc") == "配音语言，普通话，女声" for n in lobby_controls())
     lobby_tap("完成")
     before = len(markers())
     table_tap(410, 444)
@@ -383,8 +406,11 @@ def check_table_voice(original, original_label):
     assert "SFX play run " in events and "SFX play vo_" not in events, events
     lobby_tap("设置")
     if original != "mandarin":
-        lobby_tap("配音语言，普通话")
-        lobby_tap(original_label)
+        lobby_tap("配音语言，普通话，女声")
+        if original_speaker == "男声":
+            lobby_tap("男声")
+        if original_label != "普通话":
+            lobby_tap(original_label)
         wait_for("Voice selected " + original)
         lobby_tap("返回设置")
     lobby_tap("配音，关")
@@ -412,7 +438,7 @@ def restart_app(label):
 def play_live(interrupt_service=None, *, classic=False):
     """Play either mode with hints, bid and return after settlement."""
     mode = "classic" if classic else "live"
-    pattern = re.compile(r"\[Rongxia\] " + mode + r" (bid|play|settled) v(\d+) (mine|wait) hint (\d+) hand (\d+) x(\d+)")
+    pattern = re.compile(r"\[Rongxia\] " + mode + r" (bid|double|play|settled) v(\d+) (mine|wait) hint (\d+) hand (\d+) x(\d+)")
     acted = set()
     first_play = None
     deadline = time.monotonic() + 300
@@ -451,7 +477,9 @@ def play_live(interrupt_service=None, *, classic=False):
             continue
         acted.add(version)
         if phase == "bid":
-            table_tap(961, 444)  # Bid three.
+            table_tap(768, 444)  # Call or rob.
+        elif phase == "double":
+            table_tap(884, 444)  # Super double.
         elif int(hint):
             table_tap(747, 444)
             if not first_play:
