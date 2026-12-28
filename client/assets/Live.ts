@@ -10,19 +10,24 @@ export type LiveEvent = {
 export type OnlineGame = {
     gameId: string, rulesVersion?: number, version: number, turn: number, phase: 'bid' | 'double' | 'play' | 'settled',
     landlord: number | null, highBid: number, bids: (number | null)[], kitty: string[],
+    finalRob?: boolean,
     doubles?: (number | null)[],
     hand: string[], hint: string[], counts: number[], target: Play | null, deal: number,
     serverTime: number, deadline: number, multiplier: number, winner: number | null,
     spring: 'spring' | 'reverse' | null, scores: number[], events: LiveEvent[],
 };
 export type TableView = {
-    code: string, mySeat: number, seats: { computer: boolean, username: string | null }[],
+    code: string, quick?: boolean, mySeat: number, seats: { computer: boolean, username: string | null }[],
     game: OnlineGame,
 };
 export type Reply = { action: Action, table?: TableView, error?: string, done?: boolean };
 
 export const factors = [1, 2, 4];
 export const factorName: Record<number, string> = { 1: '不加倍', 2: '加倍', 4: '超级加倍' };
+
+export function usesCallAndRob(game: OnlineGame) {
+    return game.rulesVersion === 2 || game.rulesVersion === 3;
+}
 
 export function myTurn({ game, mySeat }: TableView) {
     return game.phase === 'double' ? game.doubles?.[mySeat] === null : game.turn === mySeat;
@@ -65,9 +70,10 @@ export function liveTip(table: TableView) {
             (score > 0 ? '+' : '') + score + ' 分';
     }
     if (g.phase === 'double') {
-        return myTurn(table) ? '三家倍数相乘，超时默认不加倍' : '等待其他玩家选择倍数';
+        return myTurn(table) ? '请选择倍数，超时默认不加倍' : '等待其他玩家选择倍数';
     }
-    if (g.phase === 'bid' && g.rulesVersion === 2) {
+    if (g.phase === 'bid' && usesCallAndRob(g)) {
+        if (g.finalRob) return myTurn(table) ? '你是首叫者，抢回就能当地主' : '等待首叫者做最后选择';
         const action = g.highBid ? '抢地主' : '叫地主';
         return myTurn(table) ? '轮到你' + action : '等待' + player(table, g.turn) + action;
     }
@@ -147,7 +153,7 @@ export class LiveSession {
     swipeTarget(): readonly string[] | null {
         if (!this.table || !this.canInteract()) return null;
         const { game, mySeat } = this.table;
-        if (game.phase !== 'play' || game.turn !== mySeat || (game.rulesVersion !== 1 && game.rulesVersion !== 2)) return null;
+        if (game.phase !== 'play' || game.turn !== mySeat || (game.rulesVersion !== 1 && !usesCallAndRob(game))) return null;
         const target = game.target;
         return target && (target.type === 'straight' || target.type === 'pairs') ? target.cards : null;
     }
@@ -186,7 +192,7 @@ export class LiveSession {
             if (!myTurn(this.table) || (action === 'bid') !== (g.phase === 'bid') ||
                 (action === 'double') !== (g.phase === 'double')) return null;
             if (action === 'double' && !factors.includes(data.factor!)) return null;
-            if (action === 'bid' && data.bid !== 0 && (g.rulesVersion === 2 ? data.bid !== 1 :
+            if (action === 'bid' && data.bid !== 0 && (usesCallAndRob(g) ? data.bid !== 1 :
                 !Number.isInteger(data.bid) || !(data.bid! > g.highBid && data.bid! <= 3))) return null;
             if (action === 'pass' && !g.target) return null;
             if (action === 'play' && !data.cards?.length) return null;

@@ -1,7 +1,29 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { act, newGame } from '../src/game';
-import { change, human, project, type Room } from '../src/rooms/room';
+import { change, human, newRoom, project, type Room } from '../src/rooms/room';
+
+test('a restored private table stays private across bidding, rematch and leave', () => {
+  const me = { id: 'owner', username: 'owner' };
+  const other = { id: 'guest', username: 'guest' };
+  const room: Room = JSON.parse(JSON.stringify(newRoom('private', '012345', me, true, 0)));
+  assert.deepEqual(room.seats.map(s => s.userId), [me.id, null, null]);
+  assert.equal(project(room, me, 0).quick, true);
+  assert.throws(() => project(room, other, 0));
+  assert.throws(() => change(room, other, 'join', undefined, 0));
+  const now = 10_000_000;
+  change(room, me, 'join', undefined, now);
+  const result = project(room, me, now).game;
+  assert.ok(result && 'gameId' in result && result.phase === 'settled');
+  change(room, me, 'next', { gameId: result.gameId, version: result.version }, now);
+  assert.equal(room.game?.quick, true);
+  assert.notEqual(room.game?.gameId, result.gameId);
+  assert.equal(room.game?.multiplier, 1);
+  assert.throws(() => project(room, other, now));
+  change(room, me, 'leave', undefined, now);
+  assert.deepEqual(room.seats, []);
+  assert.equal(room.game, null);
+});
 
 test('retrying a join after the table started catches up an overdue turn exactly once', () => {
   const users = ['owner', 'guest', 'friend'].map(username => ({ id: username, username }));

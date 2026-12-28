@@ -75,7 +75,7 @@ internal object LiveBridge {
             seats.put(JSONObject().put("computer", seat.computer).put("username", seat.username ?: JSONObject.NULL))
         }
         val snapshot = JSONObject().put("code", table.code).put("mySeat", table.mine)
-            .put("seats", seats).put("game", JSONObject(table.game))
+            .put("quick", table.quick).put("seats", seats).put("game", JSONObject(table.game))
         return result.put("table", snapshot).toString()
     }
 }

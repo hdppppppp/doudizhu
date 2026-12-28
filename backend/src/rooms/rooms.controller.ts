@@ -13,6 +13,12 @@ export class RoomsController {
     return this.rooms.create(user);
   }
 
+  @Post('quick')
+  @HttpCode(200)
+  quick(@CurrentUser() user: User) {
+    return this.rooms.create(user, true);
+  }
+
   @Get('current')
   current(@CurrentUser() user: User) {
     return this.rooms.read(user);

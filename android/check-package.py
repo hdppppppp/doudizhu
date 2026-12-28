@@ -38,7 +38,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
         assert any(method in apk.read(p) for p in scripts), method
         assert any(method in apk.read(p) for p in classes), method
     illustrations = [p for p in apk.namelist() if p.startswith("res/") and p.endswith(".webp")]
-    for mode in ("classic", "friends", "practice", "free", "endgame", "brand"):
+    for mode in ("classic", "offline", "friends", "practice", "free", "endgame", "brand"):
         asset = Path(f"client/android/res/drawable-nodpi/lobby_{mode}.webp").read_bytes()
         assert any(apk.read(p) == asset for p in illustrations), f"Missing lobby art for {mode}"
     for graphic in ("pals", "panel", "login", "register", "friends", "action", "seat_bot",

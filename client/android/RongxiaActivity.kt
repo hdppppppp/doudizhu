@@ -122,7 +122,7 @@ class RongxiaActivity : AppActivity() {
         sounds?.play("stop")
         closeOverlay()
         tableSettings.visibility = View.GONE
-        val view = lobby ?: LobbyView(this, ::chooseMode, { launchRoom(true) }, ::showRules, ::showSettings).also {
+        val view = lobby ?: LobbyView(this, ::chooseMode, ::showRules, ::showSettings).also {
             lobby = it
             cover.removeAllViews()
             cover.addView(it, FrameLayout.LayoutParams(-1, -1))
@@ -228,23 +228,25 @@ class RongxiaActivity : AppActivity() {
 
     private fun chooseMode(mode: String) {
         if (!canOpen() || cover.visibility != View.VISIBLE) return
+        if (mode in roomEntries) return launchRoom(true, mode)
         if (mode !in modes) return
         switching = true
         pendingLobby.add(mode)
         Log.i("Rongxia", "Lobby mode $mode")
     }
 
-    private fun launchRoom(fromLobby: Boolean) {
+    private fun launchRoom(fromLobby: Boolean, entry: String = RoomActivity.FRIENDS) {
         if (!canOpen()) return
         // Don't pause the game thread ahead of queued preference changes.
         if (fromLobby && pendingLobby.isNotEmpty()) {
             switching = true
-            pendingLobby.add(FRIENDS)
+            pendingLobby.add(entry)
             return
         }
         pendingBack.set(false)
         openingRoom = true
         startActivity(Intent(this, RoomActivity::class.java)
+            .putExtra(RoomActivity.ENTRY, entry)
             .putExtra(RoomActivity.FROM_LOBBY, fromLobby)
             .putExtra(RoomActivity.MOTION, settings?.motionOn ?: true))
     }
@@ -285,7 +287,7 @@ class RongxiaActivity : AppActivity() {
 
     companion object {
         @Volatile private var current = WeakReference<RongxiaActivity>(null)
-        private const val FRIENDS = "friends"
+        private val roomEntries = setOf(RoomActivity.FRIENDS, RoomActivity.QUICK, RoomActivity.ACCOUNT)
         private val modes = setOf("classic", "practice", "endgame", "free")
 
         private fun withActivity(run: (RongxiaActivity) -> Unit) {
@@ -302,11 +304,11 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun pollLobby(): String {
             val owner = current.get() ?: return ""
             val command = owner.pendingLobby.poll() ?: return ""
-            if (command != FRIENDS) return command
+            if (command !in roomEntries) return command
             withActivity {
                 if (it === owner) {
                     it.switching = false
-                    it.launchRoom(true)
+                    it.launchRoom(true, command)
                 }
             }
             return ""

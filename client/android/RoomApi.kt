@@ -11,7 +11,7 @@ internal data class Seat(val computer: Boolean, val ready: Boolean, val username
 
 internal data class WaitingRoom(
     val id: String, val code: String, val seats: List<Seat>, val mine: Int?, val canStart: Boolean,
-    val game: String? = null
+    val game: String? = null, val quick: Boolean = false
 ) {
     companion object {
         fun from(json: JSONObject): WaitingRoom {
@@ -27,7 +27,7 @@ internal data class WaitingRoom(
                 require(seat.getInt("index") == i)
                 Seat(seat.getBoolean("computer"), seat.getBoolean("ready"),
                     if (seat.isNull("username")) null else seat.getString("username"), seat.optBoolean("settling"))
-            }, index, json.getBoolean("canStart"), json.optJSONObject("game")?.toString())
+            }, index, json.getBoolean("canStart"), json.optJSONObject("game")?.toString(), json.optBoolean("quick"))
         }
     }
 }
@@ -82,7 +82,7 @@ internal object RoomApi {
         }
     }
 
-    fun restore(context: Context): WaitingRoom? {
+    fun restore(context: Context, quick: Boolean = false): WaitingRoom? {
         if (!::store.isInitialized) {
             store = SessionStore(context)
             token = store.read()
@@ -90,17 +90,17 @@ internal object RoomApi {
         }
         if (token == null) return null
         username = call("auth/me", "GET").getJSONObject("user").getString("username")
-        return findRoom()
+        return findRoom(quick)
     }
 
-    fun authenticate(action: String, credentials: JSONObject): WaitingRoom? {
+    fun authenticate(action: String, credentials: JSONObject, quick: Boolean = false): WaitingRoom? {
         require(action == "login" || action == "register")
         val response = call("auth/$action", body = credentials)
         val session = response.getString("token")
         username = response.getJSONObject("user").getString("username")
         token = session
         remembered = store.save(session)
-        return findRoom()
+        return findRoom(quick)
     }
 
     fun logout(): WaitingRoom? {
@@ -120,7 +120,15 @@ internal object RoomApi {
         store.clear()
     }
 
-    private fun findRoom(): WaitingRoom? {
+    private fun findRoom(quick: Boolean): WaitingRoom? {
+        if (quick) {
+            try {
+                return request("quick", null)
+            } catch (e: RoomError) {
+                // An existing friend seat is never silently abandoned.
+                if (e.reason != "ALREADY_SEATED") throw e
+            }
+        }
         return try {
             request("refresh", null)
         } catch (e: RoomError) {
@@ -133,6 +141,7 @@ internal object RoomApi {
         try {
             val json = when (action) {
                 "create" -> call("rooms")
+                "quick" -> call("rooms/quick")
                 "preview" -> {
                     require(code.matches(Regex("[0-9]{6}")))
                     call("rooms/" + code, "GET")

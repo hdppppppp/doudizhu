@@ -766,7 +766,10 @@ export class Table extends Component {
         }
         if (native.reflection.callStaticMethod(activity, 'pollBack', '()Z')) this.backPending = true;
         // Let a queued bid/play/leave finish before detaching the live bridge.
-        if (this.backPending && this.live.canInteract(true)) return this.returnToLobby();
+        if (this.backPending && this.live.canInteract(true)) {
+            this.backPending = false;
+            return this.live.table ? this.choose('temp') : this.returnToLobby();
+        }
         if (!this.live.table || this.classic) return;
         this.hud.tick(this.live.seconds(now));
         if (this.live.shouldRefresh(now)) {
@@ -781,7 +784,7 @@ export class Table extends Component {
         const outcome = this.live.finishRequest(reply, now);
         if (outcome === 'ignore') return;
         if (outcome === 'done') {
-            this.returnToLobby(reply.action !== 'leave');
+            this.returnToLobby(!this.live.table?.quick && reply.action !== 'leave');
             return;
         }
         if (reply.error) {
@@ -810,7 +813,8 @@ export class Table extends Component {
         this.hud.tick(this.live.seconds(now));
         console.log('[Rongxia] ' + (this.classic ? 'classic ' : 'live ') + g.phase + ' v' + g.version +
             (myTurn(table) ? ' mine' : ' wait') + ' hint ' + g.hint.length +
-            ' hand ' + g.hand.length + ' x' + g.multiplier);
+            ' hand ' + g.hand.length + ' x' + g.multiplier + (g.finalRob ? ' finalRob' : '') +
+            (table.quick ? ' quick' : ''));
     }
 
     private returnToLobby(openRoom = false) {
@@ -840,7 +844,10 @@ export class Table extends Component {
     private choose(action: Control, value?: number) {
         const table = this.live.table;
         if (!table || !this.live.canInteract(action === 'temp')) return;
-        if (action === 'temp') return this.returnToLobby();
+        if (action === 'temp') {
+            if (table.quick && table.game.phase === 'settled' && !this.live.offline) return this.choose('leave');
+            return this.returnToLobby();
+        }
         if (this.classic && (action === 'leave' || action === 'next')) return this.startClassic();
         if (action === 'reset') return this.select(new Set(), this.tip());
         if (action === 'hint') {
@@ -879,7 +886,9 @@ export class Table extends Component {
         this.message.node.setPosition(0, -20, 0);
         this.message.string = liveTip(table);
         this.message.color = tint(this.won ? gold : cream);
-        this.guide.string = this.classic ?
+        this.guide.string = table.quick ?
+            this.won ? '本局已结算，可以再来一局' : '暂离后可从大厅继续对局' :
+            this.classic ?
             this.won ? '本局已结算，可以再来一局' : '单机对局，超时由系统代出' :
             this.won ? '本局已结算，回房后可再开一局' : '暂离会保留座位，超时由系统代出';
         const other = (seat: number, name: Label, status: Label) => {

@@ -180,7 +180,7 @@ def check_rules():
 
     def on_lobby():
         labels = [n.get("content-desc") for n in lobby_controls()]
-        assert {"玩法说明", "设置", "经典斗地主", "好友房"} <= set(labels)
+        assert {"玩法说明", "设置", "经典斗地主", "单机斗地主", "好友房"} <= set(labels)
         assert close not in labels
 
     on_lobby()
@@ -193,7 +193,7 @@ def check_rules():
         buttons = [n for n in items if n.get("clickable") == "true"]
         labels = [n.get("content-desc") for n in buttons]
         assert all(labels.count(label) == 1 for label in [*pages, close]), labels
-        assert not {"设置", "经典斗地主", "牌型练习"}.intersection(labels), "Lobby still accessible"
+        assert not {"设置", "经典斗地主", "单机斗地主", "牌型练习"}.intersection(labels), "Lobby still accessible"
         selected = [n.get("content-desc") for n in buttons if n.get("content-desc") in pages
                     and n.get("selected") == "true"]
         assert selected == [title], selected
@@ -642,7 +642,7 @@ if __name__ == "__main__":
         if args.classic or not args.cards_only:
             table_tap(124, 51)
         if args.classic:
-            lobby_tap("经典斗地主")
+            lobby_tap("单机斗地主")
             screen("classic-deal")
             play_live(classic=True)
         if not args.cards_only:

@@ -33,6 +33,27 @@ function session(overrides) {
   return live;
 }
 
+test('classic online rematch accepts a fresh deal in the same room with no old actions or multiplier', () => {
+  const live = new LiveSession();
+  const done = { ...table({ rulesVersion: 3, phase: 'settled', version: 72, multiplier: 64,
+    turn: -1, deadline: 0, events: [played] }), quick: true };
+  live.accept(done, 100);
+  assert.equal(live.shouldRefresh(5000), false);
+  assert.deepEqual(JSON.parse(live.command('next')), { gameId: 'round-one', version: 72 });
+  assert.equal(live.command('next'), null);
+  const fresh = { ...table({ rulesVersion: 3, gameId: 'round-two', version: 1,
+    highBid: 0, phase: 'bid', bids: [null, null, null], landlord: null, kitty: [] }), quick: true };
+  assert.equal(live.finishRequest({ action: 'next', table: fresh }, 120), 'apply');
+  const change = live.accept(fresh, 120);
+  assert.equal(change.deal, true);
+  assert.equal(change.event, null);
+  assert.equal(live.table.quick, true);
+  assert.equal(live.table.game.multiplier, 1);
+  assert.equal(live.command('next'), null);
+  assert.equal(liveTip(live.table), '轮到你叫地主');
+  assert.equal(live.shouldRefresh(1200), true);
+});
+
 test('only the exact kitty cards played by the landlord fade, including grouped plays', () => {
   const g = table({ kitty: ['5H', '6C', '7D'] }).game;
   g.events.push({ ...played, cards: ['5S'] }, { ...played, deal: 0, cards: ['6C'] },
@@ -234,7 +255,7 @@ test('resume respects terminal replies, settled scores and offline practice', ()
 });
 
 test('call and rob follow seat order and the current phase determines the spoken action', () => {
-  const auction = { rulesVersion: 2, phase: 'bid', landlord: null, kitty: [] };
+  const auction = { rulesVersion: 3, phase: 'bid', landlord: null, kitty: [] };
   for (const [rob, bid, label, voice] of [
     [false, 0, '不叫', 'vo_no_call'], [false, 1, '叫地主', 'vo_call'],
     [true, 0, '不抢', 'vo_no_rob'], [true, 1, '抢地主', 'vo_rob'],
@@ -249,12 +270,29 @@ test('call and rob follow seat order and the current phase determines the spoken
   }
 });
 
+test('on reconnect only the first caller can take the last rob, including after two challenges', () => {
+  const last = { rulesVersion: 3, phase: 'bid', turn: 1, finalRob: true, landlord: null,
+    highBid: 1, bids: [1, 1, 1], multiplier: 4, kitty: [] };
+  for (const bid of [0, 1]) {
+    const live = session(last);
+    assert.equal(myTurn(live.table), true);
+    assert.match(liveTip(live.table), /首叫者/);
+    assert.equal(live.command('double', { factor: 2 }), null);
+    assert.equal(live.command('bid', { bid: 2 }), null);
+    assert.deepEqual(JSON.parse(live.command('bid', { bid })), { gameId: 'round-one', version: 7, bid });
+    assert.equal(live.command('bid', { bid }), null);
+  }
+  const waiting = session({ ...last, turn: 0 });
+  assert.match(liveTip(waiting.table), /等待首叫者/);
+  assert.equal(waiting.command('bid', { bid: 1 }), null);
+});
+
 test('the simultaneous factor choice is independent of turn, locked on submit and restored on reconnect', () => {
   const phase = { rulesVersion: 2, phase: 'double', turn: -1, doubles: [2, null, 4] };
   for (const factor of [1, 2, 4]) {
     const live = session(phase);
     assert.ok(myTurn(live.table));
-    assert.match(liveTip(live.table), /相乘/);
+    assert.match(liveTip(live.table), /超时默认不加倍/);
     for (const invalid of [undefined, 0, 1.5, 3, 5, '2']) assert.equal(live.command('double', { factor: invalid }), null);
     assert.equal(live.command('bid', { bid: 1 }), null);
     assert.equal(live.command('play', { cards: ['AS'] }), null);
@@ -321,7 +359,8 @@ test('swipe assistance follows only a known run, on our turn and outside pending
   assert.ok(live.command('pass'));
   assert.equal(live.swipeTarget(), null);
   assert.deepEqual(session({ ...game, rulesVersion: 2 }).swipeTarget(), run.cards);
-  for (const change of [{ turn: 2 }, { phase: 'bid' }, { phase: 'double' }, { phase: 'settled' }, { rulesVersion: 3 },
+  assert.deepEqual(session({ ...game, rulesVersion: 3 }).swipeTarget(), run.cards);
+  for (const change of [{ turn: 2 }, { phase: 'bid' }, { phase: 'double' }, { phase: 'settled' }, { rulesVersion: 4 },
     { rulesVersion: undefined }, { target }, { target: null }]) {
     assert.equal(session({ ...game, ...change }).swipeTarget(), null);
   }

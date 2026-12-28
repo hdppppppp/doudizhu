@@ -31,8 +31,13 @@ class RoomActivity : Activity() {
     companion object {
         internal const val FROM_LOBBY = "com.cocos.game.from_lobby"
         internal const val MOTION = "com.cocos.game.motion"
+        internal const val ENTRY = "com.cocos.game.entry"
+        internal const val FRIENDS = "friends"
+        internal const val QUICK = "quick"
+        internal const val ACCOUNT = "account"
     }
 
+    private var entry = FRIENDS
     private val main = Handler(Looper.getMainLooper())
     private lateinit var page: RoomBoard
     private lateinit var scroll: ScrollView
@@ -47,6 +52,7 @@ class RoomActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        entry = savedInstanceState?.getString(ENTRY) ?: intent.getStringExtra(ENTRY) ?: FRIENDS
         UiSounds.prepare(this)
         window.statusBarColor = 0xff488ed7.toInt()
         window.navigationBarColor = 0xff245799.toInt()
@@ -68,11 +74,17 @@ class RoomActivity : Activity() {
         fitWindow(root)
         setContentView(root)
         window.drawGameToEdges()
-        note = page.label("正在恢复登录…", 390, 312, 500, 96, 30, page.ink, true).apply {
+        note = page.label(if (entry == QUICK) "正在进入牌桌…" else "正在恢复登录…",
+            390, 312, 500, 96, 30, page.ink, true).apply {
             background = page.shape(0xf5f2fbff.toInt(), Color.WHITE)
         }
         send("restore")
         Log.i("Rongxia", "Native waiting room ready")
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(ENTRY, entry)
+        super.onSaveInstanceState(outState)
     }
 
     // Keep the illustrated board still while the IME opens. Make only the part
@@ -155,12 +167,14 @@ class RoomActivity : Activity() {
 
     private fun scheduleRefresh() {
         main.removeCallbacks(refresh)
-        if (active && !isFinishing && !polling && !busy && room?.mine != null) main.postDelayed(refresh, 1800)
+        if (entry == FRIENDS && room?.quick == false && active && !isFinishing && !polling &&
+            !busy && room?.mine != null) main.postDelayed(refresh, 1800)
     }
 
     private fun enterGame(): Boolean {
         val table = room ?: return false
         if (!active || isFinishing || table.mine == null || table.game == null) return false
+        if (entry == ACCOUNT || table.quick != (entry == QUICK)) return false
         RongxiaActivity.enterRoomGame(table)
         finish()
         return true
@@ -178,7 +192,8 @@ class RoomActivity : Activity() {
         page.back(back) { if (!busy) finish() }
         when {
             recovering -> {
-                page.heading("好友房", R.drawable.room_friends)
+                if (entry == FRIENDS) page.heading("好友房", R.drawable.room_friends)
+                else page.heading(if (entry == QUICK) "经典斗地主" else "账号管理")
                 note = page.label("", 681, 224, 482, 92, 25, page.danger, true, 2)
                 page.action("重新连接", 697, 346) { send("restore") }
                 page.linkButton("退出登录", 800, 478, 244, 80, 28) { send("logout") }
@@ -192,12 +207,50 @@ class RoomActivity : Activity() {
                 }
                 form = account
                 note = account.note
+                if (entry == QUICK) page.label(if (registering) "注册后直接开始经典斗地主"
+                    else "登录后直接开始经典斗地主", 670, 169, 504, 45, 23, page.muted)
             }
+            entry == ACCOUNT || entry == QUICK || table?.quick == true -> showAccount(user, table)
             table == null -> showEntrance(user)
             else -> showSeats(table)
         }
         note.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         page.reveal(animate)
+    }
+
+    // Opening a different mode must not silently abandon a live deal or a friend's seat.
+    private fun showAccount(user: String, table: WaitingRoom?) {
+        val quick = table?.quick == true
+        val hasGame = table?.game != null
+        page.heading(when (entry) {
+            ACCOUNT -> "账号管理"
+            QUICK -> "经典斗地主"
+            else -> "好友房"
+        })
+        page.art(R.drawable.lobby_user, 867, 186, 110, 110)
+        page.label(user, 688, 303, 468, 50, 30, page.ink, true)
+        note = page.label(when {
+            quick -> "你有一局经典斗地主可以继续"
+            table != null -> "你已在好友房 " + table.code + "，离开后可开新局"
+            !RoomApi.remembered -> "本机无法保存登录状态，重启后请重新登录"
+            else -> "已登录，可以直接开始游戏"
+        }, 675, 353, 494, 69, 22, page.muted, lines = 2)
+        val title = when {
+            table == null -> "开始经典斗地主"
+            hasGame -> "继续对局"
+            else -> "返回好友房"
+        }
+        page.action(title, 697, 428, size = 34) {
+            if (!busy) {
+                entry = if (table == null || quick) QUICK else FRIENDS
+                send("restore")
+            }
+        }
+        if (entry == FRIENDS && quick) {
+            page.linkButton("结束本局并进入好友房", 701, 536, 442, 80, 26) { send("leave") }
+        } else {
+            page.linkButton("退出登录", 796, 536, 252, 80, 26) { send("logout") }
+        }
     }
 
     private fun showEntrance(user: String) {
@@ -351,7 +404,7 @@ class RoomActivity : Activity() {
         "LOBBY_FULL" -> "房间暂时已满，请稍后重试"
         "DATABASE_UNAVAILABLE", "INTERNAL_ERROR" -> "服务暂时不可用，请稍后重试"
         else -> if (API_BASE.startsWith("http://127.0.0.1:"))
-            "好友房服务未连接，请检查本地服务和端口转发" else "暂时无法连接服务器，请稍后重试"
+            "暂时连不上对局服务，可回大厅玩单机斗地主" else "暂时无法连接服务器，请稍后重试"
     }
 
     private fun send(action: String, code: String = "", credentials: JSONObject? = null) {
@@ -369,11 +422,12 @@ class RoomActivity : Activity() {
             }
         }
         val app = applicationContext
+        val quick = entry == QUICK
         RoomApi.worker.execute {
             val result = runCatching {
                 when (action) {
-                    "restore" -> RoomApi.restore(app)
-                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials))
+                    "restore" -> RoomApi.restore(app, quick)
+                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick)
                     "logout" -> RoomApi.logout()
                     else -> RoomApi.request(action, previous, code)
                 }
@@ -391,6 +445,10 @@ class RoomActivity : Activity() {
                 if (error == null) {
                     recovering = false
                     room = result.getOrNull()
+                    if (action == "logout" && entry == ACCOUNT) {
+                        finish()
+                        return@post
+                    }
                     if (room != previous || action != "refresh" || note.tag == "error") {
                         showPage(animate = action in setOf("restore", "register", "login", "logout", "create", "join"))
                     }

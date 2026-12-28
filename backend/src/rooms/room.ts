@@ -8,11 +8,21 @@ export type Room = {
   id: string;
   code: string;
   seats: Seat[];
-  game: GameState | null;
+  game: (GameState & { quick?: true }) | null;
   pending?: Record<string, Result> | null;
 };
 export const human = (user: User): Seat => ({ userId: user.id, username: user.username, ready: true });
 const computer = (): Seat => ({ userId: null, username: null, ready: true });
+// Private online games have no waiting phase. Store the mode with the deal
+// so that a restart or a reconnect cannot turn it into a public friend room.
+const quickDeal = (now: number) => ({ ...newGame([false, true, true], now), quick: true as const });
+
+export function newRoom(id: string, code: string, user: User, quick: boolean, now: number): Room {
+  const seats = [human(user)];
+  if (quick) seats.push(computer(), computer());
+  return { id, code, seats, game: quick ? quickDeal(now) : null };
+}
+
 const canStart = (room: Room) =>
   !room.game && !room.pending && room.seats.length === 3 && room.seats.every(s => s.ready);
 
@@ -103,6 +113,7 @@ function play(room: Room, seat: number, action: Action, body: unknown, now: numb
 
 export function change(room: Room, user: User, action: string, body: unknown, now: number) {
   const seat = seatOf(room, user);
+  if (room.game?.quick && seat < 0) fail('ROOM_NOT_FOUND', 404);
   const seats = room.seats;
   if (action === 'join' && seat < 0) {
     if (room.game) fail('GAME_IN_PROGRESS');
@@ -126,6 +137,10 @@ export function change(room: Room, user: User, action: string, body: unknown, no
     checkedMove(game, body);
     if (pending) return clearResult(room, user.id);
     if (room.game?.phase !== 'settled') fail('GAME_IN_PROGRESS');
+    if (room.game.quick) {
+      room.game = quickDeal(now);
+      return;
+    }
     rememberResults(room, seat, room.game, now);
     return resetLobby(room);
   }
@@ -162,16 +177,18 @@ export function change(room: Room, user: User, action: string, body: unknown, no
 export function project(room: Room, user: User, now: number) {
   const mine = seatOf(room, user);
   const game = room.game;
+  if (game?.quick && mine < 0) fail('ROOM_NOT_FOUND', 404);
   const pending = mine >= 0 && room.pending?.[user.id];
   if (pending) {
     return {
-      roomId: room.id, code: room.code, seats: pending.seats, mySeat: pending.mySeat,
+      roomId: room.id, code: room.code, quick: false, seats: pending.seats, mySeat: pending.mySeat,
       canStart: false, game: { ...pending.game, serverTime: now, hint: [] as string[] },
     };
   }
   return {
     roomId: room.id,
     code: room.code,
+    quick: !!game?.quick,
     seats: publicSeats(room.seats, room.pending),
     mySeat: mine < 0 ? null : mine,
     canStart: canStart(room),

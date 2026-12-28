@@ -4,7 +4,7 @@ import type { PoolClient } from 'pg';
 import type { User } from '../auth/auth.guard';
 import { DatabaseService } from '../database/database.service';
 import { advance } from '../game';
-import { change, fail, human, project, type Room, type Seat, seatOf } from './room';
+import { change, fail, newRoom, project, type Room, type Seat, seatOf } from './room';
 
 type StoredRoom = Omit<Room, 'seats'>;
 type Lookup = { id: string } | { code: string } | { userId: string };
@@ -74,23 +74,24 @@ export class RoomsService implements OnApplicationBootstrap {
     return project(room, user, now);
   }
 
-  create(user: User) {
+  create(user: User, quick = false) {
     return this.db.withTransaction(async (client) => {
       await client.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [user.id]);
       const active = await this.load(client, { userId: user.id });
       if (active) {
-        if (seatOf(active, user) !== 0) fail('ALREADY_SEATED');
+        if (seatOf(active, user) !== 0 || !!active.game?.quick !== quick) fail('ALREADY_SEATED');
         return this.snapshot(client, active, user);
       }
       for (let attempt = 0; attempt < 32; attempt++) {
         const code = randomInt(1_000_000).toString().padStart(6, '0');
         const id = randomUUID();
+        const now = Date.now();
+        const room = newRoom(id, code, user, quick, now);
         const result = await client.query(
-          'INSERT INTO rooms(id, code) VALUES ($1, $2) ON CONFLICT (code) DO NOTHING', [id, code]);
+          'INSERT INTO rooms(id, code, game) VALUES ($1, $2, $3) ON CONFLICT (code) DO NOTHING', [id, code, room.game]);
         if (result.rowCount) {
-          const room = { id, code, seats: [human(user)], game: null };
           await this.saveSeats(client, room);
-          return project(room, user, Date.now());
+          return project(room, user, now);
         }
       }
       return fail('LOBBY_FULL', 503);
@@ -119,6 +120,7 @@ export class RoomsService implements OnApplicationBootstrap {
       if (!room) fail('ROOM_NOT_FOUND', 404);
       const now = Date.now();
       const oldSeats = JSON.stringify(room.seats);
+      const gameId = room.game?.gameId;
       const version = room.game?.version;
       const pending = room.pending;
       change(room, user, action, body, now);
@@ -126,7 +128,7 @@ export class RoomsService implements OnApplicationBootstrap {
         await client.query('DELETE FROM rooms WHERE id = $1', [id]);
       } else {
         if (JSON.stringify(room.seats) !== oldSeats) await this.saveSeats(client, room);
-        if (version !== room.game?.version || pending !== room.pending) {
+        if (gameId !== room.game?.gameId || version !== room.game?.version || pending !== room.pending) {
           await client.query('UPDATE rooms SET game = $2, pending = $3 WHERE id = $1', [id, room.game, room.pending]);
         }
       }

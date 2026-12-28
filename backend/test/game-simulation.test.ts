@@ -39,7 +39,19 @@ function simulation(seed: number) {
     ok(value === 1 || value === 2 || value === 4);
     return total * value;
   }, 1);
-  equal(game.scores[game.landlord], (won ? 2 : -2) * product * 2 ** (game.bombs + Number(!!game.spring)));
+  const bids = game.events.filter(e => e.deal === game.deal && e.action === 'bid');
+  const robs = bids.filter(e => e.rob && e.bid === 1);
+  const first = bids.find(e => e.bid === 1);
+  if (robs.length) {
+    equal(bids.length, 4);
+    equal(bids[3].seat, first?.seat);
+    equal(game.landlord, robs.at(-1)?.seat);
+  } else {
+    equal(bids.length, 3);
+    equal(game.landlord, first?.seat ?? bids[0].seat);
+  }
+  equal(game.multiplier, product * 2 ** (robs.length + game.bombs + Number(!!game.spring)));
+  equal(game.scores[game.landlord], (won ? 2 : -2) * game.multiplier);
   equal(game.hands[game.winner].length, 0);
   equal(game.version, game.events.length + 1);
   for (const event of game.events) {

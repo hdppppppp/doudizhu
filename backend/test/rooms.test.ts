@@ -73,6 +73,12 @@ async function create(player?: Player) {
   return room;
 }
 
+async function quick(player?: Player) {
+  const room = await request<Room>('POST', 'rooms/quick', player);
+  tables.add(room.roomId);
+  return room;
+}
+
 const read = (player: Player, code = 'current') => request<Room>('GET', 'rooms/' + code, player);
 const act = (player: Player, room: Room, action: string, body?: unknown) =>
   request<Room>('POST', 'rooms/' + room.roomId + '/' + action, player, body);
@@ -94,6 +100,56 @@ async function oneWinner(first: Promise<Room>, second: Promise<Room>, error: str
   assert.equal(loss.reason.message, error);
   return win.value;
 }
+
+test('online solo requires login, creates two private bots atomically and resumes on retry and restart', async () => {
+  await reject(quick(), 401, 'LOGIN_REQUIRED');
+  const [first, retry] = await Promise.all([quick(owner), quick(owner)]);
+  assert.equal(first.quick, true);
+  assert.equal(first.roomId, retry.roomId);
+  assert.equal(game(first).gameId, game(retry).gameId);
+  assert.deepEqual(first.seats.map(s => s.computer), [false, true, true]);
+  assert.equal(first.mySeat, 0);
+  assert.equal(first.canStart, false);
+  assert.equal(game(first).rulesVersion, 3);
+  assert.deepEqual(game(first).counts, [17, 17, 17]);
+  assert.deepEqual(game(first).kitty, []);
+  await reject(read(friend, first.code), 404, 'ROOM_NOT_FOUND');
+  await reject(act(friend, first, 'join'), 404, 'ROOM_NOT_FOUND');
+  await reject(create(owner), 409, 'ALREADY_SEATED');
+  await app.close();
+  await start();
+  const resumed = await quick(owner);
+  assert.equal(resumed.quick, true);
+  assert.equal(game(resumed).gameId, game(first).gameId);
+  // Only this isolated test match is aged to exercise recovery and rematch.
+  await app.get(DatabaseService).query(
+    "UPDATE rooms SET game = jsonb_set(game, '{deadline}', '1'::jsonb) WHERE id = $1", [first.roomId],
+  );
+  const result = game(await read(owner));
+  assert.equal(result.phase, 'settled');
+  assert.equal(game(await quick(owner)).gameId, result.gameId);
+  const ack = { gameId: result.gameId, version: result.version };
+  const next = await act(owner, first, 'next', ack);
+  assert.equal(next.quick, true);
+  assert.equal(next.roomId, first.roomId);
+  assert.notEqual(game(next).gameId, result.gameId);
+  assert.equal(game(next).phase, 'bid');
+  assert.equal(game(next).multiplier, 1);
+  assert.equal(game(await read(owner)).gameId, game(next).gameId);
+  await reject(act(owner, first, 'next', ack), 409, 'STALE_GAME');
+  await act(owner, first, 'leave');
+  await reject(read(owner), 404, 'ROOM_NOT_FOUND');
+  const friends = await create(owner);
+  assert.equal(friends.quick, false);
+  await act(friend, friends, 'join');
+  await reject(quick(owner), 409, 'ALREADY_SEATED');
+  await reject(quick(friend), 409, 'ALREADY_SEATED');
+  const retained = await read(owner);
+  assert.equal(retained.roomId, friends.roomId);
+  assert.equal(retained.game, null);
+  assert.equal(retained.seats.length, 2);
+  assert.equal((await read(friend)).mySeat, 1);
+});
 
 test('room permissions, idempotent joins, lineup changes, owner transfer and stale previews', async () => {
   await reject(create(), 401, 'LOGIN_REQUIRED');
@@ -204,12 +260,32 @@ test('three human seats can reconnect, finish a full deal via hints and play aga
   const opening = { gameId: first.gameId, version: first.version, bid: 1 };
   await reject(act(players[(first.turn + 1) % 3], room, 'bid', opening), 409, 'NOT_YOUR_TURN');
   let auction = game(await act(players[first.turn], room, 'bid', opening));
-  for (const bid of [0, 0]) {
+  for (const bid of [1, 1]) {
     assert.deepEqual(auction.kitty, []);
     auction = game(await act(players[auction.turn], room, 'bid', { ...opening, version: auction.version, bid }));
   }
+  assert.equal(auction.phase, 'bid');
+  assert.equal(auction.finalRob, true);
+  assert.equal(auction.turn, first.turn);
+  assert.equal(auction.multiplier, 4);
+  assert.deepEqual(auction.kitty, []);
+  await reject(act(players[first.turn], room, 'bid', opening), 409, 'STALE_GAME');
+  const lastCall = { ...opening, version: auction.version };
+  await reject(act(players[(first.turn + 1) % 3], room, 'bid', lastCall), 409, 'NOT_YOUR_TURN');
+  await app.close();
+  await start();
+  const resumed = game(await read(players[first.turn]));
+  assert.equal(resumed.finalRob, true);
+  assert.equal(resumed.deadline, auction.deadline);
+  assert.equal(resumed.turn, first.turn);
+  assert.deepEqual(resumed.counts, [17, 17, 17]);
+  auction = game(await oneWinner(act(players[first.turn], room, 'bid', lastCall),
+    act(players[first.turn], room, 'bid', lastCall), 'STALE_GAME'));
   assert.equal(auction.phase, 'double');
   assert.equal(auction.landlord, first.turn);
+  assert.equal(auction.multiplier, 8);
+  assert.equal(auction.kitty.length, 3);
+  assert.equal(auction.hand.length, 20);
   assert.deepEqual((await read(observer, room.code)).game, { phase: 'double' });
   await reject(act(players[first.turn], room, 'bid', opening), 409, 'STALE_GAME');
   const pick = { gameId: first.gameId, version: auction.version, factor: 1 };
@@ -223,7 +299,7 @@ test('three human seats can reconnect, finish a full deal via hints and play aga
   assert.equal(lead.hand.length, 20);
   assert.equal(lead.turn, first.turn);
   assert.deepEqual(lead.doubles, [1, 2, 4]);
-  assert.equal(lead.multiplier, 8);
+  assert.equal(lead.multiplier, 64);
   assert.equal(lead.version, auction.version + 3);
   await reject(act(owner, room, 'double', pick), 409, 'STALE_GAME');
   await reject(act(owner, room, 'next', { ...opening, version: lead.version }), 409, 'GAME_IN_PROGRESS');

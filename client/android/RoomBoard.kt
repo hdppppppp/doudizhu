@@ -98,11 +98,12 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
             else contentDescription = name
         }, x, y, w, h)
 
-    fun heading(title: String, graphic: Int) {
+    fun heading(title: String, graphic: Int? = null) {
         art(R.drawable.lobby_brand, 91, 73, 470, 124, "榕下牌局")
         art(R.drawable.room_pals, 22, 166, 610, 520)
         art(R.drawable.room_panel, 594, 49, 656, 626)
-        art(graphic, 778, 78, 288, 88, title)
+        if (graphic != null) art(graphic, 778, 78, 288, 88, title)
+        else label(title, 683, 89, 478, 77, 44, ink, true)
     }
 
     fun label(title: String, x: Int, y: Int, w: Int, h: Int, size: Int, color: Int = ink,

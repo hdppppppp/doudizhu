@@ -1,5 +1,5 @@
 import { Color, Label, Node, UIOpacity } from 'cc';
-import { bidName, factorName, factors, myTurn, player } from './Live';
+import { bidName, factorName, factors, myTurn, player, usesCallAndRob } from './Live';
 import { kitty } from './CardLayout';
 import type { LiveAction, TableView } from './Live';
 
@@ -31,6 +31,7 @@ export class LiveHud {
     private buttons: UIOpacity[];
     private next: Label;
     private classic = false;
+    private quick = false;
     private leaveUntil = 0;
     private lastSecond = -1;
 
@@ -58,7 +59,7 @@ export class LiveHud {
         this.auction = [0, 1].map(i => draw.button(512 + i * 256, 444, 224, '',
             i ? '#FFCE5B' : '#19564D', i ? '#FFF3A7' : '#9EC1A8', i ? '#733413' : cream, () => run('bid', i)));
         this.doubling = factors.map((factor, i) => draw.button(396 + i * 244, 444, 220,
-            factorName[factor] + ' ×' + factor, ['#19564D', mint, '#FFCE5B'][i],
+            factorName[factor], ['#19564D', mint, '#FFCE5B'][i],
             ['#9EC1A8', '#DAFFEB', '#FFF3A7'][i], [cream, '#105041', '#733413'][i], () => run('double', factor)));
         const actions: Control[] = ['pass', 'reset', 'hint', 'play'];
         this.choices = actions.map((action, i) => draw.button(319 + 214 * i, 444, 191, '',
@@ -75,18 +76,19 @@ export class LiveHud {
 
     show(table: TableView, classic: boolean) {
         const g = table.game, bidding = g.phase === 'bid', settled = g.phase === 'settled';
-        const mine = myTurn(table), calling = bidding && g.rulesVersion === 2, doubling = g.phase === 'double';
+        const mine = myTurn(table), calling = bidding && usesCallAndRob(g), doubling = g.phase === 'double';
         this.root.active = true;
         this.bidding = bidding;
-        if (this.classic !== classic || settled) {
+        if (this.classic !== classic || this.quick !== !!table.quick || settled) {
             this.classic = classic;
+            this.quick = !!table.quick;
             this.cancelLeave();
         }
-        this.room.string = classic ? '经典斗地主' : '好友房  ·  ' + table.code;
-        this.back.string = classic ? '‹ 大厅' : '暂离';
-        this.leave.node.parent!.active = !classic || !settled;
-        this.next.string = classic ? '再来一局' : '返回好友房';
-        this.score.string = calling ? '底分  1' : bidding ? '最高叫分  ' + g.highBid :
+        this.room.string = classic ? '单机斗地主' : this.quick ? '经典斗地主' : '好友房  ·  ' + table.code;
+        this.back.string = classic || (this.quick && settled) ? '‹ 大厅' : '暂离';
+        this.leave.node.parent!.active = !(classic || this.quick) || !settled;
+        this.next.string = classic || this.quick ? '再来一局' : '返回好友房';
+        this.score.string = usesCallAndRob(g) ? '总倍率  ' + g.multiplier + ' 倍' : bidding ? '最高叫分  ' + g.highBid :
             '底分 ' + g.highBid + '  ·  ' + g.multiplier + ' 倍';
         this.turn.string = settled ? (g.scores[table.mySeat] > 0 ? '本局胜利' : '本局失利') :
             doubling ? (mine ? '请选择倍数' : '等待其他玩家') :
@@ -99,9 +101,9 @@ export class LiveHud {
         this.status.string = bidding ? '待揭晓' : g.landlord === table.mySeat ? '我是地主' : '已揭晓';
         if (doubling) {
             const factor = g.doubles?.[table.mySeat];
-            this.summary.string = factor ? '我已选  ' + factorName[factor] + ' ×' + factor : '是否加倍';
-        } else if (g.phase === 'play' && g.events[g.events.length - 1]?.action === 'double' && g.doubles) {
-            this.summary.string = g.doubles.join(' × ') + ' = ' + g.multiplier + ' 倍';
+            this.summary.string = factor ? '我已选  ' + factorName[factor] : '是否加倍';
+        } else if (bidding && g.finalRob) {
+            this.summary.string = '最后一次抢地主';
         } else {
             this.summary.string = !bidding ? '' : calling && g.highBid ? '抢地主' :
                 g.deal > 1 ? '重新发牌  ·  第 ' + g.deal + ' 轮' : '叫地主';
@@ -132,6 +134,6 @@ export class LiveHud {
 
     cancelLeave() {
         this.leaveUntil = 0;
-        this.leave.string = this.classic ? '重新开局' : '离开房间';
+        this.leave.string = this.classic ? '重新开局' : this.quick ? '结束对局' : '离开房间';
     }
 }

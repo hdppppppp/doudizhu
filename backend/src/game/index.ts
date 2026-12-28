@@ -50,6 +50,8 @@ export interface GameState {
   kitty: string[];
   bids: (number | null)[];
   highBid: number;
+  // Set only while the first caller is deciding whether to reclaim the kitty.
+  finalRob?: { leader: number };
   doubles: (number | null)[];
   doubling?: { version: number; due: number[] };
   landlord: number | null;
@@ -102,7 +104,7 @@ export function newGame(computers: boolean[], now: number): GameState {
     throw new GameError('INVALID_SEAT');
   }
   const game: GameState = {
-    gameId: randomUUID(), rulesVersion: 2, version: 1, phase: 'bid',
+    gameId: randomUUID(), rulesVersion: 3, version: 1, phase: 'bid',
     computers: [...computers], turn: 0, deadline: 0, deal: 0, hands: [], kitty: [],
     bids: [], highBid: 0, doubles: [], landlord: null, target: null, plays: [0, 0, 0],
     bombs: 0, multiplier: 1, spring: null, winner: null, scores: [0, 0, 0], events: [],
@@ -113,10 +115,21 @@ export function newGame(computers: boolean[], now: number): GameState {
 }
 
 function bid(game: GameState, seat: number, value: number | undefined, now: number) {
-  // An existing v1 room may still be in a scored auction after a server upgrade.
+  // An in-progress room keeps the auction rules it started with.
   const legacy = game.rulesVersion === 1;
   if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > (legacy ? 3 : 1)
     || (legacy && value > 0 && value <= game.highBid)) throw new GameError('INVALID_BID');
+
+  // The opening call sets the base score. Only an affirmative rob doubles it.
+  if (game.rulesVersion === 3 && game.highBid && value) game.multiplier *= 2;
+  if (game.finalRob) {
+    // Keep bids as the three first-round responses. The fourth decision has
+    // its own public event, even when the original caller declines.
+    const landlord = value ? seat : game.finalRob.leader;
+    delete game.finalRob;
+    return awardKitty(game, landlord, now);
+  }
+
   game.bids[seat] = value;
   game.highBid = Math.max(game.highBid, value);
   game.turn = (seat + 1) % 3;
@@ -125,16 +138,25 @@ function bid(game: GameState, seat: number, value: number | undefined, now: numb
     deal(game);
     return;
   }
-  // Three silent auctions in a row: the starter of this deal takes 1 point.
-  // Preserve the actual zero bids so the public history matches the actions.
-  // Each seat gets one decision in order. The last affirmative call wins.
-  const landlord = game.highBid
-    ? [seat, (seat + 2) % 3, game.turn].find(s => game.bids[s] === game.highBid)!
-    : game.turn;
+  // After a full lap, turn points to the opener. Skip earlier non-callers
+  // when choosing who gets the last word, including across seat 2 -> 0.
+  const order = [game.turn, (seat + 2) % 3, seat];
+  const bidders = order.filter(s => game.bids[s] === game.highBid);
+  const leader = game.highBid ? bidders[bidders.length - 1] : game.turn;
+  if (game.rulesVersion === 3 && game.highBid && bidders.length > 1) {
+    game.finalRob = { leader };
+    game.turn = bidders[0];
+    return;
+  }
+  awardKitty(game, leader, now);
+}
+
+function awardKitty(game: GameState, landlord: number, now: number) {
+  // Three silent auctions in a row: the opener takes the kitty for one point.
   game.highBid ||= 1;
   game.landlord = landlord;
   game.hands[landlord] = sorted([...game.hands[landlord], ...game.kitty]);
-  if (legacy) {
+  if (game.rulesVersion === 1) {
     game.turn = landlord;
     game.phase = 'play';
     return;
@@ -208,7 +230,7 @@ function apply(game: GameState, action: Action, payload: Payload, now: number, a
     auto, at: now,
   };
   if (game.phase === 'bid' && action === 'bid') {
-    if (game.rulesVersion === 2) event.rob = game.highBid > 0;
+    if (game.rulesVersion !== 1) event.rob = game.highBid > 0;
     bid(game, seat, payload?.bid, now);
     event.bid = payload.bid;
   } else if (game.phase === 'double' && action === 'double') {
@@ -296,6 +318,7 @@ export function view(game: GameState, seat: number, now: number) {
   return {
     gameId: game.gameId, rulesVersion: game.rulesVersion, version: game.version, phase: game.phase,
     turn: game.turn, landlord: game.landlord, highBid: game.highBid, bids: [...game.bids], deal: game.deal,
+    finalRob: !!game.finalRob,
     doubles: [...(game.doubles ?? [null, null, null])],
     kitty: game.phase === 'bid' ? [] : [...game.kitty],
     hand: [...game.hands[seat]], counts: game.hands.map(hand => hand.length),
