@@ -3,8 +3,11 @@ import { chooseBid, suggest } from './bot';
 import { beats, deck, identify, rankOf, sorted, type Combo, type Pattern } from './cards';
 
 export class GameError extends Error {
-  constructor(readonly code: string) {
+  readonly code: string;
+
+  constructor(code: string) {
     super(code);
+    this.code = code;
   }
 }
 

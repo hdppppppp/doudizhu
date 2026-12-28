@@ -1,48 +1,238 @@
 package com.cocos.game
 
 import android.animation.ValueAnimator
+import android.annotation.TargetApi
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
+import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.View
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import io.github.hdppppppp.doudizhu.R
 import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
 
 class RongxiaActivity : AppActivity() {
+    private data class LobbySettings(val voiceOn: Boolean, val soundOn: Boolean,
+                                     val motionOn: Boolean, val allowed: Boolean)
+
     private var sounds: TableSounds? = null
+    private lateinit var cover: FrameLayout
+    private var lobby: LobbyView? = null
+    private var settings: LobbySettings? = null
+    private var resumed = false
+    private var openingRoom = false
+    private var switching = false
+    private var unregisterBack: (() -> Unit)? = null
+    private val pendingLobby = ConcurrentLinkedQueue<String>()
+    private val pendingBack = AtomicBoolean(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        super.onCreate(savedInstanceState)
         current = WeakReference(this)
+        super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
+        if (Build.VERSION.SDK_INT >= 33) installBackCallback()
+        // Leave the engine surface attached and drawing under one opaque native
+        // view. This also consumes taps between launcher, lobby and first deal.
+        cover = FrameLayout(this).apply {
+            isClickable = true
+            setBackgroundResource(R.color.rongxia_blue)
+        }
+        val size = resources.getDimensionPixelSize(R.dimen.rongxia_logo_size)
+        cover.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+        cover.addView(TextView(this).apply {
+            setText(R.string.app_name)
+            textSize = 26f
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            letterSpacing = .09f
+            setShadowLayer(3f, 0f, 2f, 0x55224069)
+            gravity = Gravity.CENTER
+            // Top padding moves the text below the logo without moving its center.
+            setPadding(0, size + (60 * resources.displayMetrics.density).roundToInt(), 0, 0)
+        }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        addContentView(cover, FrameLayout.LayoutParams(-1, -1))
         sounds = runCatching { TableSounds(applicationContext) }.getOrNull()
         Log.i("Rongxia", "Kotlin activity ready")
     }
 
     override fun onResume() {
         super.onResume()
+        resumed = true
+        openingRoom = false
+        if (cover.visibility == View.VISIBLE) {
+            lobby?.refresh()
+            applySettings()
+        }
         sounds?.resume()
     }
 
     override fun onPause() {
+        resumed = false
         sounds?.pause()
         super.onPause()
     }
 
     override fun onDestroy() {
         if (current.get() === this) current.clear()
+        unregisterBack?.invoke()
+        unregisterBack = null
+        cover.removeAllViews()
+        lobby = null
         sounds?.release()
         sounds = null
         super.onDestroy()
     }
 
+    private fun displayLobby() {
+        pendingBack.set(false)
+        switching = false
+        sounds?.play("stop")
+        val view = lobby ?: LobbyView(this, ::chooseMode, { launchRoom(true) }).also {
+            lobby = it
+            cover.removeAllViews()
+            cover.addView(it, FrameLayout.LayoutParams(-1, -1))
+        }
+        cover.visibility = View.VISIBLE
+        view.refresh()
+        applySettings()
+        Log.i("Rongxia", "Native lobby ready")
+    }
+
+    private fun applySettings() {
+        val value = settings ?: return
+        lobby?.settings(value.voiceOn, value.soundOn, value.motionOn, value.allowed)
+    }
+
+    private fun chooseMode(mode: String) {
+        if (!resumed || switching || openingRoom || cover.visibility != View.VISIBLE) return
+        // Keep each toggle, including two quick taps on the same setting. The
+        // game owns persistence and sends its resulting values back to the UI.
+        if (mode in settingsCommands) {
+            pendingLobby.add(mode)
+            return
+        }
+        if (mode !in modes) return
+        switching = true
+        pendingLobby.add(mode)
+        Log.i("Rongxia", "Lobby mode $mode")
+    }
+
+    private fun launchRoom(fromLobby: Boolean) {
+        if (!resumed || switching || openingRoom) return
+        // Don't pause the game thread ahead of queued preference changes.
+        if (fromLobby && pendingLobby.isNotEmpty()) {
+            switching = true
+            pendingLobby.add(FRIENDS)
+            return
+        }
+        pendingBack.set(false)
+        openingRoom = true
+        startActivity(Intent(this, RoomActivity::class.java).putExtra(RoomActivity.FROM_LOBBY, fromLobby))
+    }
+
+    private fun handleBack() {
+        if (!resumed || switching || openingRoom) return
+        if (cover.visibility == View.VISIBLE) moveTaskToBack(true)
+        else pendingBack.set(true)
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() = handleBack()
+
+    @TargetApi(33)
+    private fun installBackCallback() {
+        val callback = OnBackInvokedCallback { handleBack() }
+        val dispatcher = onBackInvokedDispatcher
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        unregisterBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
+    }
+
+    // Older GameActivity versions dispatch hardware Back to native code before
+    // onBackPressed. Intercept the completed key gesture once, at the boundary.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) handleBack()
+        return true
+    }
+
     companion object {
         @Volatile private var current = WeakReference<RongxiaActivity>(null)
+        private const val FRIENDS = "friends"
+        private val modes = setOf("classic", "practice", "endgame", "free")
+        private val settingsCommands = setOf("voice", "sound", "motion")
+
+        private fun withActivity(run: (RongxiaActivity) -> Unit) {
+            val activity = current.get() ?: return
+            activity.runOnUiThread {
+                if (current.get() === activity && !activity.isFinishing && !activity.isDestroyed) run(activity)
+            }
+        }
+
+        @JvmStatic fun tableReady() = withActivity {
+            if (it.lobby == null) it.displayLobby()
+        }
+
+        @JvmStatic fun pollLobby(): String {
+            val owner = current.get() ?: return ""
+            val command = owner.pendingLobby.poll() ?: return ""
+            if (command != FRIENDS) return command
+            withActivity {
+                if (it === owner) {
+                    it.switching = false
+                    it.launchRoom(true)
+                }
+            }
+            return ""
+        }
+
+        @JvmStatic fun lobbySettings(voiceOn: Boolean, soundOn: Boolean, motionOn: Boolean, allowed: Boolean) =
+            withActivity {
+                it.settings = LobbySettings(voiceOn, soundOn, motionOn, allowed)
+                it.applySettings()
+            }
+
+        @JvmStatic fun pollBack(): Boolean = current.get()?.pendingBack?.getAndSet(false) == true
+
+        @JvmStatic fun showLobby() = withActivity { it.displayLobby() }
+
+        @JvmStatic fun hideLobby() = withActivity {
+            it.switching = false
+            it.cover.visibility = View.GONE
+            Log.i("Rongxia", "Native lobby hidden")
+        }
+
+        // Keep the cover until the engine acknowledges the first live frame.
+        // A process restored directly into RoomActivity may not have an engine
+        // activity yet, so enqueue the snapshot even if current is unavailable.
+        internal fun enterRoomGame(table: WaitingRoom) {
+            current.get()?.let {
+                it.switching = true
+                it.pendingBack.set(false)
+            }
+            LiveBridge.enter(table)
+        }
 
         @JvmStatic fun sound(name: String) {
             val activity = current.get() ?: return
             activity.runOnUiThread {
-                if (name.startsWith("stop") || activity.hasWindowFocus()) activity.sounds?.play(name)
+                if (name.startsWith("stop") || (activity.hasWindowFocus() &&
+                    (activity.cover.visibility != View.VISIBLE || activity.switching))) activity.sounds?.play(name)
             }
         }
 
@@ -53,13 +243,8 @@ class RongxiaActivity : AppActivity() {
                 Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
         }
 
-        @JvmStatic fun openRoom() {
-            val activity = current.get() ?: return
-            activity.runOnUiThread {
-                if (!activity.isDestroyed && activity.hasWindowFocus()) {
-                    activity.startActivity(Intent(activity, RoomActivity::class.java))
-                }
-            }
+        @JvmStatic fun openRoom() = withActivity {
+            it.launchRoom(it.cover.visibility == View.VISIBLE)
         }
 
         // Called on the Cocos game thread. Respect the user's system haptics setting.

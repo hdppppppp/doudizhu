@@ -31,6 +31,10 @@ import kotlin.math.roundToInt
 
 // A native, landscape waiting room. The Cocos activity stays below it on the back stack.
 class RoomActivity : Activity() {
+    companion object {
+        internal const val FROM_LOBBY = "com.cocos.game.from_lobby"
+    }
+
     private val main = Handler(Looper.getMainLooper())
     private lateinit var page: LinearLayout
     private lateinit var note: TextView
@@ -100,7 +104,7 @@ class RoomActivity : Activity() {
     private fun enterGame(): Boolean {
         val table = room ?: return false
         if (!active || isFinishing || table.mine == null || table.game == null) return false
-        LiveBridge.enter(table)
+        RongxiaActivity.enterRoomGame(table)
         finish()
         return true
     }
@@ -162,7 +166,8 @@ class RoomActivity : Activity() {
         val table = room
         val user = RoomApi.username
         row(48, 0).apply {
-            cell(button("‹  回牌桌") { finish() })
+            val back = if (intent.getBooleanExtra(FROM_LOBBY, false)) "‹  回大厅" else "‹  回牌桌"
+            cell(button(back) { finish() })
             val title = if (table == null) "好友房" else "房号   " + table.code
             cell(caption(title, 23, cream, true), 2.4f)
             if (table == null && !recovering && user == null) {

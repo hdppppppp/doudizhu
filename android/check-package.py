@@ -21,7 +21,7 @@ def audio_paths(apk):
 with zipfile.ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None, "corrupt APK"
     classes = [entry for entry in apk.namelist() if entry.endswith(".dex")]
-    for name in ["RongxiaActivity", "RoomActivity", "RoomApi", "LiveBridge", "SessionStore",
+    for name in ["RongxiaActivity", "LobbyView", "RoomActivity", "RoomApi", "LiveBridge", "SessionStore",
                  "TableSounds", "AudioBankKt"]:
         marker = ("com/cocos/game/" + name + ";").encode()
         assert any(marker in apk.read(path) for path in classes), name
@@ -33,6 +33,13 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     scripts = [p for p in apk.namelist() if p.startswith("assets/") and p.endswith(".js")]
     assert any(b"openRoom" in apk.read(p) and b"confirmPlay" in apk.read(p) for p in scripts)
     assert any(b"LiveBridge" in apk.read(p) for p in scripts)
+    for method in [b"tableReady", b"pollLobby", b"hideLobby", b"showLobby", b"lobbySettings", b"pollBack"]:
+        assert any(method in apk.read(p) for p in scripts), method
+        assert any(method in apk.read(p) for p in classes), method
+    illustrations = [p for p in apk.namelist() if p.startswith("res/") and p.endswith(".webp")]
+    for mode in ("classic", "friends", "practice", "free", "endgame", "sky", "brand"):
+        asset = Path(f"client/android/res/drawable-nodpi/lobby_{mode}.webp").read_bytes()
+        assert any(apk.read(p) == asset for p in illustrations), f"Missing lobby art for {mode}"
     effects = sorted(Path("client/android/sfx").glob("rx_*.wav"))
     voices = sorted(Path("client/android/voice").glob("vo_*.wav"))
     lines = json.loads(Path("client/android/voice/lines.json").read_text(encoding="utf8"))

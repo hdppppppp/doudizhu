@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="rongxia_blue">#488ED7</color>
+    <dimen name="rongxia_logo_size">112dp</dimen>
+    <style name="RongxiaLaunchBase" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@color/rongxia_blue</item>
+        <item name="android:statusBarColor">@color/rongxia_blue</item>
+        <item name="android:navigationBarColor">@color/rongxia_blue</item>
+    </style>
+    <style name="RongxiaLaunch" parent="@style/RongxiaLaunchBase"/>
+</resources>

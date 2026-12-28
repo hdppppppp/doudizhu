@@ -21,6 +21,7 @@ export class LiveHud {
     private turn: Label;
     private timer: Label;
     private role: Label;
+    private back: Label;
     private leave: Label;
     private summary: Label;
     private status: Label;
@@ -30,6 +31,7 @@ export class LiveHud {
     private kitty: Node;
     private kittyKey = '';
     private draw: Draw;
+    private classic = false;
     private leaveUntil = 0;
     private lastSecond = -1;
 
@@ -43,12 +45,12 @@ export class LiveHud {
         draw.box(693, 50, 316, 54, 24, '#123633', '#88B79D');
         this.turn = draw.text('', 665, 49, 22, cream);
         this.timer = draw.text('', 808, 49, 25, gold);
-        draw.button(952, 51, 140, '暂离', '#123633', '#D5B47C', cream, () => run('temp'));
+        this.back = draw.button(952, 51, 140, '暂离', '#123633', '#D5B47C', cream, () => run('temp'));
         this.leave = draw.button(1133, 51, 166, '离开房间', '#123633', '#D5B47C', cream, () => {
             if (Date.now() < this.leaveUntil) run('leave');
             else {
                 this.leaveUntil = Date.now() + 3500;
-                this.leave.string = '确认离开';
+                this.leave.string = this.classic ? '确认重开' : '确认离开';
             }
         });
         this.kitty = draw.box(640, 166, 422, 62, 11, '#103E37', '#ECB669');
@@ -70,12 +72,19 @@ export class LiveHud {
 
     private bidding = false;
 
-    show(table: TableView) {
+    show(table: TableView, classic: boolean) {
         const g = table.game, bidding = g.phase === 'bid', settled = g.phase === 'settled';
         const mine = g.turn === table.mySeat;
         this.root.active = true;
         this.bidding = bidding;
-        this.room.string = '好友房  ·  ' + table.code;
+        if (this.classic !== classic || settled) {
+            this.classic = classic;
+            this.cancelLeave();
+        }
+        this.room.string = classic ? '经典斗地主' : '好友房  ·  ' + table.code;
+        this.back.string = classic ? '‹ 大厅' : '暂离';
+        this.leave.node.parent!.active = !classic || !settled;
+        this.next.string = classic ? '再来一局' : '返回好友房';
         this.score.string = bidding ? '最高叫分  ' + g.highBid : '底分 ' + g.highBid + '  ·  ' + g.multiplier + ' 倍';
         this.turn.string = settled ? (g.scores[table.mySeat] > 0 ? '本局胜利' : '本局失利') :
             mine ? bidding ? '请叫分' : '请出牌' : player(table, g.turn) + '  思考中';
@@ -112,6 +121,6 @@ export class LiveHud {
 
     cancelLeave() {
         this.leaveUntil = 0;
-        this.leave.string = '离开房间';
+        this.leave.string = this.classic ? '重新开局' : '离开房间';
     }
 }

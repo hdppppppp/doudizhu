@@ -1,4 +1,4 @@
-import { appendFileSync, copyFileSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, cpSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { installAudio } from './audio.mjs';
@@ -110,11 +110,14 @@ if (api) {
   replace(join(app, 'src/com/cocos/game/ServerConfig.kt'),
     'const val API_BASE = "http://127.0.0.1:8080/v1/"', 'const val API_BASE = ' + JSON.stringify(api));
 }
+cpSync('client/android/res', join(app, 'res'), { recursive: true });
 mkdirSync(join(app, 'res/xml'), { recursive: true });
 copyFileSync('client/android/network_security_config.xml', join(app, 'res/xml/network_security_config.xml'));
 installAudio(app);
 const manifest = join(app, 'AndroidManifest.xml');
 replace(manifest, 'com.cocos.game.AppActivity', 'com.cocos.game.RongxiaActivity');
+replace(manifest, 'android:theme="@android:style/Theme.NoTitleBar.Fullscreen"',
+  'android:theme="@style/RongxiaLaunch"');
 replace(manifest, 'android:usesCleartextTraffic="true"',
   'android:usesCleartextTraffic="false" android:networkSecurityConfig="@xml/network_security_config"');
 replace(manifest, '</application>', `    <activity android:name="com.cocos.game.RoomActivity"

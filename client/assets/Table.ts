@@ -1,5 +1,5 @@
 import {
-    _decorator, Color, Component, EventTouch, Game, game, Graphics, input, Input, Label,
+    _decorator, Color, Component, director, DirectorEvent, EventTouch, Game, game, Graphics, input, Input, Label,
     native, Node, Sprite, SpriteFrame, sys, UITransform, UIOpacity, Vec3,
 } from 'cc';
 import { cardAt, cards, cardWidth, check, drag, exercises, gap, handStart } from './Hand';
@@ -8,6 +8,7 @@ import type { Combo } from './Practice';
 import { alertTime, animation, CountAlert, CuePlayer, dealSounds, playSounds } from './Effects';
 import type { Animation, Sound } from './Effects';
 import { PlayFlare } from './Flare';
+import { Classic } from './Classic';
 import { LiveSession, liveError, liveTip, player } from './Live';
 import type { Play, Reply, TableView, LiveEvent } from './Live';
 import { LiveHud } from './LiveHud';
@@ -41,10 +42,14 @@ export class Table extends Component {
     @property(SpriteFrame) terrace: SpriteFrame | null = null;
     @property(SpriteFrame) flareAtlas: SpriteFrame | null = null;
     @property(SpriteFrame) burstAtlas: SpriteFrame | null = null;
+    private stage!: Node;
     private board!: Node;
     private practice!: Node;
     private hud!: LiveHud;
     private live = new LiveSession();
+    private classic?: Classic;
+    private paused = false;
+    private backPending = false;
     private pollIn = 0;
     private leftName!: Label;
     private rightName!: Label;
@@ -63,6 +68,8 @@ export class Table extends Component {
     private low = new CountAlert(cards.length);
     private muted = false;
     private voiceOn = true;
+    private systemAnimations = true;
+    private motionCheck = 0;
     private busy = false;
     private fx = new CuePlayer(name => this.sound(name));
     private previous!: Label;
@@ -90,16 +97,18 @@ export class Table extends Component {
     private flare!: PlayFlare;
 
     start() {
-        this.board = this.layer(this.node, 'Board', 0, 0, 1280, 720);
-        const bg = this.layer(this.board, 'Terrace', 0, 0, 1760, 720);
+        this.stage = this.layer(this.node, 'Stage', 0, 0, 1280, 720);
+        const bg = this.layer(this.stage, 'Terrace', 0, 0, 1760, 720);
         const sprite = bg.addComponent(Sprite);
         sprite.sizeMode = Sprite.SizeMode.CUSTOM;
         sprite.spriteFrame = this.terrace;
         this.resize();
         this.node.on(Node.EventType.SIZE_CHANGED, this.resize, this);
 
+        this.board = this.layer(this.stage, 'Board', 0, 0, 1280, 720);
+        this.board.active = false;
         this.practice = this.layer(this.board, 'Practice', 0, 0, 1280, 720);
-        this.text(this.practice, '榕下牌局', 124, 48, 38, cream);
+        this.button(124, 51, 154, '‹ 大厅', '#123633', '#D5B47C', cream, () => this.returnToLobby());
         this.badge(270, 49, 70, 36, '#AA372A', '#EFA55F', '练习', 20, cream);
         this.shortcut = this.button(398, 51, 146, '练残局', '#123633', '#D5B47C', cream, () => {
             this.round = this.round === finish ? free : this.round === free ? 0 : finish;
@@ -169,18 +178,24 @@ export class Table extends Component {
         this.syncMotion();
         game.on(Game.EVENT_SHOW, this.resumeTable, this);
         game.on(Game.EVENT_HIDE, this.pauseTable, this);
-        this.reset(true);
         input.on(Input.EventType.TOUCH_START, this.down, this);
         input.on(Input.EventType.TOUCH_MOVE, this.move, this);
         input.on(Input.EventType.TOUCH_END, this.up, this);
         input.on(Input.EventType.TOUCH_CANCEL, this.cancel, this);
-        console.log('[Rongxia] ready 20');
+        if (!isAndroid()) this.startPractice('practice');
+        director.once(DirectorEvent.AFTER_DRAW, this.ready, this);
     }
 
     update(dt: number) {
+        if (this.paused) return;
         this.fx.tick(dt);
         this.clock.tick(dt);
         if (isAndroid()) this.syncRoom(dt);
+        if (this.classic) {
+            const table = this.classic.tick(Math.min(dt, .25));
+            if (table) this.present(table, this.classic.now);
+            this.hud.tick(this.live.seconds(this.classic.now));
+        }
         if (this.replayIn > 0) {
             this.replayIn -= dt;
             if (this.replayIn <= 0) this.play(true);
@@ -188,6 +203,8 @@ export class Table extends Component {
     }
 
     onDestroy() {
+        director.off(DirectorEvent.AFTER_DRAW, this.ready, this);
+        director.off(DirectorEvent.AFTER_DRAW, this.hideLobby, this);
         this.clock.clear();
         this.flare?.destroy();
         this.fx.clear();
@@ -212,6 +229,7 @@ export class Table extends Component {
         sys.localStorage.setItem(voiceKey, this.voiceOn ? '0' : '1');
         this.voiceAction.string = this.voiceOn ? '配音 · 开' : '配音 · 关';
         if (!this.voiceOn) this.fx.mute(true);
+        this.publishSettings();
         console.log('[Rongxia] voice ' + this.voiceOn);
     }
 
@@ -220,11 +238,13 @@ export class Table extends Component {
         sys.localStorage.setItem(silentKey, this.muted ? '1' : '0');
         this.soundAction.string = this.muted ? '音效 · 关' : '音效 · 开';
         if (this.muted) this.fx.mute(false);
-        else this.sound('pick');
+        else if (this.board.active) this.sound('pick');
+        this.publishSettings();
         console.log('[Rongxia] sound ' + !this.muted);
     }
 
     private pauseTable() {
+        this.paused = true;
         this.fx.clear();
         this.hud.cancelLeave();
         this.replayIn = 0;
@@ -236,22 +256,32 @@ export class Table extends Component {
     }
 
     private resumeTable() {
+        this.paused = false;
         this.syncMotion();
-        if (!this.live.resume()) return;
         this.pollIn = 0;
+        if (this.classic || !this.live.resume()) return;
         this.message.string = '正在同步牌桌…';
         this.message.color = tint('#FFD39C');
     }
 
-    private syncMotion() {
+    private publishSettings() {
+        if (isAndroid()) native.reflection.callStaticMethod(activity, 'lobbySettings', '(ZZZZ)V',
+            this.voiceOn, !this.muted, !this.clock.reduced, this.systemAnimations);
+    }
+
+    private syncMotion(checkOnly = false) {
+        this.motionCheck = Date.now() + 1500;
         const allowed = !isAndroid() || native.reflection.callStaticMethod(activity, 'animationsEnabled', '()Z');
+        if (checkOnly && this.systemAnimations === allowed) return;
+        this.systemAnimations = allowed;
         this.clock.reduced = !allowed || sys.localStorage.getItem(motionKey) === '1';
         if (this.clock.reduced) this.clock.finish();
         this.motionAction.string = !allowed ? '系统已关动效' : this.clock.reduced ? '动效 · 关' : '动效 · 开';
+        this.publishSettings();
     }
 
     private toggleMotion() {
-        sys.localStorage.setItem(motionKey, this.clock.reduced ? '0' : '1');
+        if (this.systemAnimations) sys.localStorage.setItem(motionKey, this.clock.reduced ? '0' : '1');
         this.syncMotion();
         console.log('[Rongxia] animations ' + !this.clock.reduced);
     }
@@ -259,7 +289,7 @@ export class Table extends Component {
     private resize() {
         const view = this.node.getComponent(UITransform)!;
         const scale = Math.min(view.width / 1280, view.height / 720);
-        if (scale > 0) this.board.setScale(scale, scale, 1);
+        if (scale > 0) this.stage.setScale(scale, scale, 1);
     }
 
     // All game coordinates below use a 1280 x 720 board, with origin at the top left.
@@ -617,6 +647,41 @@ export class Table extends Component {
         return { poses, sourceX };
     }
 
+    private ready() {
+        if (isAndroid()) native.reflection.callStaticMethod(activity, 'tableReady', '()V');
+        this.publishSettings();
+        console.log('[Rongxia] ready 20');
+    }
+
+    private revealTable() {
+        this.board.active = true;
+        if (isAndroid()) director.once(DirectorEvent.AFTER_DRAW, this.hideLobby, this);
+    }
+
+    private hideLobby() {
+        if (this.board.active) native.reflection.callStaticMethod(activity, 'hideLobby', '()V');
+    }
+
+    private startPractice(mode: string) {
+        this.round = mode === 'endgame' ? finish : mode === 'free' ? free : 0;
+        this.hud.root.active = false;
+        this.controls.node.active = this.practice.active = true;
+        this.leftName.string = '阿橘';
+        this.rightName.string = '白团';
+        this.leftName.color = this.rightName.color = tint(cream);
+        this.opponentCount.color = this.otherCount.color = tint('#C6EAD1');
+        this.reset(true);
+        this.revealTable();
+    }
+
+    private startClassic() {
+        this.live = new LiveSession();
+        this.hud.cancelLeave();
+        this.classic = new Classic();
+        this.present(this.classic.table(), this.classic.now);
+        if (!this.board.active) this.revealTable();
+    }
+
     private sendLive(action: string, payload: string) {
         native.reflection.callStaticMethod(bridge, 'send', '(Ljava/lang/String;Ljava/lang/String;)V', action, payload);
     }
@@ -625,10 +690,25 @@ export class Table extends Component {
         this.pollIn -= dt;
         if (this.pollIn > 0) return;
         const now = Date.now();
-        this.pollIn = this.live.table ? .06 : .3;
-        const reply = native.reflection.callStaticMethod(bridge, 'poll', '()Ljava/lang/String;');
-        if (reply) this.receive(JSON.parse(reply), now);
-        if (!this.live.table) return;
+        if (now >= this.motionCheck) this.syncMotion(true);
+        this.pollIn = this.live.table && !this.classic ? .06 : .08;
+        if (!this.classic) {
+            const reply = native.reflection.callStaticMethod(bridge, 'poll', '()Ljava/lang/String;');
+            if (reply) this.receive(JSON.parse(reply), now);
+        }
+        if (!this.board.active) {
+            const mode = native.reflection.callStaticMethod(activity, 'pollLobby', '()Ljava/lang/String;');
+            if (mode === 'classic') this.startClassic();
+            else if (mode === 'practice' || mode === 'endgame' || mode === 'free') this.startPractice(mode);
+            else if (mode === 'voice') this.toggleVoice();
+            else if (mode === 'sound') this.toggleSound();
+            else if (mode === 'motion') this.toggleMotion();
+            return;
+        }
+        if (native.reflection.callStaticMethod(activity, 'pollBack', '()Z')) this.backPending = true;
+        // Let a queued bid/play/leave finish before detaching the live bridge.
+        if (this.backPending && this.live.canInteract(true)) return this.returnToLobby();
+        if (!this.live.table || this.classic) return;
         this.hud.tick(this.live.seconds(now));
         if (this.live.shouldRefresh(now)) {
             this.live.refreshing = true;
@@ -638,10 +718,11 @@ export class Table extends Component {
 
     private receive(reply: Reply, now: number) {
         if (reply.action === 'enter') this.live = new LiveSession();
+        else if (!this.live.table) return;
         const outcome = this.live.finishRequest(reply, now);
         if (outcome === 'ignore') return;
         if (outcome === 'done') {
-            this.returnToPractice(reply.action !== 'leave');
+            this.returnToLobby(reply.action !== 'leave');
             return;
         }
         if (reply.error) {
@@ -652,7 +733,11 @@ export class Table extends Component {
             return;
         }
         if (!reply.table) return;
-        const table = reply.table;
+        this.present(reply.table, now);
+        if (reply.action === 'enter') this.revealTable();
+    }
+
+    private present(table: TableView, now: number) {
         const change = this.live.accept(table, now);
         if (!change) return;
         if (change.recovered) {
@@ -663,31 +748,41 @@ export class Table extends Component {
         const g = table.game;
         const first = change.deal || (change.previous?.phase === 'bid' && g.phase !== 'bid');
         this.renderGame(table, first, change.event ?? null);
-        console.log('[Rongxia] live ' + g.phase + ' v' + g.version +
+        this.hud.tick(this.live.seconds(now));
+        console.log('[Rongxia] ' + (this.classic ? 'classic ' : 'live ') + g.phase + ' v' + g.version +
             (g.turn === table.mySeat ? ' mine' : ' wait') + ' hint ' + g.hint.length +
             ' hand ' + g.hand.length + ' x' + g.multiplier);
     }
 
-    private returnToPractice(openLobby: boolean) {
-        native.reflection.callStaticMethod(bridge, 'detach', '()V');
+    private returnToLobby(openRoom = false) {
+        if (!isAndroid()) return this.startPractice('practice');
+        if (this.live.table && !this.classic) native.reflection.callStaticMethod(bridge, 'detach', '()V');
+        this.classic = undefined;
         this.live = new LiveSession();
+        this.board.active = false;
+        this.backPending = false;
+        this.replayIn = 0;
+        this.fx.clear();
+        this.clock.clear();
+        this.flare.clear();
         this.hud.cancelLeave();
-        this.hud.root.active = false;
-        this.controls.node.active = this.practice.active = true;
-        this.leftName.string = '阿橘';
-        this.rightName.string = '白团';
-        this.leftName.color = this.rightName.color = tint(cream);
-        this.opponentCount.color = this.otherCount.color = tint('#C6EAD1');
+        // Leaving mid-animation must not carry a pulsing practice caption
+        // into the next game. Finish no pending plays behind the lobby.
+        this.previous.node.setScale(1, 1, 1);
+        this.count.node.setScale(1, 1, 1);
+        this.buttons.forEach(button => button.node.setScale(1, 1, 1));
         this.pending = this.stroke = undefined;
-        this.reset(true);
-        console.log('[Rongxia] practice resumed');
-        if (openLobby) native.reflection.callStaticMethod(activity, 'openRoom', '()V');
+        native.reflection.callStaticMethod(activity, 'showLobby', '()V');
+        this.publishSettings();
+        console.log('[Rongxia] lobby resumed');
+        if (openRoom) native.reflection.callStaticMethod(activity, 'openRoom', '()V');
     }
 
     private choose(action: Control, bid?: number) {
         const table = this.live.table;
         if (!table || !this.live.canInteract(action === 'temp')) return;
-        if (action === 'temp') return this.returnToPractice(false);
+        if (action === 'temp') return this.returnToLobby();
+        if (this.classic && (action === 'leave' || action === 'next')) return this.startClassic();
         if (action === 'reset') return this.select(new Set(), this.tip());
         if (action === 'hint') {
             const ids = table.game.hint.map(card => this.deck.indexOf(card));
@@ -697,6 +792,11 @@ export class Table extends Component {
         const cards = this.deck.filter((_, i) => this.selected.has(i));
         if (action === 'play' && !cards.length) return this.reject('请先选牌，也可以点提示');
         const data = action === 'play' ? { cards } : action === 'bid' ? { bid } : {};
+        if (this.classic && action !== 'leave' && action !== 'next') {
+            const result = this.classic.move(action, data);
+            if (typeof result === 'string') return this.reject(liveError(result));
+            return this.present(result, this.classic.now);
+        }
         const payload = this.live.command(action, data);
         if (!payload) return;
         this.sendLive(action, payload);
@@ -707,7 +807,7 @@ export class Table extends Component {
         this.clock.finish();
         this.practice.active = this.controls.node.active = false;
         this.leads.forEach(lead => lead.active = false);
-        this.hud.show(table);
+        this.hud.show(table, !!this.classic);
         this.replayIn = 0;
         this.busy = false;
         this.won = g.phase === 'settled';
@@ -715,7 +815,9 @@ export class Table extends Component {
         this.message.node.setPosition(0, -20, 0);
         this.message.string = liveTip(table);
         this.message.color = tint(this.won ? gold : cream);
-        this.guide.string = this.won ? '本局已结算，回房后可再开一局' : '暂离会保留座位，超时由系统代出';
+        this.guide.string = this.classic ?
+            this.won ? '本局已结算，可以再来一局' : '单机对局，超时由系统代出' :
+            this.won ? '本局已结算，回房后可再开一局' : '暂离会保留座位，超时由系统代出';
         const other = (seat: number, name: Label, status: Label) => {
             const landlord = g.landlord === seat;
             const role = g.phase === 'bid' ? g.bids[seat] === null ? '待叫分' :
@@ -842,7 +944,7 @@ export class Table extends Component {
     }
 
     private down(e: EventTouch) {
-        if (this.stroke || this.pending || this.replayIn > 0) return;
+        if (!this.board.active || this.stroke || this.pending || this.replayIn > 0) return;
         const { x, y } = this.point(e);
         const button = this.hit(x, y);
         if (button) {
