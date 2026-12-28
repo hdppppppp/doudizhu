@@ -42,6 +42,7 @@ class RongxiaActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         current = WeakReference(this)
         super.onCreate(savedInstanceState)
+        window.drawGameToEdges()
         if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
         if (Build.VERSION.SDK_INT >= 33) installBackCallback()
         // Leave the engine surface attached and drawing under one opaque native
@@ -143,7 +144,9 @@ class RongxiaActivity : AppActivity() {
         }
         pendingBack.set(false)
         openingRoom = true
-        startActivity(Intent(this, RoomActivity::class.java).putExtra(RoomActivity.FROM_LOBBY, fromLobby))
+        startActivity(Intent(this, RoomActivity::class.java)
+            .putExtra(RoomActivity.FROM_LOBBY, fromLobby)
+            .putExtra(RoomActivity.MOTION, settings?.motionOn ?: true))
     }
 
     private fun handleBack() {

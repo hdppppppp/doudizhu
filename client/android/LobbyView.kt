@@ -24,7 +24,7 @@ import io.github.hdppppppp.doudizhu.R
 import kotlin.math.roundToInt
 
 // Native controls remain accessible while Cocos owns the table underneath.
-// Scale the artwork as a unit. Only the background extends under display cutouts.
+// The sky and bands are full bleed. Keep the controls in a centered safe area.
 internal class LobbyView(
     context: Context,
     private val onMode: (String) -> Unit,
@@ -45,6 +45,9 @@ internal class LobbyView(
     private val accountAction: TextView
     private var animated = false
     private var help: AlertDialog? = null
+    private var sideInset = 0
+    private var topInset = 0
+    private var bottomInset = 0
 
     init {
         isClickable = true
@@ -54,8 +57,17 @@ internal class LobbyView(
         setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= 28) {
                 val cut = insets.displayCutout
-                setPadding(cut?.safeInsetLeft ?: 0, cut?.safeInsetTop ?: 0,
-                    cut?.safeInsetRight ?: 0, cut?.safeInsetBottom ?: 0)
+                // Padding here would also clip the sky and expose the blue
+                // launch cover. A one-sided notch must not shift the logo.
+                val side = maxOf(cut?.safeInsetLeft ?: 0, cut?.safeInsetRight ?: 0)
+                val top = cut?.safeInsetTop ?: 0
+                val bottom = cut?.safeInsetBottom ?: 0
+                if (sideInset != side || topInset != top || bottomInset != bottom) {
+                    sideInset = side
+                    topInset = top
+                    bottomInset = bottom
+                    requestLayout()
+                }
             }
             insets
         }
@@ -218,22 +230,22 @@ internal class LobbyView(
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         val width = MeasureSpec.getSize(widthMeasureSpec)
         val height = MeasureSpec.getSize(heightMeasureSpec)
-        val safeWidth = width - paddingLeft - paddingRight
-        val safeHeight = height - paddingTop - paddingBottom
+        val safeWidth = width - 2 * sideInset
+        val safeHeight = height - topInset - bottomInset
         val scale = minOf(safeWidth / 1280f, safeHeight / 720f).coerceAtLeast(.01f)
-        val left = ((safeWidth - scale * 1280) / 2).roundToInt()
-        val top = ((safeHeight - scale * 720) / 2).roundToInt()
+        val left = ((width - scale * 1280) / 2).roundToInt()
+        val top = topInset + ((safeHeight - scale * 720) / 2).roundToInt()
         arrange.forEach { it(scale, left, top) }
         fun band(view: View, y: Int, h: Int) {
             val params = view.layoutParams as LayoutParams
-            params.leftMargin = -paddingLeft
-            params.topMargin = y - paddingTop
+            params.leftMargin = 0
+            params.topMargin = y
             params.width = width
             params.height = h
         }
         band(sky, 0, height)
-        band(header, 0, paddingTop + top + (94 * scale).roundToInt())
-        val edge = paddingTop + top + (620 * scale).roundToInt()
+        band(header, 0, top + (94 * scale).roundToInt())
+        val edge = top + (620 * scale).roundToInt()
         band(footer, edge, height - edge)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
