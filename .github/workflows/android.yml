@@ -17,6 +17,7 @@ permissions:
 
 env:
   NODE_OPTIONS: --max-old-space-size=8192
+  NODE_VERSION: 22.17.0
   COCOS_SKIP_POSTINSTALL_PREPARE: 'true'
   SDK_KEY: cocos-4.0.0-beta.4-cli-0.2.0-beta.4-node22-win-v1
   NDK: 27.3.13750724
@@ -38,7 +39,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.sdk.outputs.cache-hit != 'true'
         with:
-          node-version: 22.17.0
+          node-version: ${{ env.NODE_VERSION }}
       - name: Fetch Cocos CLI
         if: steps.sdk.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -83,13 +84,13 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22.17.0
+          node-version: ${{ env.NODE_VERSION }}
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           java-version: 17
           distribution: temurin
-      # Cache the unmodified export. All app code, art, voices, the public API
-      # URL and version are applied from this checkout *after* restoration.
+      # Game scripts and scene art are in the export. Kotlin, Android art,
+      # audio, version and API configuration are always applied afterwards.
       - name: Restore exact Cocos project export
         id: exported
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -100,7 +101,7 @@ jobs:
             cli/packages/engine/LICENSE
             cli/packages/engine/licenses
             cli/packages/engine/native/cocos/platform/android
-          key: export-v1-${{ env.SDK_KEY }}-ndk${{ env.NDK }}-${{ env.ANDROID_VARIANT }}-${{ matrix.abi }}-${{ hashFiles('client/android.json', 'client/assets/**', 'backend/src/game/**', 'ci/project.mjs', 'ci/local-game.mjs') }}
+          key: export-v2-${{ env.SDK_KEY }}-node${{ env.NODE_VERSION }}-ndk${{ env.NDK }}-${{ env.ANDROID_VARIANT }}-${{ matrix.abi }}-${{ hashFiles('client/android.json', 'client/assets/**', 'backend/src/game/**', 'ci/project.mjs', 'ci/local-game.mjs') }}
       - name: Restore Cocos SDK
         id: sdk
         if: steps.exported.outputs.cache-hit != 'true'
@@ -190,17 +191,16 @@ jobs:
         if: steps.exported.outputs.cache-hit == 'true' && steps.native.outputs.cache-hit != 'true'
         working-directory: cli
         run: node ../ci/restore-links.mjs
-      - name: Restore Gradle wrapper, dependencies and task cache
+      - name: Restore Gradle wrapper and dependencies
         id: gradle
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: &gradle-paths |
             ~/.gradle/wrapper/dists
             ~/.gradle/caches/modules-2
-            ~/.gradle/caches/build-cache-*
-          key: gradle-win-jdk17-${{ env.SDK_KEY }}-${{ hashFiles('ci/android.mjs', 'table/build/android/proj/build.gradle', 'table/build/android/proj/gradle/wrapper/gradle-wrapper.properties', 'table/native/engine/android/app/build.gradle') }}
+          key: gradle-deps-v2-win-jdk17-${{ env.SDK_KEY }}-${{ hashFiles('table/build/android/proj/build.gradle', 'table/build/android/proj/gradle/wrapper/gradle-wrapper.properties', 'table/native/engine/android/app/build.gradle', 'cli/packages/engine/native/cocos/platform/android/**/*.gradle') }}
           restore-keys: |
-            gradle-win-jdk17-${{ env.SDK_KEY }}-
+            gradle-deps-v2-win-jdk17-${{ env.SDK_KEY }}-
       - name: Verify and use prebuilt library instead of compiling C++
         if: steps.native.outputs.cache-hit == 'true'
         run: python ci/native-cache.py reuse
@@ -213,6 +213,17 @@ jobs:
             ~/.gradle/caches/8.*/groovy-dsl
             ~/.gradle/caches/jars-9
           key: transforms-v1-${{ steps.gradle.outputs.cache-primary-key }}
+      # Cache Gradle's content-addressed task outputs separately from the large
+      # wrapper and modules archive. The generated sources include AudioBank
+      # and ServerConfig. Gradle verifies task inputs for both architectures.
+      - name: Restore Android task outputs
+        id: tasks
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-*
+          key: tasks-v1-${{ steps.gradle.outputs.cache-primary-key }}-${{ env.ANDROID_VARIANT }}-${{ hashFiles('table/native/engine/android/app/src/**', 'table/native/engine/android/app/res/**', 'table/native/engine/android/app/AndroidManifest.xml', 'client/version.json', 'client/icon.png') }}
+          restore-keys: |
+            tasks-v1-${{ steps.gradle.outputs.cache-primary-key }}-${{ env.ANDROID_VARIANT }}-
       - name: Assemble native APK
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -252,7 +263,13 @@ jobs:
           $hash = (Get-FileHash "out/$file").Hash.ToLower()
           "$hash  $file" | Tee-Object -FilePath 'out/SHA256SUMS'
           "### $env:ABI cache hits" >> $env:GITHUB_STEP_SUMMARY
-          "Export = ${{ steps.exported.outputs.cache-hit || 'false' }} | SDK = ${{ steps.sdk.outputs.cache-hit || 'skipped' }} | JS engine = ${{ steps.jsengine.outputs.cache-hit || 'false' }} | Gradle = ${{ steps.gradle.outputs.cache-hit || 'false' }} | transforms = ${{ steps.transforms.outputs.cache-hit || 'false' }} | native = ${{ steps.native.outputs.cache-hit || 'false' }}" >> $env:GITHUB_STEP_SUMMARY
+          "Export = ${{ steps.exported.outputs.cache-hit || 'false' }} | SDK = ${{ steps.sdk.outputs.cache-hit || 'skipped' }} | JS engine = ${{ steps.jsengine.outcome == 'skipped' && 'skipped' || steps.jsengine.outputs.cache-hit || 'false' }} | Gradle = ${{ steps.gradle.outputs.cache-hit || 'false' }} | transforms = ${{ steps.transforms.outputs.cache-hit || 'false' }} | tasks = ${{ steps.tasks.outputs.cache-hit || 'false' }} | native = ${{ steps.native.outputs.cache-hit || 'false' }}" >> $env:GITHUB_STEP_SUMMARY
+      - name: Save verified Android task outputs once
+        if: matrix.abi == 'arm64-v8a' && steps.tasks.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-*
+          key: ${{ steps.tasks.outputs.cache-primary-key }}
       - name: Save shared plugin transforms once
         if: matrix.abi == 'arm64-v8a' && steps.transforms.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
