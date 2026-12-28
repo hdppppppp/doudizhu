@@ -3,7 +3,7 @@ import type { Combo } from './Practice';
 export const landing = {
     single: 'single', pair: 'pair', triple: 'triple', tripleSingle: 'attached', triplePair: 'attached',
     straight: 'run', pairs: 'chain', plane: 'plane', planeSingles: 'plane', planePairs: 'plane',
-    fourSingles: 'quad', fourPairs: 'quad', bomb: 'blast', rocket: 'blast',
+    fourSingles: 'quad', fourPairs: 'quad', bomb: 'blast', rocket: 'rocketBlast',
 } as const;
 export type Voice = `vo_${string}`;
 export type Sound = typeof landing[Combo] | 'pick' | 'drop' | 'throw' | 'pass' | 'invalid'
@@ -61,7 +61,7 @@ export function alertTime(combo: Combo, hit: number) {
 }
 
 export function playSounds(combo: Combo, card: string, hit: number, alert: 'one' | 'two' | null,
-                           reduced: boolean, opponentsPass = false): SoundCue[] {
+                           reduced: boolean, opponentsPass = false, speechSeconds = 0): SoundCue[] {
     const list: SoundCue[] = [{ at: 0, name: callout(combo, card) }];
     const heavy = combo === 'bomb' || combo === 'rocket';
     if (!reduced) {
@@ -71,7 +71,8 @@ export function playSounds(combo: Combo, card: string, hit: number, alert: 'one'
     const at = reduced ? 0 : hit;
     list.push({ at, name: landing[combo] });
     if (opponentsPass) list.push({ at: at + (heavy ? .254 : .061), name: 'pass' });
-    if (alert) list.push({ at: alertTime(combo, at), name: alert === 'two' ? 'vo_left_2' : 'vo_left_1' });
+    if (alert) list.push({ at: Math.max(alertTime(combo, at), speechSeconds + .07),
+        name: alert === 'two' ? 'vo_left_2' : 'vo_left_1' });
     return list;
 }
 

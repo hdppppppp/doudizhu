@@ -289,6 +289,8 @@ class RongxiaActivity : AppActivity() {
             LiveBridge.enter(table)
         }
 
+        @JvmStatic fun speechMs(name: String): Int = current.get()?.sounds?.speechMs(name) ?: 0
+
         @JvmStatic fun sound(name: String) {
             val activity = current.get() ?: return
             activity.runOnUiThread {

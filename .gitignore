@@ -20,6 +20,9 @@ __pycache__/
 out/
 .tools/
 .work/
+# Source collections stay outside the public repository. Package only selected files locally.
+/素材/
+/txddz/
 *.log
 *.iml
 .DS_Store

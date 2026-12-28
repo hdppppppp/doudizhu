@@ -102,6 +102,16 @@ test('voice and effects can be muted independently, including mid-flight and red
   }
 });
 
+test('replacement recordings can delay a low-card call without moving the impact', () => {
+  for (const reduced of [false, true]) {
+    const hit = impact('rocket', 2);
+    const cues = playSounds('rocket', '大R', hit, 'one', reduced, false, 1.63);
+    assert.equal(cues.find(cue => cue.name === 'rocketBlast').at, reduced ? 0 : hit);
+    assert.equal(cues.at(-1).name, 'vo_left_1');
+    assert.equal(cues.at(-1).at, 1.7);
+  }
+});
+
 test('a rapid follow-up never reports an obsolete count over a new card or after going out', () => {
   const calls = [];
   const audio = new CuePlayer(name => calls.push(name));

@@ -113,7 +113,10 @@ test('free-practice hints always finish and all sounds are packaged offline', ()
   }
   assert.deepEqual(hand, []);
   const files = readdirSync('client/android/sfx').filter(f => f.endsWith('.wav'));
-  const samples = new Set([...Object.values(landing), 'pick', 'drop', 'throw', 'invalid', 'deal', 'pass', 'fuse', 'rocket']);
+  // The stock build shares one impact recording. The optional skin may
+  // provide distinct bomb and rocket impact files.
+  const samples = new Set([...Object.values(landing).map(id => id === 'rocketBlast' ? 'blast' : id),
+    'pick', 'drop', 'throw', 'invalid', 'deal', 'pass', 'fuse', 'rocket']);
   assert.equal(files.length, samples.size);
   for (const id of samples) {
     const name = 'rx_' + id + '.wav';

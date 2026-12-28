@@ -6,9 +6,10 @@ import { cardAt, cards, cardWidth, check, exercises, gap, handStart, HandStroke 
 import { smartSwipe } from './SmartSwipe';
 import { finishingHand, freeHand, names, practiceHint, practicePlay } from './Practice';
 import type { Combo } from './Practice';
-import { alertTime, animation, CountAlert, CuePlayer, dealSounds, playSounds } from './Effects';
+import { animation, callout, CountAlert, CuePlayer, dealSounds, playSounds } from './Effects';
 import type { Animation, Sound } from './Effects';
 import { PlayFlare } from './Flare';
+import { TableArt } from './TableArt';
 import { Classic } from './Classic';
 import { LiveSession, liveError, liveTip, player } from './Live';
 import type { Play, Reply, TableView, LiveEvent } from './Live';
@@ -93,8 +94,10 @@ export class Table extends Component {
     private replayIn = 0;
     private clock = new MotionClock();
     private flare!: PlayFlare;
+    private art?: TableArt;
 
     start() {
+        if (isAndroid()) this.art = TableArt.load();
         this.stage = this.layer(this.node, 'Stage', 0, 0, 1280, 720);
         const bg = this.layer(this.stage, 'Terrace', 0, 0, 1760, 720);
         const sprite = bg.addComponent(Sprite);
@@ -105,6 +108,8 @@ export class Table extends Component {
 
         this.board = this.layer(this.stage, 'Board', 0, 0, 1280, 720);
         this.board.active = false;
+        this.art?.draw(this.board, 'left', -496, 104, 114, 114);
+        this.art?.draw(this.board, 'right', 496, 104, 114, 114);
         this.practice = this.layer(this.board, 'Practice', 0, 0, 1280, 720);
         this.button(124, 51, 154, '‹ 大厅', '#123633', '#D5B47C', cream, () => this.returnToLobby());
         this.badge(270, 49, 70, 36, '#AA372A', '#EFA55F', '练习', 20, cream);
@@ -147,6 +152,7 @@ export class Table extends Component {
             button: (...args) => this.button(...args, live),
             card: (parent, id, x) => {
                 if (id) this.card(parent, id, x, 360, 40, 53);
+                else if (this.art) this.art.draw(parent, 'back', x - center, 0, 40, 53);
                 else {
                     const back = this.box(parent, x, 360, 40, 53, 5, '#AD4635', '#FFE4AC');
                     this.text(back, '◆', center, 360, 22, gold);
@@ -199,6 +205,7 @@ export class Table extends Component {
         director.off(DirectorEvent.AFTER_DRAW, this.hideLobby, this);
         this.clock.clear();
         this.flare?.destroy();
+        this.art?.destroy();
         this.fx.clear();
         game.off(Game.EVENT_SHOW, this.resumeTable, this);
         game.off(Game.EVENT_HIDE, this.pauseTable, this);
@@ -214,6 +221,12 @@ export class Table extends Component {
         if (isAndroid() && (enabled || name.startsWith('stop'))) {
             native.reflection.callStaticMethod(activity, 'sound', '(Ljava/lang/String;)V', name);
         }
+    }
+
+    private cues(type: Combo, card: string, hit: number, alert: 'one' | 'two' | null, practicePass = false) {
+        const ms = alert && isAndroid() ? Number(native.reflection.callStaticMethod(activity, 'speechMs',
+            '(Ljava/lang/String;)I', callout(type, card))) || 0 : 0;
+        return playSounds(type, card, hit, alert, this.clock.reduced, practicePass, ms / 1000);
     }
 
     private toggleVoice() {
@@ -309,6 +322,7 @@ export class Table extends Component {
 
     private paint(g: Graphics, w: number, h: number, radius: number, fill: string, edge: string, width = 2) {
         g.clear();
+        if (this.art && (fill === '#103E37' || fill === '#123633')) fill = '#172F60';
         g.fillColor = new Color(0, 15, 19, 76);
         g.roundRect(-w/2, -h/2 - 5, w, h, radius);
         g.fill();
@@ -330,7 +344,11 @@ export class Table extends Component {
         run: () => void, parent = this.controls?.node ?? this.practice) {
         const node = this.layer(parent, 'Button', x - center, 360 - y, width, 62);
         this.buttons.push({ x, y, width, run, node });
-        this.box(node, center, 360, width, 62, 30, fill, edge);
+        if (this.art) {
+            const style = fill === '#FFCE5B' ? 'gold' : fill === '#9DEBD1' ? 'hint' : 'cool';
+            this.art.draw(node, style, 0, 0, width + 7, 70);
+            color = style === 'gold' ? '#6F3004' : style === 'hint' ? '#123E78' : '#FFFFFF';
+        } else this.box(node, center, 360, width, 62, 30, fill, edge);
         return this.text(node, title, center, 360, 27, color);
     }
 
@@ -343,6 +361,13 @@ export class Table extends Component {
     }
 
     private card(parent: Node, id: string, x: number, y: number, w: number, h: number) {
+        if (this.art) {
+            const paper = this.art.draw(parent, 'paper', x - center, 360 - y, w, h);
+            const marks = this.art.symbols(paper, id, h > 60 ? 36 : 24);
+            marks.rank.setPosition(0, h * .214, 0);
+            marks.suit.setPosition(0, -h * .215, 0);
+            return;
+        }
         const node = this.box(parent, x, y, w, h, Math.min(w / 8, 10), '#FFFDF6', '#E3DAC3');
         const suit = id.slice(-1);
         const color = (suit === 'D' || suit === 'H' || suit === 'R') ? '#BF352D' : ink;
@@ -355,10 +380,12 @@ export class Table extends Component {
     // Each paper surface is drawn once. The glyphs move and scale uniformly.
     private playingCard(id: string, i: number): PlayingCard {
         const node = this.layer(this.handLayer, id, home(i) - center, 360 - handY, cardWidth, 154);
-        const paper = this.box(node, center, 360, cardWidth, 154, 10, '#FFFDF6', '#E3DAC3');
+        const paper = this.art?.draw(node, 'paper', 0, 0, cardWidth, 154) ??
+            this.box(node, center, 360, cardWidth, 154, 10, '#FFFDF6', '#E3DAC3');
         const highlight = this.layer(paper, 'Selected', 0, 0, cardWidth, 154);
         this.paint(highlight.addComponent(Graphics), cardWidth, 154, 10, '#FFEDBD', '#FFB93A', 5);
         highlight.active = false;
+        if (this.art) return { node, paper, highlight, ...this.art.symbols(node, id, 47) };
         const suitId = id.slice(-1);
         const color = (suitId === 'D' || suitId === 'H' || suitId === 'R') ? '#BF352D' : ink;
         const rank = this.text(node, id.slice(0, -1), center, 360, labels[suitId] === '王' ? 34 : 39, color).node;
@@ -563,7 +590,7 @@ export class Table extends Component {
         this.previous.color = tint(gold);
         this.removeTrick();
 
-        const cues = playSounds(type, this.deck[ids[0]], hit, alert, this.clock.reduced,
+        const cues = this.cues(type, this.deck[ids[0]], hit, alert,
                                 this.round === finish && remaining > 0);
         this.fx.play(cues, this.voiceOn, !this.muted);
         this.count.string = '剩余 ' + remaining + ' 张';
@@ -571,7 +598,7 @@ export class Table extends Component {
         this.clock.play(this.count, .36, t => {
             const k = 1 + (alert ? .20 : .045) * Math.sin(t * Math.PI) * (1 - t * .45);
             this.count.node.setScale(k, k, 1);
-        }, alert ? alertTime(type, hit) : hit);
+        }, alert ? cues[cues.length - 1].at : hit);
         rest.forEach(({ node }, slot) => {
             const x = node.position.x, y = node.position.y;
             const dest = home(slot, remaining) - center;
@@ -846,7 +873,11 @@ export class Table extends Component {
         } else {
             if (event.action === 'play' || !g.target) this.removeTrick();
             if (event.action === 'play' && g.target) this.tablePlay(g.target, table, event);
-            if (event.action === 'pass') this.sound('pass');
+            if (event.action === 'pass') {
+                this.sound('pass');
+                this.sound('vo_pass');
+            }
+            if (event.action === 'bid' && event.bid !== undefined) this.sound(`vo_bid${event.bid}`);
             if (event.seat === mine) {
                 this.selected.clear();
                 this.stroke = undefined;
@@ -893,7 +924,7 @@ export class Table extends Component {
         if (!event) return;
         const type = target.type, pattern = animation(type), hit = impact(pattern, group.length);
         const alert = event.remaining === 2 ? 'two' : event.remaining === 1 ? 'one' : null;
-        this.fx.play(playSounds(type, target.cards[0], hit, alert, this.clock.reduced), this.voiceOn, !this.muted);
+        this.fx.play(this.cues(type, target.cards[0], hit, alert), this.voiceOn, !this.muted);
         const { poses, sourceX } = this.fly(group, pattern, !own);
         this.clock.play(this.flare, hit + .65, (t, seconds) => {
             if (t < 1) this.flare.render(pattern, seconds, poses, sourceX, !own);
