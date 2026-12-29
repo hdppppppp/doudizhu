@@ -2,6 +2,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import { chooseBid, suggest } from './bot';
 import { beats, deck, identify, rankOf, sorted, type Combo, type Pattern } from './cards';
 import { chooseCall, chooseDouble, choosePlay } from './strategy';
+import { newProps, unseenCounts, type PropId, type SeatProps } from './props';
 
 export class GameError extends Error {
   readonly code: string;
@@ -12,11 +13,12 @@ export class GameError extends Error {
   }
 }
 
-export type Action = 'bid' | 'double' | 'play' | 'pass';
+export type Action = 'bid' | 'double' | 'play' | 'pass' | 'use-prop';
 export interface Payload {
   bid?: number;
   factor?: number;
   cards?: string[];
+  prop?: PropId;
 }
 
 export interface GameEvent extends Payload {
@@ -64,6 +66,8 @@ export interface GameState {
   winner: number | null;
   scores: number[];
   events: GameEvent[];
+  // Absent on older saved games, which finish with their original rules.
+  props?: SeatProps[];
 }
 
 function checkSeat(seat: number) {
@@ -109,6 +113,7 @@ export function newGame(computers: boolean[], now: number): GameState {
     computers: [...computers], turn: 0, deadline: 0, deal: 0, hands: [], kitty: [],
     bids: [], highBid: 0, doubles: [], landlord: null, target: null, plays: [0, 0, 0],
     bombs: 0, multiplier: 1, spring: null, winner: null, scores: [0, 0, 0], events: [],
+    props: computers.map(() => newProps()),
   };
   deal(game);
   game.deadline = now + turnDuration(game);
@@ -178,6 +183,10 @@ function pendingDeadlines(game: GameState) {
 function chooseFactor(game: GameState, seat: number, factor: number | undefined) {
   if (game.doubles[seat] !== null) throw new GameError('ALREADY_DOUBLED');
   if (factor !== 1 && factor !== 2 && factor !== 4) throw new GameError('INVALID_DOUBLE');
+  if (factor === 4 && game.props) {
+    if (game.props[seat].superDouble < 1) throw new GameError('PROP_EMPTY');
+    game.props[seat].superDouble--;
+  }
   game.doubles[seat] = factor;
   game.multiplier *= factor;
   if (!game.doubles.includes(null)) {
@@ -259,6 +268,21 @@ function apply(game: GameState, action: Action, payload: Payload, now: number, a
 export function act(game: GameState, seat: number, action: Action, payload: Payload, now: number): void {
   checkSeat(seat);
   if (game.phase === 'settled') throw new GameError('GAME_OVER');
+  if (action === 'use-prop') {
+    if (game.computers[seat]) throw new GameError('NOT_YOUR_TURN');
+    if (payload?.prop !== 'recorder') throw new GameError('INVALID_PROP');
+    const props = game.props?.[seat];
+    if (!props) throw new GameError('PROP_UNAVAILABLE');
+    if (props.recorderActive) throw new GameError('PROP_ALREADY_USED');
+    if (props.recorder < 1) throw new GameError('PROP_EMPTY');
+    props.recorder--;
+    props.recorderActive = true;
+    game.version++;
+    game.events.push({ version: game.version, deal: game.deal, seat, action, prop: 'recorder',
+      remaining: game.hands[seat].length, auto: false, at: now });
+    // Prop use never changes the current turn, target, multiplier or deadline.
+    return;
+  }
   if (game.computers[seat] || (game.phase !== 'double' && seat !== game.turn)) throw new GameError('NOT_YOUR_TURN');
   if (now >= (game.doubling?.due[seat] ?? game.deadline)) throw new GameError('TURN_EXPIRED');
   apply(game, action, payload, now, false, seat);
@@ -329,6 +353,8 @@ export function view(game: GameState, seat: number, now: number) {
     doubles: [...(game.doubles ?? [null, null, null])],
     kitty: game.phase === 'bid' ? [] : [...game.kitty],
     hand: [...game.hands[seat]], counts: game.hands.map(hand => hand.length),
+    ...(game.props ? { props: { ...game.props[seat] } } : {}),
+    ...(game.props?.[seat].recorderActive ? { recorder: unseenCounts(game.hands[seat], game.deal, game.events) } : {}),
     ...(game.phase === 'settled' ? { remainingHands: game.hands.map(hand => [...hand]) } : {}),
     target: game.target && { ...game.target, cards: [...game.target.cards] },
     deadline: game.doubling ? Math.max(...pendingDeadlines(game)) : game.deadline,

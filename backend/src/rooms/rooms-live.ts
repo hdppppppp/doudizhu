@@ -12,7 +12,7 @@ type Peer = {
   alive: boolean; busy: number; window: number; count: number; fingerprint: string; seq: number; economy: boolean;
 };
 const actions = new Set(['create', 'quick', 'preview', 'refresh', 'join', 'ready', 'unready',
-  'add-bot', 'remove-bot', 'start', 'leave', 'bid', 'double', 'play', 'pass', 'next']);
+  'add-bot', 'remove-bot', 'start', 'leave', 'bid', 'double', 'play', 'pass', 'use-prop', 'next']);
 
 function reason(error: unknown) {
   const body = error instanceof HttpException ? error.getResponse() : null;

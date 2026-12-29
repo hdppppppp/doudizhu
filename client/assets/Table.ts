@@ -837,6 +837,11 @@ export class Table extends Component {
         }
         if (change.deal === undefined) return;
         const g = table.game;
+        if (change.event?.action === 'use-prop') {
+            this.hud.show(table, !!this.classic);
+            this.tickHud(this.live.seconds(now));
+            return;
+        }
         const sounds = this.roundSounds.accept(table, change.recovered, this.clock.reduced);
         if (change.deal) this.roundFx.clear();
         this.musicScene(tableMusic(table));
@@ -907,7 +912,7 @@ export class Table extends Component {
         const cards = this.deck.filter((_, i) => this.selected.has(i));
         if (action === 'play' && !cards.length) return this.reject('请先选牌，也可以点提示');
         const data = action === 'play' ? { cards } : action === 'bid' ? { bid: value } :
-            action === 'double' ? { factor: value } : {};
+            action === 'double' ? { factor: value } : action === 'use-prop' ? { prop: 'recorder' as const } : {};
         if (this.classic && action !== 'leave' && action !== 'next') {
             const result = this.classic.move(action, data);
             if (typeof result === 'string') return this.reject(liveError(result));
@@ -964,7 +969,7 @@ export class Table extends Component {
         };
         other((mine + 2) % 3, this.leftName, this.opponentCount);
         other((mine + 1) % 3, this.rightName, this.otherCount);
-        const last = g.events[g.events.length - 1];
+        const last = [...g.events].reverse().find(event => event.action !== 'use-prop');
         this.previous.color = tint(g.target?.seat === mine ? gold : cream);
         this.previous.string = g.phase === 'double' ? player(table, g.landlord!) + '是地主' :
             g.target ? player(table, g.target.seat) + '出牌  ·  ' + names[g.target.type] +

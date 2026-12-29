@@ -1,6 +1,7 @@
 import { Color, Label, Node, UIOpacity } from 'cc';
 import { bidName, factorName, factors, myTurn, player, usesCallAndRob } from './Live';
 import { kitty } from './CardLayout';
+import { recorderRanks } from './props';
 import type { LiveAction, TableView } from './Live';
 
 const cream = '#FFF1C6', gold = '#FFCE67', mint = '#9DEBD1';
@@ -27,6 +28,18 @@ export class LiveHud {
     private status: Label;
     private auction: Label[];
     private doubling: Label[];
+    private doubleOpacity: UIOpacity[];
+    private doubleCost: Label;
+    private recorderButton: Label;
+    private recorderOpacity: UIOpacity;
+    private recorderHelp: Label;
+    private recorderFrame: Node;
+    private recorderTitle: Label;
+    private recorderNote: Label;
+    private recorderCells: { rank: Label, count: Label }[];
+    private recorderOpen = true;
+    private gameId = '';
+    private table?: TableView;
     private choices: Label[];
     private buttons: UIOpacity[];
     private next: Label;
@@ -57,6 +70,20 @@ export class LiveHud {
         });
         this.wallet = draw.text('', 640, 95, 20, gold);
         this.status = draw.text('', 752, kitty.y, 21, gold);
+        this.recorderButton = draw.button(298, 119, 232, '记牌器', '#19564D', '#9EC1A8', cream, () => {
+            if (this.table?.game.props?.recorderActive) {
+                this.recorderOpen = !this.recorderOpen;
+                this.showRecorder(this.table);
+            } else if (this.table?.game.props?.recorder) run('use-prop');
+        });
+        this.recorderOpacity = this.recorderButton.node.parent!.addComponent(UIOpacity);
+        this.recorderHelp = draw.text('', 298, 170, 17, '#C6EAD1');
+        this.recorderFrame = draw.box(640, 184, 816, 58, 12, '#123633', '#88B79D');
+        this.recorderTitle = draw.text('记牌器', 286, 174, 17, mint);
+        this.recorderNote = draw.text('外部余牌', 286, 196, 16, '#C6EAD1');
+        this.recorderCells = recorderRanks
+            .map((rank, i) => ({ rank: draw.text(rank === '大' || rank === '小' ? rank + '王' : rank, 354 + i * 46, 172, 17, cream),
+                count: draw.text('', 354 + i * 46, 195, 22, gold) }));
         this.summary = draw.text('', 640, 297, 37, gold);
         draw.box(86, 690, 104, 35, 11, '#FFD375', '#FFF0AA');
         this.role = draw.text('', 86, 690, 18, '#743805');
@@ -64,7 +91,11 @@ export class LiveHud {
             i ? '#FFCE5B' : '#19564D', i ? '#FFF3A7' : '#9EC1A8', i ? '#733413' : cream, () => run('bid', i)));
         this.doubling = factors.map((factor, i) => draw.button(396 + i * 244, 444, 220,
             factorName[factor], ['#19564D', mint, '#FFCE5B'][i],
-            ['#9EC1A8', '#DAFFEB', '#FFF3A7'][i], [cream, '#105041', '#733413'][i], () => run('double', factor)));
+            ['#9EC1A8', '#DAFFEB', '#FFF3A7'][i], [cream, '#105041', '#733413'][i], () => {
+                if (this.doubleOpacity[i].opacity === 255) run('double', factor);
+            }));
+        this.doubleOpacity = this.doubling.map(label => label.node.parent!.addComponent(UIOpacity));
+        this.doubleCost = draw.text('', 884, 400, 17, '#C6EAD1');
         const actions: Control[] = ['pass', 'reset', 'hint', 'play'];
         this.choices = actions.map((action, i) => draw.button(319 + 214 * i, 444, 191, '',
             i === 3 ? '#FFCE5B' : i === 2 ? mint : '#19564D',
@@ -82,6 +113,12 @@ export class LiveHud {
         const g = table.game, bidding = g.phase === 'bid', settled = g.phase === 'settled';
         const mine = myTurn(table), calling = bidding && usesCallAndRob(g), doubling = g.phase === 'double';
         this.root.active = true;
+        this.table = table;
+        if (this.gameId !== g.gameId) {
+            this.gameId = g.gameId;
+            this.recorderOpen = true;
+        }
+        this.showRecorder(table);
         this.bidding = bidding;
         const coinChanged = this.coin !== !!table.economy;
         this.coin = !!table.economy;
@@ -125,7 +162,13 @@ export class LiveHud {
             label.node.parent!.active = calling && mine;
             label.string = bidName(i, !!g.highBid);
         });
-        for (const label of this.doubling) label.node.parent!.active = doubling && mine;
+        this.doubling.forEach((label, i) => {
+            label.node.parent!.active = doubling && mine;
+            this.doubleOpacity[i].opacity = i === 2 && g.props && g.props.superDouble < 1 ? 105 : 255;
+            if (i === 2) label.string = g.props ? '超级加倍卡 ×4' : factorName[4];
+        });
+        this.doubleCost.node.active = doubling && mine && !!g.props;
+        this.doubleCost.string = g.props?.superDouble ? '消耗 1 张卡' : '本局次数已用完';
         this.choices.forEach((label, i) => {
             label.node.parent!.active = !settled && !calling && !doubling;
             label.string = bidding ? (i ? i + ' 分' : '不叫') : ['不出', '重选', '提示', '出牌'][i];
@@ -134,6 +177,25 @@ export class LiveHud {
             this.buttons[i].opacity = enabled ? 255 : 105;
         });
         this.next.node.parent!.active = settled;
+    }
+
+    private showRecorder(table: TableView) {
+        const g = table.game, props = g.props;
+        const available = !!props && g.phase !== 'settled';
+        const visible = available && props!.recorderActive && this.recorderOpen;
+        this.recorderButton.node.parent!.active = available;
+        this.recorderOpacity.opacity = props && (props.recorderActive || props.recorder > 0) ? 255 : 105;
+        this.recorderButton.string = props?.recorderActive ? '记牌器 · ' + (this.recorderOpen ? '收起' : '展开') :
+            '记牌器 ×' + (props?.recorder ?? 0);
+        this.recorderHelp.node.active = available && !props!.recorderActive;
+        this.recorderHelp.string = props?.recorder ? '点按启用 · 持续本局' : '本局次数已用完';
+        this.recorderFrame.active = this.recorderTitle.node.active = this.recorderNote.node.active = visible;
+        this.recorderCells.forEach(({ rank, count }, i) => {
+            rank.node.active = count.node.active = visible;
+            const remaining = g.recorder?.[i];
+            count.string = remaining === undefined ? '—' : String(remaining);
+            count.color = new Color().fromHEX(remaining === 0 ? '#88B79D' : gold);
+        });
     }
 
     tick(seconds: number) {
