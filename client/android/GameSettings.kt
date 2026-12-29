@@ -56,7 +56,7 @@ internal class GameSettings(private val context: Context, motion: Boolean,
             place(scroll, 446, 174, 548, 362)
             action("完成", 458, 553, 364, 86, 34) { dismiss() }.contentDescription = "完成"
         }
-        scroll.addView(contents, ScrollView.LayoutParams(-1, -2))
+        scroll.addView(contents, FrameLayout.LayoutParams(-1, -2))
         fun group(key: String, label: String): LinearLayout {
             val column = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
