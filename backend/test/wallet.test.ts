@@ -123,6 +123,16 @@ test('forfeit quotes cover unknown, landlord and farmer roles, survive deleted r
     const result=(await db().query('SELECT result FROM coin_games WHERE game_id=$1',[game.gameId])).rows[0].result;
     assert.equal(result.reason,'forfeit'); assert.equal(result.delta,-loss);
     assert.equal((await http('wallet/entries',p)).items.filter((e:Json)=>e.kind==='forfeit').length,1);
+    const history=await http('rooms/history?mode=quick',p);
+    assert.equal(history.summary.total,1); assert.equal(history.summary.wins,0);
+    assert.equal(history.summary.beans,-loss); assert.equal(history.summary.coinGames,1);
+    assert.equal(history.records[0].gameId,game.gameId);
+    assert.equal(history.records[0].landlord,landlord);
+    assert.equal(history.records[0].economy.reason,'forfeit');
+    assert.equal(history.records[0].economy.delta,-loss);
+    assert.equal(history.records[0].economy.balanceAfter,wallet.balance);
+    assert.ok(!/ownerId|userId|participants|token/.test(JSON.stringify(history)));
+
   }
 });
 
@@ -140,6 +150,15 @@ test('last play settles capped coins with the board, replayed next opens exactly
   assert.equal(a.game.gameId,b.game.gameId); assert.notEqual(a.game.gameId,game.gameId);
   assert.equal((await http('wallet',p)).reserved,1280);
   assert.equal((await http('wallet/entries',p)).items.filter((e:Json)=>e.kind==='normal').length,1);
+  const history=await http('rooms/history?mode=quick',p);
+  assert.equal(history.summary.total,1); assert.equal(history.summary.coinGames,1);
+  assert.equal(history.summary.score,512); assert.equal(history.summary.beans,1280);
+  assert.equal(history.records[0].gameId,game.gameId);
+  assert.equal(history.records[0].economy.multiplier,64);
+  assert.equal(history.records[0].economy.reason,'normal');
+  assert.equal(history.records[0].economy.delta,1280);
+  assert.equal(history.records[0].economy.balanceAfter,11280);
+
 });
 
 test('forfeit accepts intervening moves and a lower final quote, never a different game',async()=>{
@@ -156,15 +175,22 @@ test('natural completion wins a race with forfeit, sweeper settles unseen deals 
     highBid:1,multiplier:1,target:null,deadline:1});
   await move(p,r,'leave',{gameId:game.gameId,version:game.version,confirmLoss:1280,requestId:key()});
   assert.equal((await http('wallet',p)).balance,10020);
+  const completed=await http('rooms/history?mode=quick',p);
+  assert.equal(completed.summary.total,1); assert.equal(completed.summary.wins,1);
+  assert.equal(completed.records[0].economy.reason,'normal');
+  assert.equal(completed.summary.beans,20);
   const q=await player(), t=await open(q);
   await fixture(t,{phase:'play',landlord:0,turn:0,hands:[['3H'],['4D'],['5C']],plays:[1,1,1],highBid:1,multiplier:1,target:null,deadline:1});
   await app.get(RoomsService).sweep(); await app.get(RoomsService).sweep();
   assert.equal((await http('wallet',q)).balance,10020); assert.equal((await http('wallet',q)).reserved,0);
+  const swept=await http('rooms/history?mode=quick',q);
+  assert.equal(swept.summary.total,1); assert.equal(swept.summary.beans,20);
   const o=await player(), orphan=await open(o);
   await db().query('DELETE FROM rooms WHERE id=$1',[orphan.roomId]);
   await app.get(RoomsService).sweep(); await app.get(RoomsService).sweep();
   assert.equal((await http('wallet',o)).balance,10000); assert.equal((await http('wallet',o)).reserved,0);
   assert.equal((await http('wallet/entries',o)).items.filter((e:Json)=>e.kind==='void').length,1);
+  assert.equal((await http('rooms/history?mode=quick',o)).summary.total,0);
 });
 
 test('legacy classic and friend rooms do not change coins; every balance event is balanced',async()=>{

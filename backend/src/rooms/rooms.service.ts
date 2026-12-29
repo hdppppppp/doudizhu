@@ -6,6 +6,7 @@ import { DatabaseService } from '../database/database.service';
 import { advance } from '../game';
 import { change, fail, newRoom, project, type Room, type Seat, seatOf } from './room';
 import { WalletService } from '../wallet/wallet.service';
+import { saveHistory } from './history';
 import { chooseTier, forfeitLoss, requestBody, type TierId } from '../wallet/economy';
 
 type StoredRoom = Omit<Room, 'seats'>;
@@ -36,6 +37,16 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
           ready boolean NOT NULL,
           PRIMARY KEY (room_id, position)
         );
+        CREATE TABLE IF NOT EXISTS match_history (
+          id bigserial UNIQUE NOT NULL,
+          user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          game_id uuid NOT NULL,
+          mode text NOT NULL CHECK (mode IN ('quick', 'friends')),
+          score integer NOT NULL,
+          record jsonb NOT NULL,
+          PRIMARY KEY (user_id, game_id)
+        );
+        CREATE INDEX IF NOT EXISTS match_history_user_mode_id ON match_history (user_id, mode, id DESC);
       `);
     });
     this.sweepTimer = setInterval(() => {
@@ -76,6 +87,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
     const version = game.version, settled = !!game.economy?.settlement;
     advance(game,now);
     await this.wallets.settle(client,game,'normal',now);
+    await saveHistory(client,room,game);
     if (version !== game.version || settled !== !!game.economy?.settlement) {
       room.revision = (room.revision ?? 0)+1;
       await client.query('UPDATE rooms SET game=$2,revision=$3 WHERE id=$1',[room.id,game,room.revision]);
@@ -191,6 +203,31 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
     });
   }
 
+  history(user: User, mode: string = 'quick', before?: string) {
+    if (mode !== 'quick' && mode !== 'friends') fail('INVALID_HISTORY_QUERY', 400);
+    if (before !== undefined && (typeof before !== 'string' || !/^[1-9][0-9]{0,18}$/.test(before) || BigInt(before) > 9223372036854775807n)) {
+      fail('INVALID_HISTORY_QUERY', 400);
+    }
+    return this.db.withTransaction(async client => {
+      const { rows } = await client.query<{ id: string; record: Record<string, unknown> }>(`
+        SELECT id, record FROM match_history
+        WHERE user_id = $1 AND mode = $2 AND ($3::bigint IS NULL OR id < $3)
+        ORDER BY id DESC LIMIT 6`, [user.id, mode, before ?? null]);
+      const { rows: [summary] } = await client.query<{ total: number; wins: number; score: number; coinGames: number; beans: number }>(`
+        SELECT count(*)::int AS total, count(*) FILTER (WHERE score > 0)::int AS wins,
+          coalesce(sum(score), 0)::float8 AS score,
+          count(*) FILTER (WHERE record ? 'economy')::int AS "coinGames",
+          coalesce(sum((record->'economy'->>'delta')::bigint), 0)::float8 AS beans
+        FROM match_history WHERE user_id = $1 AND mode = $2`, [user.id, mode]);
+      const { coinGames, beans, ...points } = summary;
+      return {
+        records: rows.slice(0, 5).map(row => ({ ...row.record, id: row.id })),
+        next: rows.length > 5 ? rows[4].id : null,
+        summary: coinGames ? { ...points, coinGames, beans } : points,
+      };
+    });
+  }
+
   command(user: User, id: string, action: string, body: unknown, supported = false) {
     if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(id)) fail('ROOM_NOT_FOUND', 404);
     const tracked = (action === 'next' || action === 'leave') && !!body && typeof body === 'object' && 'requestId' in body;
@@ -227,6 +264,8 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
       const gameId = room.game?.gameId;
       const version = room.game?.version;
       const pending = room.pending;
+      const previousGame = room.game;
+      const previousLineup = { code: room.code, seats: room.seats.map(s => ({ ...s })) };
       const coinGame = room.game?.economy ? room.game : null;
       if (coinGame && (action === 'next' || action === 'leave') && !tracked) fail('BAD_REQUEST',400);
       if (coinGame && action === 'leave') {
@@ -248,6 +287,8 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
       change(room, user, action, body, now);
       if (upgrading && room.game) room.game.economy = await this.wallets.open(client,user.id,id,room.game.gameId,chooseTier(body));
       if (room.game) await this.wallets.settle(client,room.game,'normal',now);
+      await saveHistory(client,previousLineup,previousGame);
+      if (room.game !== previousGame) await saveHistory(client,room,room.game);
       const changed = JSON.stringify(room.seats) !== oldSeats || gameId !== room.game?.gameId ||
         version !== room.game?.version || pending !== room.pending;
       if (changed) room.revision = (room.revision ?? 0) + 1;

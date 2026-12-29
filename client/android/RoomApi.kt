@@ -179,6 +179,12 @@ internal object RoomApi {
         return null
     }
 
+    fun history(mode: String, before: String?): JSONObject {
+        require(mode == "quick" || mode == "friends")
+        require(before == null || before.matches(Regex("[1-9][0-9]{0,18}")))
+        return call("rooms/history?mode=$mode" + (before?.let { "&before=$it" } ?: ""), "GET")
+    }
+
     private fun forget() {
         RoomSocket.configure(null)
         token = null

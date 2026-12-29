@@ -54,6 +54,7 @@ export class Table extends Component {
     private hud!: LiveHud;
     private live = new LiveSession(true);
     private classic?: Classic;
+    private savedOffline = '';
     private paused = false;
     private backPending = false;
     private pollIn = 0;
@@ -837,6 +838,16 @@ export class Table extends Component {
         }
         if (change.deal === undefined) return;
         const g = table.game;
+        if (this.classic && g.phase === 'settled' && this.savedOffline !== g.gameId && isAndroid()) {
+            const record = {
+                gameId: g.gameId, mode: 'offline', completedAt: Date.now(), mySeat: table.mySeat,
+                players: table.seats.map((seat, i) => ({ computer: i !== table.mySeat, username: seat.username })),
+                landlord: g.landlord, winner: g.winner, scores: g.scores,
+                multiplier: g.multiplier, baseScore: g.highBid, bombs: g.bombs ?? 0, spring: g.spring,
+            };
+            native.reflection.callStaticMethod(activity, 'recordOffline', '(Ljava/lang/String;)V', JSON.stringify(record));
+            this.savedOffline = g.gameId;
+        }
         if (change.event?.action === 'use-prop') {
             this.hud.show(table, !!this.classic);
             this.tickHud(this.live.seconds(now));

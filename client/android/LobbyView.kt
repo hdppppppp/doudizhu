@@ -23,7 +23,8 @@ internal class LobbyView(
     context: Context,
     private val onMode: (String) -> Unit,
     onRules: () -> Unit,
-    onSettings: () -> Unit
+    onSettings: () -> Unit,
+    onHistory: () -> Unit
 ) : FrameLayout(context) {
     private val arrange = mutableListOf<(Float, Int, Int) -> Unit>()
     private val sky = ImageView(context).apply {
@@ -90,6 +91,10 @@ internal class LobbyView(
         val bonus = button("每日补给", 366, 108, 268, 54) { onMode(RoomActivity.WALLET) }
         bonus.background = round(0xc71a446e.toInt(), 18f)
         supply = label(bonus, "每日补给", 8, 0, 252, 54, 23)
+
+        val history = button("战绩", 1084, 640, 150, 66, onHistory)
+        place(history, View(context).apply { background = GameSettings.entryBackground() }, 0, 0, 150, 62)
+        label(history, "战绩 ›", 8, 0, 134, 62, 27)
 
         mode("经典斗地主", R.drawable.lobby_classic, 47, 173, 530, 462) { onMode(RoomActivity.QUICK) }
         mode("单机斗地主", R.drawable.lobby_offline, 595, 173, 310, 244) { onMode("classic") }
