@@ -90,14 +90,14 @@ export class LiveHud {
             this.quick = !!table.quick;
             this.cancelLeave();
         }
-        this.room.string = table.economy ? table.economy.name + ' · 电脑' : classic ? '单机斗地主' : this.quick ? '经典斗地主' : '好友房  ·  ' + table.code;
+        this.room.string = table.economy ? table.economy.name + ' · 电脑' : classic ? '单机斗地主' : this.quick ? '免费经典局' : '好友房  ·  ' + table.code;
         const economy = table.economy, coins = economy?.settlement;
         this.wallet.string = !economy ? '' : coins ? '结算后金豆 ' + coins.balanceAfter +
             (table.wallet && table.wallet.balance !== coins.balanceAfter ? ' · 当前 ' + table.wallet.balance : '') :
             '金豆 ' + (table.wallet?.balance ?? '') + ' · 锁定 ' + economy.lockedAmount + ' · 本身份最多输 ' + economy.forfeitLoss;
         this.back.string = classic || (this.quick && settled) ? '‹ 大厅' : '暂离';
         this.leave.node.parent!.active = !(classic || this.quick) || !settled;
-        this.next.string = classic || this.quick ? '再来一局' : '返回好友房';
+        this.next.string = classic || economy ? '再来一局' : this.quick ? '返回大厅选场' : '返回好友房';
         this.score.string = usesCallAndRob(g) ? '总倍率  ' + g.multiplier + ' 倍' : bidding ? '最高叫分  ' + g.highBid :
             '底分 ' + g.highBid + '  ·  ' + g.multiplier + ' 倍';
         if (economy) this.score.string = '底注 ' + economy.baseCoins + ' · ' + economy.effectiveMultiplier +

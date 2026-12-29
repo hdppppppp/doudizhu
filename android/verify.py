@@ -458,7 +458,7 @@ def restart_app(label):
     foreground()
 
 
-def play_live(interrupt_service=None, *, classic=False):
+def play_live(interrupt_service=None, *, classic=False, stay=False):
     """Play either mode with hints, bid and return after settlement."""
     mode = "classic" if classic else "live"
     pattern = re.compile(r"\[Rongxia\] " + mode + r" (bid|double|play|settled) v(\d+) (mine|wait) hint (\d+) hand (\d+) x(\d+)")
@@ -486,6 +486,8 @@ def play_live(interrupt_service=None, *, classic=False):
             assert versions == sorted(set(versions)), "Replayed an old snapshot"
             print(f"{mode} settled at v{version}, multiplier {multiplier}, {len(acted)} phone actions.",
                   flush=True)
+            if stay:
+                return
             if classic:
                 table_tap(952, 51)
             else:

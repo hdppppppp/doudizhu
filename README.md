@@ -62,3 +62,5 @@ CI 直接读取 `client/android/media/` 内的索引和已筛选的素材包。�
 - Windows 本地验收仅在已运行且名称完整匹配「MuMu安卓设备」的实例上进行。将签名 APK 和校验清单放在 `out/release/v<版本号>/`。运行 `python android/verify.py --release --cards-only --rules --settings --media --classic` 可检查玩法说明、设置、语言切换与试听、五组练习和离线结算。脚本会安装对应版本、重启游戏并自动操作。开始时需开启三项偏好与系统动画。调试包放到 `out/rongxia-<架构>/` 并省略 `--release`。可用 `--output out/mumu/<编号>` 隔离不同构建的记录。
 - 联机测试会创建试玩账号，请使用独立测试库并先退出游戏账号。如果本机测试服务和设备的 8080 转发已就绪，将 `--cards-only` 换为 `--existing-server`。否则先编译 `backend/dist`、设置测试库 `DATABASE_URL` 并去掉这两个参数，让脚本临时启动服务和转发。游戏截图与日志会写入 `out/mumu/`。
 - 加上 `--recovery` 可在支持 Android Keystore 的测试设备上验证冷启动找回原座、暂离回桌、对局中重启测试服务、退出后冷启动保持未登录。此选项只重启本项目应用和脚本自身启动的后端进程。
+
+金豆专项验收：在独立测试数据库上启动端口 18080 的后端，先安装同版本签名 APK，再运行 `python android/verify-economy.py --port 18080 --output out/mumu-economy`。脚本只使用现有「MuMu安卓设备」，创建一次性试玩账号，验证首次金豆、补给、场次门槛、锁定、暂离、冷启动回桌、认输、真实结算和再开一局，结束后恢复原有端口转发。

@@ -892,6 +892,7 @@ export class Table extends Component {
             return this.returnToLobby();
         }
         if (this.classic && (action === 'leave' || action === 'next')) return this.startClassic();
+        if (action === 'next' && table.quick && !table.economy) return this.choose('leave');
         if (action === 'leave' && table.economy && table.game.phase !== 'settled') {
             const payload = JSON.stringify({ gameId: table.game.gameId, version: table.game.version, confirmLoss: table.economy.forfeitLoss });
             native.reflection.callStaticMethod(activity, 'confirmCoinLeave', '(Ljava/lang/String;)V', payload);

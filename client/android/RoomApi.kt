@@ -234,8 +234,8 @@ internal object RoomApi {
                 val game = JSONObject(previous.game)
                 val result = JSONObject(body?.toString() ?: "{}")
                     .put("requestId", action + "_" + game.getString("gameId"))
-                if (action == "next") result.put("economyVersion", 1)
-                    .put("tierId", previous.economy?.let { JSONObject(it).getString("tierId") } ?: "casual")
+                if (action == "next" && previous.economy != null) result.put("economyVersion", 1)
+                    .put("tierId", JSONObject(previous.economy).getString("tierId"))
                 result
             } else body
             val frame = RoomSocket.request(action, previous?.id, code, input)

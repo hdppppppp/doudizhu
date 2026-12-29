@@ -170,6 +170,10 @@ test('natural completion wins a race with forfeit, sweeper settles unseen deals 
 test('legacy classic and friend rooms do not change coins; every balance event is balanced',async()=>{
   const p=await player();
   const free=await http('rooms/quick',p,{},true); rooms.add(free.roomId);
+  await fixture(free,{deadline:1});
+  const freeResult=await http('rooms/current',p);
+  const freeNext=await move(p,free,'next',{gameId:freeResult.game.gameId,version:freeResult.game.version,requestId:key()});
+  assert.equal(freeNext.economy,null);assert.equal(freeNext.wallet,null);
   await move(p,free,'leave',{},true);
   const friends=await http('rooms',p,{}); rooms.add(friends.roomId);
   await move(p,friends,'add-bot',{}); await move(p,friends,'add-bot',{}); await move(p,friends,'start',{});

@@ -314,6 +314,7 @@ class RoomActivity : Activity() {
             page.place(View(this).apply { background = if (chosen) page.shape(0xfffff1c8.toInt(), 0xffd99a25.toInt())
                 else page.shape(Color.WHITE, 0xffa2c6e8.toInt()) }, x, 252, 530, 224)
             page.linkButton(if (tier == "casual") "休闲场" else "标准场", x + 25, 263, 480, 61, 32) {
+                if (busy) return@linkButton
                 selectedTier = tier; startRequest = java.util.UUID.randomUUID().toString()
                 getSharedPreferences("bean_economy", MODE_PRIVATE).edit().putString("tier", tier).apply()
                 showPage()
@@ -325,7 +326,7 @@ class RoomActivity : Activity() {
         val minimum = if (selectedTier == "casual") 2000 else 20000
         page.action(if (selectedTier == "casual") "开始休闲场" else "开始标准场", 420, 496, 440, 91, 32) { send("quick") }
             .apply { isEnabled = RoomApi.walletSynced && balance >= minimum; alpha = if (isEnabled) 1f else .5f }
-        page.linkButton("领取补给 / 明细", 94, 506, 300, 75, 25) { entry = WALLET; showPage(); send("wallet") }
+        page.linkButton("领取补给 / 明细", 94, 506, 300, 75, 25) { if (!busy) { entry = WALLET; showPage(); send("wallet") } }
         page.linkButton("刷新余额", 913, 506, 274, 75, 25) { send("wallet") }
         note = page.label(if (balance < minimum) "金豆不足，可领取补给或回大厅玩单机"
             else "对手为电脑；认输按身份封顶扣豆，暂离保留牌局", 86, 592, 1108, 52, 23, page.muted, lines = 2)
@@ -547,6 +548,8 @@ class RoomActivity : Activity() {
         }
         val app = applicationContext
         val quick = entry == QUICK
+        val requestedTier = selectedTier
+        val requestedStart = startRequest
         RoomApi.worker.execute {
             val result = runCatching {
                 when (action) {
@@ -557,7 +560,7 @@ class RoomActivity : Activity() {
                     "entries" -> { RoomApi.loadEntries(code); ledgerOffset = 0; RoomApi.current }
                     "daily", "relief" -> { RoomApi.claim(action); RoomApi.loadEntries(); ledgerOffset = 0; RoomApi.current }
                     "quick" -> RoomApi.request(action, previous, body = JSONObject().put("economyVersion", 1)
-                        .put("tierId", selectedTier).put("requestId", startRequest))
+                        .put("tierId", requestedTier).put("requestId", requestedStart))
                     else -> RoomApi.request(action, previous, code)
                 }
             }
