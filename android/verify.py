@@ -231,18 +231,19 @@ def check_settings():
         labels = [n.get("content-desc") or "" for n in nodes]
         if value is None:
             assert labels.count("设置") == 1 and not any(
-                label.startswith(("音效，", "配音，", "动效，")) for label in labels), labels
+                label.startswith(("音效，", "配音，", "动效，", "音乐，")) for label in labels), labels
         else:
-            assert {"完成", "游戏设置", "配音，" + value, "音效，" + value, "动效，" + value} <= set(labels), labels
+            assert {"完成", "游戏设置", "配音，" + value, "音效，" + value,
+                    "动效，" + value, "音乐，" + value} <= set(labels), labels
             assert "设置" not in labels and "玩法说明" not in labels, "Background buttons still accessible"
             switches = [n for n in nodes if n.get("class") == "android.widget.Switch"]
-            assert len(switches) == 3 and all(n.get("checkable") == "true" and
+            assert len(switches) == 4 and all(n.get("checkable") == "true" and
                 n.get("checked") == ("true" if value == "开" else "false") for n in switches)
     state()
     lobby_tap("设置")
     state("开")
     screen("00-settings")
-    for option in ["配音", "音效", "动效"]:
+    for option in ["配音", "音乐", "音效", "动效"]:
         lobby_tap(option + "，开")
     state("关")
     screen("00-settings-off")
@@ -253,12 +254,13 @@ def check_settings():
     wait_for("exercise 4 hand 6")
     time.sleep(.6)
     assert "SFX play " not in logs(), "Audio played with settings off"
+    assert "Music playing " not in logs(), "Music played with setting off"
     state()
     screen("00-endgame")
     lobby_tap("设置")
     state("关")
     screen("00-table-settings")
-    for option in ["配音", "音效", "动效"]:
+    for option in ["配音", "音乐", "音效", "动效"]:
         lobby_tap(option + "，关")
     state("开")
     foreground()
