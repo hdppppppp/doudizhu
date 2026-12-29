@@ -20,6 +20,10 @@ export type OnlineGame = {
 export type TableView = {
     code: string, quick?: boolean, mySeat: number, seats: { computer: boolean, username: string | null }[],
     game: OnlineGame,
+    economy?: { economyVersion: number, tierId: string, name: string, baseCoins: number, multiplierCap: number,
+        reservedAmount: number, lockedAmount: number, effectiveMultiplier: number, forfeitLoss: number,
+        settlement?: { settlementId: string, reason: string, delta: number, balanceAfter: number } },
+    wallet?: { balance: number, reserved: number, available: number, version: number },
 };
 export type Reply = { action: Action, table?: TableView, error?: string, done?: boolean, resync?: boolean };
 
@@ -75,6 +79,9 @@ export function player(table: TableView, seat: number) {
 export function liveTip(table: TableView) {
     const g = table.game;
     if (g.phase === 'settled') {
+        const coins = table.economy?.settlement;
+        if (coins) return (g.winner === g.landlord ? '地主胜' : '农民胜') + '  ·  金豆 ' +
+            (coins.delta > 0 ? '+' : '') + coins.delta;
         const score = g.scores[table.mySeat];
         const spring = g.spring === 'spring' ? '  ·  春天' : g.spring === 'reverse' ? '  ·  反春' : '';
         return (g.winner === g.landlord ? '地主胜' : '农民胜') + spring + '  ·  本局 ' +
@@ -105,6 +112,9 @@ export function liveError(code: string) {
         INTERNAL_ERROR: '服务暂时不可用，正在自动重连…',
         DATABASE_UNAVAILABLE: '服务暂时不可用，正在自动重连…',
         TOO_MANY_REQUESTS: '操作过于频繁，稍后自动同步…',
+        INSUFFICIENT_BEANS: '金豆不足，可回大厅领取补给或选择休闲场',
+        CLIENT_UPDATE_REQUIRED: '本局需要更新客户端，请返回大厅',
+        FORFEIT_QUOTE_CHANGED: '离桌扣除金额已变化，请同步后重新确认',
     };
     return messages[code] ?? '操作未完成，正在同步牌桌';
 }
@@ -153,7 +163,7 @@ export class LiveSession {
             // A rejected turn invalidates both its selected cards and the
             // target used for swipe assistance. Request a snapshot immediately.
             this.offline = this.offline || retryLater ||
-                ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER', 'ALREADY_DOUBLED'].includes(reply.error);
+                ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER', 'ALREADY_DOUBLED', 'FORFEIT_QUOTE_CHANGED'].includes(reply.error);
             this.nextRefresh = now + (retryLater ? this.retryDelay : 0);
             if (retryLater) this.retryDelay = Math.min(8000, this.retryDelay * 2);
         }

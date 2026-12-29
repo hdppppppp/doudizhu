@@ -1,17 +1,21 @@
-import { Injectable, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, Logger, OnApplicationBootstrap, OnModuleDestroy } from '@nestjs/common';
 import { randomInt, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { User } from '../auth/auth.guard';
 import { DatabaseService } from '../database/database.service';
 import { advance } from '../game';
 import { change, fail, newRoom, project, type Room, type Seat, seatOf } from './room';
+import { WalletService } from '../wallet/wallet.service';
+import { chooseTier, forfeitLoss, requestBody, type TierId } from '../wallet/economy';
 
 type StoredRoom = Omit<Room, 'seats'>;
 type Lookup = { id: string } | { code: string } | { userId: string };
 
 @Injectable()
-export class RoomsService implements OnApplicationBootstrap {
-  constructor(private readonly db: DatabaseService) {}
+export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
+  private sweepTimer?: NodeJS.Timeout;
+  private sweeping = false;
+  constructor(private readonly db: DatabaseService, private readonly wallets: WalletService) {}
 
   async onApplicationBootstrap() {
     // Users already exist after DatabaseService.onModuleInit.
@@ -34,6 +38,49 @@ export class RoomsService implements OnApplicationBootstrap {
         );
       `);
     });
+    this.sweepTimer = setInterval(() => {
+      void this.sweep().catch(() => Logger.warn('Coin game recovery failed; retrying next interval', 'RoomsService'));
+    }, 30_000);
+    this.sweepTimer.unref();
+  }
+
+  onModuleDestroy() { clearInterval(this.sweepTimer); }
+
+  async sweep() {
+    if (this.sweeping) return;
+    this.sweeping = true;
+    try {
+      const rows = (await this.db.query<{ room_id: string; game_id: string }>(
+        "SELECT room_id,game_id FROM coin_games WHERE status='active' ORDER BY last_scanned_at ASC NULLS FIRST,created_at LIMIT 100")).rows;
+      for (const row of rows) await this.db.withTransaction(async client => {
+        const room = await this.load(client,{id:row.room_id});
+        if (room?.game?.gameId === row.game_id && room.game.economy) await this.progress(client,room,Date.now());
+        else await this.wallets.voidOrphan(client,row.game_id);
+        await client.query('UPDATE coin_games SET last_scanned_at=now() WHERE game_id=$1',[row.game_id]);
+      });
+    } finally { this.sweeping = false; }
+  }
+
+  private compatible(room: Room, user: User, supported: boolean) {
+    if (room.game?.economy && seatOf(room,user) >= 0 && !supported) fail('CLIENT_UPDATE_REQUIRED');
+  }
+
+  private async present(client: PoolClient, room: Room, user: User, now: number) {
+    return { ...project(room,user,now), wallet: room.game?.economy?.ownerId === user.id
+      ? await this.wallets.snapshot(client,user.id,now) : null };
+  }
+
+  private async progress(client: PoolClient, room: Room, now: number) {
+    const game = room.game;
+    if (!game) return;
+    const version = game.version, settled = !!game.economy?.settlement;
+    advance(game,now);
+    await this.wallets.settle(client,game,'normal',now);
+    if (version !== game.version || settled !== !!game.economy?.settlement) {
+      room.revision = (room.revision ?? 0)+1;
+      await client.query('UPDATE rooms SET game=$2,revision=$3 WHERE id=$1',[room.id,game,room.revision]);
+      await this.notify(client,room.id);
+    }
   }
 
   // Lock one room, then read its lineup. A concurrent join, bot move or game
@@ -73,17 +120,10 @@ export class RoomsService implements OnApplicationBootstrap {
       const room = await this.load(client, { id });
       if (!room) return { views: new Map<string, ReturnType<typeof project>>(), deadline: null };
       const now = Date.now();
-      if (room.game) {
-        const version = room.game.version;
-        advance(room.game, now);
-        if (version !== room.game.version) {
-          room.revision = (room.revision ?? 0) + 1;
-          await client.query('UPDATE rooms SET game = $2, revision = $3 WHERE id = $1', [id, room.game, room.revision]);
-        }
-      }
-      const views = new Map<string, ReturnType<typeof project>>();
+      await this.progress(client,room,now);
+      const views = new Map<string, Awaited<ReturnType<RoomsService['present']>>>();
       for (const seat of room.seats) if (seat.userId) {
-        views.set(seat.userId, project(room, { id: seat.userId, username: seat.username! }, now));
+        views.set(seat.userId, await this.present(client,room, { id: seat.userId, username: seat.username! }, now));
       }
       // Use the internal earliest deadline: the public double-phase countdown
       // is the latest human deadline and would delay computer decisions.
@@ -93,26 +133,31 @@ export class RoomsService implements OnApplicationBootstrap {
 
   private async snapshot(client: PoolClient, room: Room, user: User) {
     const now = Date.now();
-    if (room.game && seatOf(room, user) >= 0) {
-      const version = room.game.version;
-      advance(room.game, now);
-      if (version !== room.game.version) {
-        room.revision = (room.revision ?? 0) + 1;
-        await client.query('UPDATE rooms SET game = $2, revision = $3 WHERE id = $1', [room.id, room.game, room.revision]);
-        await this.notify(client, room.id);
-      }
-    }
-    return project(room, user, now);
+    if (room.game && seatOf(room,user) >= 0) await this.progress(client,room,now);
+    return this.present(client,room,user,now);
   }
 
-  create(user: User, quick = false) {
+  create(user: User, quick = false, body?: unknown, supported = false) {
+    const coin = quick && !!body && typeof body === 'object' && 'economyVersion' in body;
+    if (coin && !supported) fail('CLIENT_UPDATE_REQUIRED');
+    const tier: TierId | null = coin ? chooseTier(body) : null;
+    const fingerprint = 'quick:' + tier;
     return this.db.withTransaction(async (client) => {
+      if (coin) await this.wallets.requestLock(client,user.id,body);
       await client.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [user.id]);
+      if (coin) {
+        const replay = await this.wallets.replay(client,user.id,body,fingerprint);
+        if (replay) return replay.result as Awaited<ReturnType<RoomsService['present']>>;
+      }
       const active = await this.load(client, { userId: user.id });
       if (active) {
+        this.compatible(active,user,supported);
         if (seatOf(active, user) !== 0 || !!active.game?.quick !== quick) fail('ALREADY_SEATED');
-        return this.snapshot(client, active, user);
+        const response = await this.snapshot(client, active, user);
+        if (coin) await this.wallets.remember(client,user.id,body,fingerprint,response);
+        return response;
       }
+      if (quick && supported && !coin) fail('INVALID_COIN_TIER',400);
       for (let attempt = 0; attempt < 32; attempt++) {
         const code = randomInt(1_000_000).toString().padStart(6, '0');
         const id = randomUUID();
@@ -121,27 +166,42 @@ export class RoomsService implements OnApplicationBootstrap {
         const result = await client.query(
           'INSERT INTO rooms(id, code, game) VALUES ($1, $2, $3) ON CONFLICT (code) DO NOTHING', [id, code, room.game]);
         if (result.rowCount) {
+          if (tier && room.game) {
+            room.game.economy = await this.wallets.open(client,user.id,id,room.game.gameId,tier);
+            await client.query('UPDATE rooms SET game=$2 WHERE id=$1',[id,room.game]);
+          }
           await this.saveSeats(client, room);
           await this.notify(client, id);
-          return project(room, user, now);
+          const response = await this.present(client,room,user,now);
+          if (coin) await this.wallets.remember(client,user.id,body,fingerprint,response);
+          return response;
         }
       }
       return fail('LOBBY_FULL', 503);
     });
   }
 
-  read(user: User, code?: string) {
+  read(user: User, code?: string, supported = false) {
     if (code !== undefined && !/^\d{6}$/.test(code)) fail('ROOM_NOT_FOUND', 404);
     return this.db.withTransaction(async (client) => {
       const room = await this.load(client, code ? { code } : { userId: user.id });
       if (!room) fail('ROOM_NOT_FOUND', 404);
+      this.compatible(room,user,supported);
       return this.snapshot(client, room, user);
     });
   }
 
-  command(user: User, id: string, action: string, body: unknown) {
+  command(user: User, id: string, action: string, body: unknown, supported = false) {
     if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(id)) fail('ROOM_NOT_FOUND', 404);
+    const tracked = (action === 'next' || action === 'leave') && !!body && typeof body === 'object' && 'requestId' in body;
+    const parameters = body && typeof body === 'object' ? Object.fromEntries(Object.entries(body).filter(([key]) => key !== 'requestId').sort(([a],[b])=>a.localeCompare(b))) : body;
+    const fingerprint = action + ':' + id + ':' + JSON.stringify(parameters);
     return this.db.withTransaction(async (client) => {
+      if (tracked) await this.wallets.requestLock(client,user.id,body);
+      if (tracked) {
+        const replay = await this.wallets.replay(client,user.id,body,fingerprint);
+        if (replay) { if (!supported) fail('CLIENT_UPDATE_REQUIRED'); return replay.result as Awaited<ReturnType<RoomsService['present']>>; }
+      }
       if (action === 'join') {
         // A user may be seated at only one table, even across two devices.
         await client.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [user.id]);
@@ -149,13 +209,41 @@ export class RoomsService implements OnApplicationBootstrap {
         if (existing.rows[0] && existing.rows[0].room_id !== id) fail('ALREADY_SEATED');
       }
       const room = await this.load(client, { id });
-      if (!room) fail('ROOM_NOT_FOUND', 404);
+      if (!room) {
+        if (tracked) {
+          const replay = await this.wallets.replay(client,user.id,body,fingerprint);
+          if (replay) { if (!supported) fail('CLIENT_UPDATE_REQUIRED'); return replay.result as Awaited<ReturnType<RoomsService['present']>>; }
+        }
+        fail('ROOM_NOT_FOUND', 404);
+      }
+      this.compatible(room,user,supported);
+      if (tracked) {
+        const replay = await this.wallets.replay(client,user.id,body,fingerprint);
+        if (replay) return replay.result as Awaited<ReturnType<RoomsService['present']>>;
+      }
       const now = Date.now();
+      if (seatOf(room,user) >= 0) await this.progress(client,room,now);
       const oldSeats = JSON.stringify(room.seats);
       const gameId = room.game?.gameId;
       const version = room.game?.version;
       const pending = room.pending;
+      const coinGame = room.game?.economy ? room.game : null;
+      if (coinGame && (action === 'next' || action === 'leave') && !tracked) fail('BAD_REQUEST',400);
+      if (coinGame && action === 'leave' && coinGame.phase !== 'settled') {
+        if (seatOf(room,user) !== 0) fail('NOT_SEATED',403);
+        const input = requestBody(body);
+        if (input.gameId !== coinGame.gameId || input.version !== coinGame.version) fail('STALE_GAME');
+        if (input.confirmLoss !== forfeitLoss(coinGame)) fail('FORFEIT_QUOTE_CHANGED');
+        await this.wallets.settle(client,coinGame,'forfeit',now);
+      }
+      const upgrading = action === 'next' && room.game?.quick && !!body && typeof body === 'object' && 'economyVersion' in body;
+      if ((coinGame && action === 'next') || upgrading) {
+        if (!supported) fail('CLIENT_UPDATE_REQUIRED');
+        chooseTier(body);
+      }
       change(room, user, action, body, now);
+      if (upgrading && room.game) room.game.economy = await this.wallets.open(client,user.id,id,room.game.gameId,chooseTier(body));
+      if (room.game) await this.wallets.settle(client,room.game,'normal',now);
       const changed = JSON.stringify(room.seats) !== oldSeats || gameId !== room.game?.gameId ||
         version !== room.game?.version || pending !== room.pending;
       if (changed) room.revision = (room.revision ?? 0) + 1;
@@ -169,7 +257,9 @@ export class RoomsService implements OnApplicationBootstrap {
         }
       }
       if (changed) await this.notify(client, id);
-      return project(room, user, now);
+      const response = await this.present(client,room,user,now);
+      if (tracked) await this.wallets.remember(client,user.id,body,fingerprint,response);
+      return response;
     });
   }
 }

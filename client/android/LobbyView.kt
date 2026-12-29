@@ -35,6 +35,8 @@ internal class LobbyView(
     private val account: FrameLayout
     private val username: TextView
     private val accountAction: TextView
+    private val beans: TextView
+    private val supply: TextView
     private var sideInset = 0
     private var topInset = 0
     private var bottomInset = 0
@@ -81,6 +83,14 @@ internal class LobbyView(
         art(gear, R.drawable.room_gear, 12, 21, 52, 52)
         label(gear, "设置", 64, 12, 64, 70, 26)
 
+        val balance = button("金豆余额", 47, 108, 300, 54) { onMode(RoomActivity.WALLET) }
+        balance.background = round(0xc71a446e.toInt(), 18f)
+        beans = label(balance, "登录后查看金豆", 12, 0, 276, 54, 24)
+        beans.setTextColor(0xffffe8a0.toInt())
+        val bonus = button("每日补给", 366, 108, 268, 54) { onMode(RoomActivity.WALLET) }
+        bonus.background = round(0xc71a446e.toInt(), 18f)
+        supply = label(bonus, "每日补给", 8, 0, 252, 54, 23)
+
         mode("经典斗地主", R.drawable.lobby_classic, 47, 173, 530, 462) { onMode(RoomActivity.QUICK) }
         mode("单机斗地主", R.drawable.lobby_offline, 595, 173, 310, 244) { onMode("classic") }
         mode("好友房", R.drawable.lobby_friends, 923, 173, 310, 244) { onMode(RoomActivity.FRIENDS) }
@@ -90,10 +100,10 @@ internal class LobbyView(
         refresh()
         // Restore an existing account off the UI thread. A missing or unreachable
         // friend server must never delay entry to the offline game.
-        if (RoomApi.username == null) {
+        run {
             val app = context.applicationContext
             RoomApi.worker.execute {
-                runCatching { RoomApi.restore(app) }
+                runCatching { if (RoomApi.username == null) RoomApi.restore(app) else RoomApi.refreshWallet() }
                 post { refresh() }
             }
         }
@@ -104,6 +114,26 @@ internal class LobbyView(
         username.text = name ?: "游客"
         accountAction.text = if (name == null) "登录 / 注册 ›" else "账号管理 ›"
         account.contentDescription = if (name == null) "登录或注册" else "$name，管理账号"
+        val wallet = RoomApi.wallet
+        beans.text = if (name == null) "登录后查看金豆" else wallet?.let {
+            "金豆  " + String.format(java.util.Locale.US, "%,d", it.getLong("balance")) +
+                if (RoomApi.walletSynced) "" else " · 未同步"
+        } ?: "金豆 · 正在同步"
+        supply.text = when {
+            wallet?.optBoolean("dailyAvailable") == true -> "每日补给 +2,000"
+            wallet?.optBoolean("reliefAvailable") == true -> "低余额补给可领取"
+            else -> "补给与金豆明细 ›"
+        }
+    }
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        RoomApi.watch(this) { _, _, _ -> post { refresh() } }
+    }
+
+    override fun onDetachedFromWindow() {
+        RoomApi.unwatch(this)
+        super.onDetachedFromWindow()
     }
 
     private fun mode(name: String, res: Int, x: Int, y: Int,

@@ -11,10 +11,11 @@ internal data class Seat(val computer: Boolean, val ready: Boolean, val username
 
 internal data class WaitingRoom(
     val id: String, val code: String, val seats: List<Seat>, val mine: Int?, val canStart: Boolean,
-    val game: String? = null, val quick: Boolean = false, val revision: Long = 0
+    val game: String? = null, val quick: Boolean = false, val revision: Long = 0, val economy: String? = null
 ) {
     companion object {
         fun from(json: JSONObject): WaitingRoom {
+            json.optJSONObject("wallet")?.let { RoomApi.acceptWallet(it) }
             val seats = json.getJSONArray("seats")
             val code = json.getString("code")
             val id = json.getString("roomId")
@@ -27,7 +28,8 @@ internal data class WaitingRoom(
                 require(seat.getInt("index") == i)
                 Seat(seat.getBoolean("computer"), seat.getBoolean("ready"),
                     if (seat.isNull("username")) null else seat.getString("username"), seat.optBoolean("settling"))
-            }, index, json.getBoolean("canStart"), json.optJSONObject("game")?.toString(), json.optBoolean("quick"), json.optLong("revision"))
+            }, index, json.getBoolean("canStart"), json.optJSONObject("game")?.toString(), json.optBoolean("quick"), json.optLong("revision"),
+                json.optJSONObject("economy")?.toString())
         }
     }
 }
@@ -43,6 +45,12 @@ internal object RoomApi {
     @Volatile var username: String? = null
         private set
     @Volatile var remembered = false
+        private set
+    @Volatile var wallet: JSONObject? = null
+        private set
+    @Volatile var walletSynced = false
+        private set
+    @Volatile var ledger: JSONObject? = null
         private set
     private lateinit var store: SessionStore
     private var token: String? = null
@@ -68,11 +76,21 @@ internal object RoomApi {
         if (!RoomSocket.isCurrent(frame.epoch)) return
         val error = frame.json.optString("error").takeIf { it.isNotEmpty() }
         if (error != null) {
+            walletSynced = false
             if (error == "LOGIN_REQUIRED") forget()
             observers.values.toList().forEach { it(current, error, false) }
             return
         }
         if (!accept(frame)) return
+        frame.json.optJSONObject("wallet")?.let { acceptWallet(it) }
+        if (frame.json.optString("type") == "wallet") {
+            val serverTime = wallet?.optLong("serverTime") ?: 0L
+            current = current?.let { room -> room.copy(game = room.game?.let { raw ->
+                JSONObject(raw).apply { put("serverTime", maxOf(optLong("serverTime"), serverTime)) }.toString()
+            }) }
+            observers.values.toList().forEach { it(current, null, false) }
+            return
+        }
         val room = frame.json.optJSONObject("room")?.let { WaitingRoom.from(it) }
         if (room != null && current?.id == room.id && current!!.revision > room.revision) return
         current = room?.takeIf { it.mine != null }
@@ -97,6 +115,7 @@ internal object RoomApi {
             connection.connectTimeout = 3000
             connection.readTimeout = 4000
             connection.useCaches = false
+            connection.setRequestProperty("X-Rongxia-Economy", "1")
             if (path != "auth/login" && path != "auth/register") {
                 val session = bearer ?: throw RoomError("LOGIN_REQUIRED")
                 connection.setRequestProperty("Authorization", "Bearer $session")
@@ -132,6 +151,7 @@ internal object RoomApi {
         if (token == null) return null
         username = call("auth/me", "GET").getJSONObject("user").getString("username")
         RoomSocket.configure(token)
+        refreshWallet(true)
         return findRoom(quick)
     }
 
@@ -143,6 +163,7 @@ internal object RoomApi {
         token = session
         remembered = store.save(session)
         RoomSocket.configure(token)
+        refreshWallet(true)
         return findRoom(quick)
     }
 
@@ -160,19 +181,16 @@ internal object RoomApi {
         token = null
         username = null
         current = null
+        wallet = null
+        ledger = null
+        walletSynced = false
         remembered = false
         store.clear()
     }
 
     private fun findRoom(quick: Boolean): WaitingRoom? {
-        if (quick) {
-            try {
-                return request("quick", null)
-            } catch (e: RoomError) {
-                // An existing friend seat is never silently abandoned.
-                if (e.reason != "ALREADY_SEATED") throw e
-            }
-        }
+        // Opening the mode only resumes a seat. A paid deal requires the
+        // explicit tier selection and start button in RoomActivity.
         return try {
             request("refresh", null)
         } catch (e: RoomError) {
@@ -181,10 +199,43 @@ internal object RoomApi {
         }
     }
 
+    fun acceptWallet(value: JSONObject) {
+        if (wallet == null || value.getLong("version") >= wallet!!.getLong("version")) wallet = value
+        walletSynced = true
+    }
+
+    fun refreshWallet(activate: Boolean = false): JSONObject {
+        try {
+            acceptWallet(if (activate) call("wallet/activate") else call("wallet", "GET"))
+            return requireNotNull(wallet)
+        } catch (e: Exception) { walletSynced = false; throw e }
+    }
+
+    fun loadEntries(cursor: String? = null) {
+        val suffix = if (cursor == null) "" else "?cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")
+        ledger = call("wallet/entries" + suffix, "GET")
+    }
+
+    fun claim(kind: String) {
+        require(kind == "daily" || kind == "relief")
+        val current = requireNotNull(wallet)
+        val ordinal = if (kind == "relief") "_" + (current.getInt("reliefUsed") + 1) else ""
+        val id = kind + "_" + current.getString("day") + ordinal
+        acceptWallet(call("wallet/claims/" + kind, body = JSONObject().put("requestId", id)))
+    }
+
     fun request(action: String, previous: WaitingRoom?, code: String = "", body: JSONObject? = null): WaitingRoom? {
         try {
             if (action == "preview") require(code.matches(Regex("[0-9]{6}")))
-            val frame = RoomSocket.request(action, previous?.id, code, body)
+            val input = if (action in setOf("next", "leave") && previous?.quick == true && previous.game != null) {
+                val game = JSONObject(previous.game)
+                val result = JSONObject(body?.toString() ?: "{}")
+                    .put("requestId", action + "_" + game.getString("gameId"))
+                if (action == "next") result.put("economyVersion", 1)
+                    .put("tierId", previous.economy?.let { JSONObject(it).getString("tierId") } ?: "casual")
+                result
+            } else body
+            val frame = RoomSocket.request(action, previous?.id, code, input)
             val fresh = accept(frame)
             if (action == "leave") {
                 if (fresh) current = null

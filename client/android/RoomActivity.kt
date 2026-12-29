@@ -36,6 +36,7 @@ class RoomActivity : Activity() {
         internal const val FRIENDS = "friends"
         internal const val QUICK = "quick"
         internal const val ACCOUNT = "account"
+        internal const val WALLET = "wallet"
     }
 
     private var entry = FRIENDS
@@ -50,11 +51,15 @@ class RoomActivity : Activity() {
     private var busy = false
     private var polling = false
     private var recovering = false
+    private var selectedTier = "casual"
+    private var startRequest = java.util.UUID.randomUUID().toString()
+    private var ledgerOffset = 0
     private val refresh = Runnable { if (active && room?.mine != null && !busy) send("refresh") }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         entry = savedInstanceState?.getString(ENTRY) ?: intent.getStringExtra(ENTRY) ?: FRIENDS
+        selectedTier = getSharedPreferences("bean_economy", MODE_PRIVATE).getString("tier", "casual") ?: "casual"
         UiSounds.prepare(this)
         window.statusBarColor = 0xff488ed7.toInt()
         window.navigationBarColor = 0xff245799.toInt()
@@ -162,7 +167,14 @@ class RoomActivity : Activity() {
         BackgroundMusic.scene(false)
         BackgroundMusic.resume(this)
         RoomApi.watch(this) { latest, error, _ -> main.post {
-            if (!active || isDestroyed || isFinishing || busy || room?.mine == null) return@post
+            if (!active || isDestroyed || isFinishing || busy) return@post
+            if (entry == WALLET || entry == QUICK && room == null) {
+                room = latest
+                showPage()
+                if (error != null) { note.setTextColor(page.danger); note.text = message(error) }
+                return@post
+            }
+            if (room?.mine == null) return@post
             if (error != null) {
                 note.tag = "error"
                 note.setTextColor(page.danger)
@@ -234,9 +246,10 @@ class RoomActivity : Activity() {
                 }
                 form = account
                 note = account.note
-                if (entry == QUICK) page.label(if (registering) "注册后直接开始经典斗地主"
-                    else "登录后直接开始经典斗地主", 670, 169, 504, 45, 23, page.muted)
+                if (entry == QUICK) page.label("登录后选择金豆场次", 670, 169, 504, 45, 23, page.muted)
             }
+            entry == WALLET -> showWallet()
+            entry == QUICK && table == null -> showClassic()
             entry == ACCOUNT || entry == QUICK || table?.quick == true -> showAccount(user, table)
             table == null -> showEntrance(user)
             else -> showSeats(table)
@@ -274,10 +287,89 @@ class RoomActivity : Activity() {
             }
         }
         if (entry == FRIENDS && quick) {
-            page.linkButton("结束本局并进入好友房", 701, 536, 442, 80, 26) { send("leave") }
+            page.linkButton("返回本局查看离桌选项", 701, 536, 442, 80, 26) { entry = QUICK; showPage() }
         } else {
             page.linkButton("退出登录", 796, 536, 252, 80, 26) { send("logout") }
         }
+    }
+
+    private fun beanPanel(title: String) {
+        page.art(R.drawable.lobby_brand, 450, 0, 380, 100, "榕下牌局")
+        page.place(View(this).apply { background = page.shape(0xf5eff9ff.toInt(), Color.WHITE, 22f) }, 55, 116, 1170, 548)
+        page.label(title, 85, 133, 1110, 57, 35, page.ink, true)
+    }
+
+    private fun amount(value: Long) = String.format(java.util.Locale.US, "%,d", value)
+
+    private fun showClassic() {
+        beanPanel("经典斗地主 · 金豆场")
+        val wallet = RoomApi.wallet
+        val balance = wallet?.optLong("balance") ?: 0L
+        page.label("我的金豆  " + amount(balance) + if (RoomApi.walletSynced) "" else " · 未同步",
+            100, 192, 1080, 46, 27, page.ink, true)
+        val tiers = listOf("casual", "standard")
+        tiers.forEachIndexed { index, tier ->
+            val x = 100 + 550 * index
+            val chosen = selectedTier == tier
+            page.place(View(this).apply { background = if (chosen) page.shape(0xfffff1c8.toInt(), 0xffd99a25.toInt())
+                else page.shape(Color.WHITE, 0xffa2c6e8.toInt()) }, x, 252, 530, 224)
+            page.linkButton(if (tier == "casual") "休闲场" else "标准场", x + 25, 263, 480, 61, 32) {
+                selectedTier = tier; startRequest = java.util.UUID.randomUUID().toString()
+                getSharedPreferences("bean_economy", MODE_PRIVATE).edit().putString("tier", tier).apply()
+                showPage()
+            }
+            val base = if (index == 0) 10 else 100
+            page.label("底注 $base 金豆 · " + amount(if (index == 0) 2000 else 20000) + " 起", x+15, 335, 500, 45, 27)
+            page.label("最高 64 倍 · 地主最多输 " + amount(if (index == 0) 1280 else 12800), x+10, 389, 510, 43, 24, page.muted)
+        }
+        val minimum = if (selectedTier == "casual") 2000 else 20000
+        page.action(if (selectedTier == "casual") "开始休闲场" else "开始标准场", 420, 496, 440, 91, 32) { send("quick") }
+            .apply { isEnabled = RoomApi.walletSynced && balance >= minimum; alpha = if (isEnabled) 1f else .5f }
+        page.linkButton("领取补给 / 明细", 94, 506, 300, 75, 25) { entry = WALLET; showPage(); send("wallet") }
+        page.linkButton("刷新余额", 913, 506, 274, 75, 25) { send("wallet") }
+        note = page.label(if (balance < minimum) "金豆不足，可领取补给或回大厅玩单机"
+            else "对手为电脑；认输按身份封顶扣豆，暂离保留牌局", 86, 592, 1108, 52, 23, page.muted, lines = 2)
+    }
+
+    private fun showWallet() {
+        beanPanel("我的金豆")
+        val wallet = RoomApi.wallet ?: JSONObject()
+        val synced = RoomApi.walletSynced
+        page.label(amount(wallet.optLong("balance")), 85, 215, 435, 82, 53, page.ink, true)
+        page.label("可用 " + amount(wallet.optLong("available")) + " · 锁定 " + amount(wallet.optLong("reserved")),
+            76, 306, 465, 49, 23, page.muted)
+        page.label(if (synced) "金豆用于经典局输赢" else "余额未同步，请刷新后操作", 86, 366, 445, 48, 23, page.muted)
+        val daily = wallet.optBoolean("dailyAvailable")
+        page.action(if (daily) "每日补给 +2,000" else "今日补给已领取", 96, 432, 430, 86, 28) { send("daily") }
+            .apply { isEnabled = synced && daily; alpha = if (isEnabled) 1f else .5f }
+        val relief = wallet.optBoolean("reliefAvailable")
+        page.action("低余额补给 · 余" + (2-wallet.optInt("reliefUsed")) + "次", 96, 531, 430, 86, 27, false) { send("relief") }
+            .apply { isEnabled = synced && relief; alpha = if (isEnabled) 1f else .5f }
+        page.label("金豆明细", 584, 201, 576, 49, 29, page.ink, true)
+        val ledger = RoomApi.ledger
+        val items = ledger?.optJSONArray("items")
+        val names = mapOf("welcome" to "首次金豆", "daily" to "每日补给", "relief" to "低余额补给",
+            "reserve" to "本局锁定", "normal" to "牌局结算", "forfeit" to "认输离桌", "void" to "对局作废")
+        if (items == null || items.length() == 0) page.label(if (items == null) "刷新以查看明细" else "暂无记录", 590, 294, 570, 65, 25, page.muted)
+        else for (i in 0 until minOf(6, items.length()-ledgerOffset)) {
+            val item = items.getJSONObject(ledgerOffset+i)
+            val delta = item.getLong("delta")
+            val kind = item.getString("kind")
+            val value = if (kind == "reserve") "锁定 " + amount(item.getLong("reservedDelta"))
+                else (if (delta > 0) "+" else "") + amount(delta)
+            val stamp = item.optString("at").take(16).replace('T', ' ')
+            page.label((names[kind] ?: kind) + "\n" + stamp + " UTC", 580, 265+i*42, 270, 41, 17, page.muted, lines = 2)
+            page.label(value, 852, 265+i*42, 310, 41, 24, if (delta >= 0) 0xff137554.toInt() else page.danger, true)
+        }
+        page.linkButton("刷新 / 最新", 578, 528, 275, 64, 25) { ledgerOffset = 0; send("wallet") }
+        val hasMore = items != null && (ledgerOffset+6 < items.length() || !ledger!!.isNull("nextCursor"))
+        page.linkButton("更多记录", 874, 528, 275, 64, 25) {
+            if (items != null && ledgerOffset+6 < items.length()) { ledgerOffset += 6; showPage() }
+            else ledger?.optString("nextCursor")?.takeIf { it.isNotEmpty() }?.let { send("entries", it) }
+        }.apply { isEnabled = hasMore; alpha = if (hasMore) 1f else .4f }
+        note = page.label(if (wallet.optBoolean("activeGame")) "锁定金豆仍属于你，本局结束后释放"
+            else "低于2,000可补到3,000，每日两次；补给每天00:00（UTC+8）重置",
+            555, 600, 638, 44, 19, page.muted, lines = 2)
     }
 
     private fun showEntrance(user: String) {
@@ -427,6 +519,11 @@ class RoomActivity : Activity() {
         "ALREADY_SEATED" -> "请先离开原房间"
         "NOT_SEATED" -> "你已离开这间房"
         "NOT_READY" -> "还有牌友没准备好"
+        "INSUFFICIENT_BEANS" -> "金豆不足，可领取补给或选择休闲场"
+        "DAILY_ALREADY_CLAIMED" -> "今天的每日补给已领取"
+        "RELIEF_NOT_ELIGIBLE" -> "需低于2,000金豆且没有未结算金豆局"
+        "RELIEF_EXHAUSTED" -> "今天两次低余额补给已用完，可回大厅玩单机"
+        "CLIENT_UPDATE_REQUIRED" -> "本局需要更新客户端才能继续"
         "GAME_IN_PROGRESS" -> "这桌正在游戏中"
         "LOBBY_FULL" -> "房间暂时已满，请稍后重试"
         "DATABASE_UNAVAILABLE", "INTERNAL_ERROR" -> "服务暂时不可用，请稍后重试"
@@ -453,9 +550,14 @@ class RoomActivity : Activity() {
         RoomApi.worker.execute {
             val result = runCatching {
                 when (action) {
-                    "restore" -> RoomApi.restore(app, quick)
-                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick)
+                    "restore" -> RoomApi.restore(app, quick).also { if (entry == WALLET && RoomApi.username != null) RoomApi.loadEntries() }
+                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick).also { if (entry == WALLET) RoomApi.loadEntries() }
                     "logout" -> RoomApi.logout()
+                    "wallet" -> { RoomApi.refreshWallet(); RoomApi.loadEntries(); ledgerOffset = 0; RoomApi.current }
+                    "entries" -> { RoomApi.loadEntries(code); ledgerOffset = 0; RoomApi.current }
+                    "daily", "relief" -> { RoomApi.claim(action); RoomApi.loadEntries(); ledgerOffset = 0; RoomApi.current }
+                    "quick" -> RoomApi.request(action, previous, body = JSONObject().put("economyVersion", 1)
+                        .put("tierId", selectedTier).put("requestId", startRequest))
                     else -> RoomApi.request(action, previous, code)
                 }
             }

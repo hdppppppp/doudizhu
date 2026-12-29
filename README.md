@@ -9,6 +9,8 @@
 | 声音 | 17 种语言、33 套离线配音，每套覆盖 69 个报牌、叫抢、加倍和提示场景。单张、对子和三张按点数报牌，余牌提醒仅在剩 2 张、1 张时触发 |
 | 后端 | [NestJS + TypeScript + PostgreSQL](./backend/README.md)，负责账号、房间、发牌、轮次、牌型校验、电脑出牌、超时与结算 |
 
+[货币系统设计](./货币系统设计.md)：金豆先用于经典局筹码，后续扩展道具购买。场次、补给和结算约定已整理成方案，尚未接入游戏。
+
 ## 下载安装
 
 从 [GitHub Releases](https://github.com/hdppppppp/doudizhu/releases/latest) 下载签名 APK，无需本机编译。此页介绍当前分支，公开版本包含的功能以发布说明为准。常见 64 位 Android 手机选文件名末尾为 `arm64-v8a.apk` 的版本，x86_64 模拟器选 `x86_64.apk`。可用 `Get-FileHash -Algorithm SHA256 <文件>` 对照发布页的 `SHA256SUMS`。

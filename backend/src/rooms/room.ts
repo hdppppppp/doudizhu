@@ -1,6 +1,7 @@
 import { HttpException } from '@nestjs/common';
 import { type User } from '../auth/auth.guard';
 import { act, advance, type Action, GameError, type GameState, type GameView, hint, newGame, type Payload, takeOver, view } from '../game';
+import { economyView, type Economy } from '../wallet/economy';
 
 export type Seat = { userId: string | null; username: string | null; ready: boolean };
 type Result = { mySeat: number; seats: ReturnType<typeof publicSeats>; game: GameView };
@@ -9,7 +10,7 @@ export type Room = {
   revision?: number;
   code: string;
   seats: Seat[];
-  game: (GameState & { quick?: true }) | null;
+  game: (GameState & { quick?: true; economy?: Economy }) | null;
   pending?: Record<string, Result> | null;
 };
 export const human = (user: User): Seat => ({ userId: user.id, username: user.username, ready: true });
@@ -183,6 +184,7 @@ export function project(room: Room, user: User, now: number) {
   if (pending) {
     return {
       roomId: room.id, revision: room.revision ?? 0, code: room.code, quick: false, seats: pending.seats, mySeat: pending.mySeat,
+      economy: null,
       canStart: false, game: { ...pending.game, serverTime: now, hint: [] as string[] },
     };
   }
@@ -191,6 +193,7 @@ export function project(room: Room, user: User, now: number) {
     revision: room.revision ?? 0,
     code: room.code,
     quick: !!game?.quick,
+    economy: game ? economyView(game) : null,
     seats: publicSeats(room.seats, room.pending),
     mySeat: mine < 0 ? null : mine,
     canStart: canStart(room),

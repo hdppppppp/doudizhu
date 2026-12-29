@@ -819,7 +819,10 @@ export class Table extends Component {
 
     private present(table: TableView, now: number) {
         const change = this.live.accept(table, now);
-        if (!change) return;
+        if (!change) {
+            if (this.live.table === table) this.hud.show(table, !!this.classic);
+            return;
+        }
         if (change.recovered) {
             this.message.string = liveTip(table);
             this.message.color = tint(cream);
@@ -870,6 +873,11 @@ export class Table extends Component {
             return this.returnToLobby();
         }
         if (this.classic && (action === 'leave' || action === 'next')) return this.startClassic();
+        if (action === 'leave' && table.economy && table.game.phase !== 'settled') {
+            const payload = JSON.stringify({ gameId: table.game.gameId, version: table.game.version, confirmLoss: table.economy.forfeitLoss });
+            native.reflection.callStaticMethod(activity, 'confirmCoinLeave', '(Ljava/lang/String;)V', payload);
+            return;
+        }
         if (action === 'reset') return this.select(new Set(), this.tip());
         if (action === 'hint') {
             const ids = table.game.hint.map(card => this.deck.indexOf(card));
@@ -912,16 +920,20 @@ export class Table extends Component {
             this.classic ?
             this.won ? '本局已结算，可以再来一局' : '单机对局，超时由系统代出' :
             this.won ? '本局已结算，回房后可再开一局' : '暂离会保留座位，超时由系统代出';
+        if (table.economy && this.won) this.guide.string = '底注 ' + table.economy.baseCoins + ' × ' + table.economy.effectiveMultiplier +
+            ' 倍 × ' + (g.landlord === mine ? '地主系数 2' : '农民系数 1') +
+            (g.multiplier > table.economy.multiplierCap ? ' · 原始 ' + g.multiplier + ' 倍，金豆已封顶' : '');
         const other = (seat: number, name: Label, status: Label) => {
             const landlord = g.landlord === seat;
             const bid = g.events.find(e => e.deal === g.deal && e.seat === seat && e.action === 'bid');
             const role = g.phase === 'bid' ? bid ? bidName(bid.bid!, bid.rob) : '待叫牌' : landlord ? '地主' : '农民';
-            name.string = player(table, seat);
+            name.string = player(table, seat) + (table.economy && table.seats[seat].computer ? ' · 电脑' : '');
             name.color = tint(g.turn === seat ? gold : cream);
-            const score = g.scores[seat];
+            const score = table.economy ? Math.sign(g.scores[seat]) * (landlord ? 2 : 1) *
+                table.economy.baseCoins * table.economy.effectiveMultiplier : g.scores[seat];
             const choice = g.doubles?.[seat];
             status.string = role + '  ·  ' + (g.phase === 'double' ? choice ? factorName[choice] : '选择中' :
-                this.won ? (score > 0 ? '+' : '') + score + ' 分' : g.counts[seat] + ' 张');
+                this.won ? (score > 0 ? '+' : '') + score + (table.economy ? ' 金豆' : ' 分') : g.counts[seat] + ' 张');
             status.color = tint(this.won ? score > 0 ? gold : '#C6EAD1' :
                 g.counts[seat] <= 2 || landlord ? gold : '#C6EAD1');
         };

@@ -10,6 +10,7 @@ import { DatabaseModule } from './database/database.module';
 import { DatabaseService } from './database/database.service';
 import { RoomsModule } from './rooms/rooms.module';
 import { RoomsLive } from './rooms/rooms-live';
+import { WalletModule } from './wallet/wallet.module';
 
 @Controller()
 class HealthController {
@@ -27,7 +28,7 @@ class HealthController {
 }
 
 @Module({
-  imports: [DatabaseModule, AuthModule, RoomsModule],
+  imports: [DatabaseModule, AuthModule, WalletModule, RoomsModule],
   controllers: [HealthController],
 })
 export class AppModule {}

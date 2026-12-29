@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { LiveSession, liveError, liveTip } from '../client/assets/Live.ts';
+
+function table() {
+  return {code:'012345',quick:true,mySeat:0,seats:[{computer:false,username:'我'},{computer:true,username:null},{computer:true,username:null}],
+    game:{gameId:'coins',version:40,phase:'settled',rulesVersion:3,turn:-1,landlord:0,winner:0,highBid:1,multiplier:256,
+      bids:[1,0,0],kitty:[],hand:[],counts:[0,2,3],hint:[],target:null,deal:1,spring:null,scores:[512,-256,-256],events:[],serverTime:1000,deadline:0},
+    economy:{economyVersion:1,tierId:'casual',name:'休闲场',baseCoins:10,multiplierCap:64,reservedAmount:1280,lockedAmount:0,
+      effectiveMultiplier:64,forfeitLoss:0,settlement:{settlementId:'coins',reason:'normal',delta:1280,balanceAfter:11280}},
+    wallet:{balance:11280,reserved:0,available:11280,version:3}};
+}
+
+test('coin settlement uses the confirmed capped amount and free modes retain rule points',()=>{
+  const paid=table();
+  assert.equal(liveTip(paid),'地主胜  ·  金豆 +1280');
+  assert.equal(liveTip({...paid,economy:undefined}),'地主胜  ·  本局 +512 分');
+});
+
+test('wallet-only updates replace the wallet without replaying the settled hand',()=>{
+  const live=new LiveSession(true), first=table();
+  live.accept(first,1000);
+  const fresh={...first,wallet:{...first.wallet,balance:13280,version:4}};
+  assert.equal(live.accept(fresh,1500),null);
+  assert.equal(live.table.wallet.balance,13280);
+  assert.equal(live.table.economy.settlement.balanceAfter,11280);
+});
+
+test('insufficient coins preserve the result and return path; stale forfeit quotes require resync',()=>{
+  const live=new LiveSession(true);live.accept(table(),1000);
+  assert.ok(live.command('next'));
+  live.finishRequest({action:'next',error:'INSUFFICIENT_BEANS'},1100);
+  assert.equal(live.canInteract(true),true);
+  assert.equal(live.table.game.phase,'settled');
+  assert.match(liveError('INSUFFICIENT_BEANS'),/补给/);
+  live.finishRequest({action:'leave',error:'FORFEIT_QUOTE_CHANGED'},1200);
+  assert.equal(live.offline,true);assert.equal(live.shouldRefresh(1200),true);
+});

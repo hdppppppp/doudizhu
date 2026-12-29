@@ -58,7 +58,7 @@ internal object LiveBridge {
                     if (previous == null || previous.id != target || previous.mine == null || previous.game == null) {
                         message(action, null)
                     } else {
-                        val body = if (action == "refresh" || action == "leave") null else JSONObject(payload)
+                        val body = if (action == "refresh" || payload.isEmpty()) null else JSONObject(payload)
                         val table = RoomApi.request(action, previous, body = body)
                         message(action, table?.takeIf { it.id == target })
                     }
@@ -88,6 +88,8 @@ internal object LiveBridge {
         }
         val snapshot = JSONObject().put("code", table.code).put("mySeat", table.mine)
             .put("quick", table.quick).put("seats", seats).put("game", JSONObject(table.game))
+        table.economy?.let { snapshot.put("economy", JSONObject(it)) }
+        RoomApi.wallet?.let { snapshot.put("wallet", it) }
         return result.put("table", snapshot).toString()
     }
 }

@@ -2,6 +2,7 @@ package com.cocos.game
 
 import android.animation.ValueAnimator
 import android.annotation.TargetApi
+import android.app.AlertDialog
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.Typeface
@@ -26,6 +27,7 @@ import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
+import org.json.JSONObject
 
 class RongxiaActivity : AppActivity() {
     private data class LobbySettings(val voiceOn: Boolean, val soundOn: Boolean,
@@ -39,6 +41,7 @@ class RongxiaActivity : AppActivity() {
     private var sheet: GameSettings? = null
     private var voicePicker: VoicePicker? = null
     private var overlay: FrameLayout? = null
+    private var coinDialog: AlertDialog? = null
     private var returnFocus: View? = null
     private lateinit var tableSettings: RoomBoard
     private lateinit var taps: TapFeedback
@@ -115,6 +118,7 @@ class RongxiaActivity : AppActivity() {
     }
 
     override fun onPause() {
+        coinDialog?.dismiss()
         resumed = false
         if (::taps.isInitialized) taps.clear()
         sounds?.pause()
@@ -317,7 +321,7 @@ class RongxiaActivity : AppActivity() {
 
     companion object {
         @Volatile private var current = WeakReference<RongxiaActivity>(null)
-        private val roomEntries = setOf(RoomActivity.FRIENDS, RoomActivity.QUICK, RoomActivity.ACCOUNT)
+        private val roomEntries = setOf(RoomActivity.FRIENDS, RoomActivity.QUICK, RoomActivity.ACCOUNT, RoomActivity.WALLET)
         private val modes = setOf("classic", "practice", "endgame", "free")
 
         private fun withActivity(run: (RongxiaActivity) -> Unit) {
@@ -354,6 +358,17 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun pollBack(): Boolean = current.get()?.pendingBack?.getAndSet(false) == true
 
         @JvmStatic fun showLobby() = withActivity { it.displayLobby() }
+
+        @JvmStatic fun confirmCoinLeave(payload: String) = withActivity { owner ->
+            if (!owner.resumed || owner.coinDialog != null) return@withActivity
+            val loss = runCatching { JSONObject(payload).getLong("confirmLoss") }.getOrNull() ?: return@withActivity
+            owner.coinDialog = AlertDialog.Builder(owner).setTitle("认输并离桌？")
+                .setMessage("本局将扣除 " + String.format(java.util.Locale.US, "%,d", loss) +
+                    " 金豆。\n暂离会保留牌局，超时由系统代出。")
+                .setNegativeButton("继续对局") { _, _ -> }
+                .setPositiveButton("认输离桌 · -$loss") { _, _ -> LiveBridge.send("leave", payload) }
+                .create().apply { setOnDismissListener { owner.coinDialog = null }; show() }
+        }
 
         @JvmStatic fun hideLobby() = withActivity {
             it.switching = false

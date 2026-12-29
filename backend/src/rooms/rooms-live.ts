@@ -5,10 +5,11 @@ import { Client } from 'pg';
 import { WebSocket, WebSocketServer } from 'ws';
 import { AuthService, type Session } from '../auth/auth.service';
 import { RoomsService } from './rooms.service';
+import { WalletService } from '../wallet/wallet.service';
 
 type Peer = {
   ws: WebSocket; authorization: string; session: Session; roomId: string | null;
-  alive: boolean; busy: number; window: number; count: number; fingerprint: string; seq: number;
+  alive: boolean; busy: number; window: number; count: number; fingerprint: string; seq: number; economy: boolean;
 };
 const actions = new Set(['create', 'quick', 'preview', 'refresh', 'join', 'ready', 'unready',
   'add-bot', 'remove-bot', 'start', 'leave', 'bid', 'double', 'play', 'pass', 'next']);
@@ -32,7 +33,7 @@ export class RoomsLive implements OnApplicationBootstrap, OnModuleDestroy {
   private stopped = false;
   private http?: Server;
 
-  constructor(private readonly auth: AuthService, private readonly rooms: RoomsService) {}
+  constructor(private readonly auth: AuthService, private readonly rooms: RoomsService, private readonly wallets: WalletService) {}
 
   attach(server: Server) {
     this.http = server;
@@ -60,7 +61,7 @@ export class RoomsLive implements OnApplicationBootstrap, OnModuleDestroy {
       if ([...this.peers].filter(p => p.session.user.id === session.user.id).length >= 4) return reject(429);
       this.server.handleUpgrade(request, socket, head, ws => {
         const peer: Peer = { ws, authorization, session, roomId: null, alive: true,
-          busy: 0, window: Date.now(), count: 0, fingerprint: '', seq: 0 };
+          busy: 0, window: Date.now(), count: 0, fingerprint: '', seq: 0, economy: request.headers['x-rongxia-economy'] === '1' };
         this.peers.add(peer);
         // One chain per connection preserves command/reply order. Limit queued
         // frames before adding work, including while the database is slow.
@@ -92,7 +93,7 @@ export class RoomsLive implements OnApplicationBootstrap, OnModuleDestroy {
 
   private async initialize(peer: Peer) {
     try {
-      const room = await this.rooms.read(peer.session.user);
+      const room = await this.rooms.read(peer.session.user,undefined,peer.economy);
       peer.roomId = room.roomId;
       this.send(peer, { type: 'ready', room });
       this.changed(room.roomId);
@@ -118,10 +119,10 @@ export class RoomsLive implements OnApplicationBootstrap, OnModuleDestroy {
       // still owns authorization, transaction locks and exact game versions.
       peer.session = await this.auth.authenticate(peer.authorization);
       const user = peer.session.user;
-      const room = action === 'create' || action === 'quick' ? await this.rooms.create(user, action === 'quick') :
-        action === 'preview' ? await this.rooms.read(user, typeof input.code === 'string' ? input.code : '') :
-          action === 'refresh' ? await this.rooms.read(user) :
-            await this.rooms.command(user, typeof input.roomId === 'string' ? input.roomId : '', action!, input.body);
+      const room = action === 'create' || action === 'quick' ? await this.rooms.create(user, action === 'quick',input.body,peer.economy) :
+        action === 'preview' ? await this.rooms.read(user, typeof input.code === 'string' ? input.code : '',peer.economy) :
+          action === 'refresh' ? await this.rooms.read(user,undefined,peer.economy) :
+            await this.rooms.command(user, typeof input.roomId === 'string' ? input.roomId : '', action!, input.body,peer.economy);
       const old = peer.roomId;
       if (action !== 'preview') {
         peer.roomId = action === 'leave' || room.mySeat === null ? null : room.roomId;
@@ -163,6 +164,11 @@ export class RoomsLive implements OnApplicationBootstrap, OnModuleDestroy {
       if (this.stopped) return;
       for (const peer of this.peers) if (peer.roomId === id) {
         const room = views.get(peer.session.user.id) ?? null;
+        if (room?.economy && !peer.economy) {
+          this.send(peer,{type:'error',error:'CLIENT_UPDATE_REQUIRED'});
+          peer.roomId = null;
+          continue;
+        }
         // Ignore serverTime-only differences without sending idle snapshots.
         const fingerprint = JSON.stringify(room, (key, value) => key === 'serverTime' ? undefined : value);
         if (fingerprint !== peer.fingerprint) {
@@ -211,6 +217,13 @@ export class RoomsLive implements OnApplicationBootstrap, OnModuleDestroy {
     client.on('notification', event => {
       const payload = event.payload ?? '';
       if (/^room:[a-f0-9-]{36}$/.test(payload)) this.changed(payload.slice(5));
+      else if (/^wallet:[a-f0-9-]{36}$/.test(payload)) {
+        const id = payload.slice(7);
+        const peers = [...this.peers].filter(peer => peer.economy && peer.session.user.id === id);
+        if (peers.length) void this.wallets.get(peers[0].session.user).then(wallet => {
+          for (const peer of peers) this.send(peer,{type:'wallet',wallet});
+        }).catch(() => {});
+      }
       else if (/^session:[a-f0-9]{64}$/.test(payload)) {
         for (const peer of this.peers) if (peer.session.tokenHash.toString('hex') === payload.slice(8)) {
           peer.ws.close(4001, 'Login required');
