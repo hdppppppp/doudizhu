@@ -1,8 +1,30 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cards, cardAt, cardHeight, cardWidth, check, drag, exercises, gap, handSpacing, handStart, HandStroke, start } from '../client/assets/Hand.ts';
-import { handFace, kitty, kittyFace, kittyX, trickFace, trickWidth } from '../client/assets/CardLayout.ts';
+import { handFace, kitty, kittyFace, kittyX, remainingPositions, remainingTray, trickFace, trickWidth } from '../client/assets/CardLayout.ts';
 import { handX, handY, tableSpacing } from '../client/assets/Motion.ts';
+
+test('up to twenty unplayed cards fit beside each avatar without crossing the score, button or player hand', () => {
+  for (const side of [0, 1]) {
+    const x = remainingTray.centers[side];
+    const left = x - remainingTray.width / 2, right = x + remainingTray.width / 2;
+    assert.ok(left > (side === 0 ? 210 : 640));
+    assert.ok(right < (side === 0 ? 640 : 1070));
+    for (let count = 0; count <= 20; count++) {
+      const positions = remainingPositions(count, side);
+      assert.equal(positions.length, count);
+      for (const card of positions) {
+        assert.ok(card.x - kitty.width / 2 > left && card.x + kitty.width / 2 < right);
+        assert.ok(card.y - kitty.height / 2 >= 194 && card.y + kitty.height / 2 < 343);
+        assert.ok(card.y + kitty.height / 2 < 372 - 16);
+      }
+      for (let i = 1; i < count; i++) {
+        if (positions[i].y !== positions[i - 1].y) continue;
+        assert.ok(positions[i].x - kitty.width / 2 >= positions[i - 1].x + kittyFace.rank[0] + kittyFace.rank[2] / 2);
+      }
+    }
+  }
+});
 
 test('every exposed rank stays tappable from one to twenty cards across landscape sizes', () => {
   for (const width of [1280, 1330, 1440, 1560, 1600, 1680]) {

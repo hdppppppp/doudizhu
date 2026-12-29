@@ -3,7 +3,7 @@ import {
     native, Node, Sprite, SpriteFrame, sys, UITransform, UIOpacity, Vec3,
 } from 'cc';
 import { cardAt, cards, cardHeight, cardWidth, check, exercises, gap, handSpacing, handStart, HandStroke } from './Hand';
-import { kitty, kittyFace, kittyX, trickFace, trickHeight, trickWidth } from './CardLayout';
+import { kitty, kittyFace, kittyX, remainingPositions, remainingTray, trickFace, trickHeight, trickWidth } from './CardLayout';
 import { smartSwipe } from './SmartSwipe';
 import { finishingHand, freeHand, names, practiceHint, practicePlay } from './Practice';
 import type { Combo } from './Practice';
@@ -13,7 +13,7 @@ import { PlayFlare } from './Flare';
 import { TableArt } from './TableArt';
 import type { Marks } from './TableArt';
 import { Classic } from './Classic';
-import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, myTurn, playedKitty, player, tableMusic } from './Live';
+import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, myTurn, playedKitty, player, settlementHands, tableMusic } from './Live';
 import type { Play, Reply, TableView, LiveEvent } from './Live';
 import { LiveHud } from './LiveHud';
 import type { Control } from './LiveHud';
@@ -61,6 +61,8 @@ export class Table extends Component {
     private rightName!: Label;
     private handLayer!: Node;
     private flightLayer!: Node;
+    private remainingLayer!: Node;
+    private remainingKey = '';
     private leads: Node[] = [];
     private title!: Label;
     private shortcut!: Label;
@@ -164,6 +166,8 @@ export class Table extends Component {
         this.flightLayer = this.layer(this.board, 'Flight', 0, 0, 1280, 720);
         const front = this.layer(this.board, 'Sparks', 0, 0, 1280, 720);
         this.flare = new PlayFlare(back, front, this.flareAtlas!, this.burstAtlas!);
+        this.remainingLayer = this.layer(this.board, 'RemainingHands', 0, 0, 1280, 720);
+        this.remainingLayer.active = false;
 
         this.badge(86, 690, 104, 35, '#FFD375', '#FFF0AA', '我  地主', 18, '#743805');
         this.count = this.text(this.board, '', 244, 690, 20, cream);
@@ -732,6 +736,9 @@ export class Table extends Component {
     }
 
     private startPractice(mode: string) {
+        this.remainingLayer.active = false;
+        this.remainingKey = '';
+        this.flightLayer.active = this.previous.node.active = true;
         this.round = mode === 'endgame' ? finish : mode === 'free' ? free : 0;
         this.hud.root.active = false;
         this.controls.node.active = this.practice.active = true;
@@ -835,6 +842,8 @@ export class Table extends Component {
         this.classic = undefined;
         this.live = new LiveSession(true);
         this.board.active = false;
+        this.remainingLayer.active = false;
+        this.remainingKey = '';
         this.backPending = false;
         this.replayIn = 0;
         this.fx.clear();
@@ -965,6 +974,35 @@ export class Table extends Component {
         this.count.string = this.selected.size ? '已选 ' + this.selected.size + ' / ' + this.deck.length + ' 张' :
             '剩余 ' + g.hand.length + ' 张';
         this.count.color = tint(g.hand.length <= 2 ? gold : cream);
+        this.showRemaining(table);
+    }
+
+    private showRemaining(table: TableView) {
+        const hands = settlementHands(table);
+        const visible = hands.length === 2;
+        this.remainingLayer.active = visible;
+        this.flightLayer.active = this.previous.node.active = !visible;
+        if (!visible) { this.remainingKey = ''; return; }
+        // Settlement replaces the final trick, leaving scores, controls and our hand visible.
+        this.clock.finish();
+        this.flare.clear();
+        this.oldTrick.active = false;
+        const key = table.game.gameId + ':' + table.game.deal + ':' + table.mySeat + ':' +
+            hands.map(hand => hand.cards.join('/')).join('|');
+        if (key === this.remainingKey) return;
+        this.remainingKey = key;
+        for (const child of [...this.remainingLayer.children]) child.destroy();
+        hands.forEach(({ seat, cards }, side) => {
+            const x = remainingTray.centers[side];
+            this.box(this.remainingLayer, x, remainingTray.y, remainingTray.width, remainingTray.height,
+                14, '#123633', '#88B79D');
+            this.text(this.remainingLayer, player(table, seat) + '  ·  剩余 ' + cards.length + ' 张', x, 182, 20, cream);
+            if (!cards.length) this.text(this.remainingLayer, '已出完', x, 258, 26, '#C6EAD1');
+            const positions = remainingPositions(cards.length, side);
+            cards.forEach((id, i) => this.card(this.remainingLayer, id, positions[i].x, positions[i].y, 'kitty'));
+        });
+        console.log('[Rongxia] remaining hands ' + hands.map(hand => hand.seat + '=' + hand.cards.join(',')).join(' ') +
+            ' score ' + table.game.scores[table.mySeat]);
     }
 
     private tablePlay(target: Play, table: TableView, event: LiveEvent | null) {

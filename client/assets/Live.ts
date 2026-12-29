@@ -13,6 +13,7 @@ export type OnlineGame = {
     finalRob?: boolean,
     doubles?: (number | null)[],
     hand: string[], hint: string[], counts: number[], target: Play | null, deal: number,
+    remainingHands?: string[][],
     serverTime: number, deadline: number, multiplier: number, winner: number | null,
     spring: 'spring' | 'reverse' | null, scores: number[], events: LiveEvent[],
 };
@@ -25,6 +26,11 @@ export type Reply = { action: Action, table?: TableView, error?: string, done?: 
 export function tableMusic({ game, mySeat }: TableView): 'table' | 'urgent' | 'win' | 'lose' {
     if (game.phase === 'settled') return game.scores[mySeat] > 0 ? 'win' : 'lose';
     return game.phase === 'play' && game.counts.some(count => count > 0 && count <= 2) ? 'urgent' : 'table';
+}
+
+export function settlementHands({ game, mySeat }: TableView): { seat: number, cards: string[] }[] {
+    if (game.phase !== 'settled' || game.remainingHands?.length !== 3) return [];
+    return [(mySeat + 2) % 3, (mySeat + 1) % 3].map(seat => ({ seat, cards: [...game.remainingHands![seat]] }));
 }
 
 export const factors = [1, 2, 4];

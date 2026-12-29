@@ -55,6 +55,7 @@ test('each offline hand has one human and two computers, hides the kitty and sup
   assert.deepEqual(table.game.hint, []);
   assert.equal(new Set(table.game.hand).size, 17);
   assert.equal('hands' in table.game, false);
+  assert.equal('remainingHands' in table.game, false);
   table.game.hand.pop();
   assert.equal(match.table().game.hand.length, 17);
   const next = new Classic().table();
@@ -134,6 +135,9 @@ test('one human can bid, play and pass to settlement using the same snapshots, h
     assert.equal(game.doubles[0], [1, 2, 4][i % 3]);
     assert.equal(game.events.filter(e => e.action === 'double').length, 3);
     assert.equal(game.counts[game.winner], 0);
+    assert.deepEqual(game.remainingHands.map(hand => hand.length), game.counts);
+    assert.deepEqual(game.remainingHands[table.mySeat], game.hand);
+    assert.equal(new Set(game.remainingHands.flat()).size, game.remainingHands.flat().length);
     assert.equal(game.scores.reduce((a, b) => a + b), 0);
     assert.equal(Math.abs(game.scores[0]), game.highBid * game.multiplier * (game.landlord === 0 ? 2 : 1));
   }

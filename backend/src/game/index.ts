@@ -329,6 +329,7 @@ export function view(game: GameState, seat: number, now: number) {
     doubles: [...(game.doubles ?? [null, null, null])],
     kitty: game.phase === 'bid' ? [] : [...game.kitty],
     hand: [...game.hands[seat]], counts: game.hands.map(hand => hand.length),
+    ...(game.phase === 'settled' ? { remainingHands: game.hands.map(hand => [...hand]) } : {}),
     target: game.target && { ...game.target, cards: [...game.target.cards] },
     deadline: game.doubling ? Math.max(...pendingDeadlines(game)) : game.deadline,
     serverTime: now, bombs: game.bombs, multiplier: game.multiplier,

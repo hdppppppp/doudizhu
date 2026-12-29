@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LiveSession, bidName, decisionVoice, liveError, liveTip, myTurn, playedKitty, player, tableMusic } from '../client/assets/Live.ts';
+import { LiveSession, bidName, decisionVoice, liveError, liveTip, myTurn, playedKitty, player, settlementHands, tableMusic } from '../client/assets/Live.ts';
 
 const target = { seat: 0, cards: ['3D'], type: 'single' };
 const played = {
@@ -51,6 +51,22 @@ test('only active play uses urgent music and a fresh deal restores the normal tr
   assert.equal(tableMusic(table({ counts: [3, 5, 9] })), 'table');
   assert.equal(tableMusic(table({ phase: 'bid' })), 'table');
   assert.equal(tableMusic(table({ phase: 'double' })), 'table');
+});
+
+test('settlement hands map to the left and right opponents for every seat and either result', () => {
+  const remainingHands = [['AS', '2H'], [], ['RB']];
+  for (const scores of [[2, -1, -1], [-2, 1, 1]]) {
+    for (let mySeat = 0; mySeat < 3; mySeat++) {
+      const t = { ...table({ phase: 'settled', scores, remainingHands }), mySeat };
+      const hands = settlementHands(t);
+      assert.deepEqual(hands.map(hand => hand.seat), [(mySeat + 2) % 3, (mySeat + 1) % 3]);
+      for (const hand of hands) assert.deepEqual(hand.cards, remainingHands[hand.seat]);
+      hands[0].cards.push('3D');
+      assert.equal(remainingHands.flat().includes('3D'), false);
+      assert.deepEqual(settlementHands({ ...t, game: { ...t.game, phase: 'play' } }), []);
+    }
+  }
+  assert.deepEqual(settlementHands(table({ phase: 'settled' })), []);
 });
 
 test('WS snapshots keep command acknowledgements separate and replace frequent polling with a watchdog', () => {

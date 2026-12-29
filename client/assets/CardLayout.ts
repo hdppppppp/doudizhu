@@ -20,3 +20,11 @@ export const kittyFace: Face = {
 export const trickWidth = 70, trickHeight = 94;
 export const kitty = { y: 119, width: 46, height: 60, spacing: 36, panelWidth: 336, panelHeight: 72 };
 export const kittyX = (i: number) => 640 + (i - 1) * kitty.spacing;
+
+export const remainingTray = { centers: [410, 870], y: 254, width: 384, height: 178 };
+export function remainingPositions(count: number, side: number) {
+    return Array.from({ length: count }, (_, i) => {
+        const row = Math.floor(i / 10), columns = Math.min(10, count - row * 10);
+        return { x: remainingTray.centers[side] + (i % 10 - (columns - 1) / 2) * 34, y: 224 + row * 70 };
+    });
+}

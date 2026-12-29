@@ -87,6 +87,30 @@ test('R01 all pass redeals, then the third deal has a bounded one-point fallback
   equal(game.hands[opener].length, 20);
 });
 
+test('remaining hands are revealed to every seated player only after either side settles', () => {
+  const bid = newGame([false, false, false], 0);
+  for (let seat = 0; seat < 3; seat++) equal('remainingHands' in view(bid, seat, 1), false);
+  act(bid, bid.turn, 'bid', { bid: 1 }, 1);
+  while (bid.phase === 'bid') act(bid, bid.turn, 'bid', { bid: 0 }, 1);
+  for (let seat = 0; seat < 3; seat++) equal('remainingHands' in view(bid, seat, 1), false);
+  for (const winner of [0, 1]) {
+    const game = start();
+    game.hands = [['3H'], ['4D', '4C'], ['5S']];
+    game.turn = winner;
+    for (let seat = 0; seat < 3; seat++) equal('remainingHands' in view(game, seat, 1), false);
+    act(game, winner, 'play', { cards: [...game.hands[winner]] }, 2);
+    equal(game.phase, 'settled');
+    for (let seat = 0; seat < 3; seat++) {
+      const result = view(game, seat, 3);
+      deepStrictEqual(result.remainingHands, game.hands);
+      deepStrictEqual(result.remainingHands?.map(hand => hand.length), result.counts);
+      deepStrictEqual(view(JSON.parse(JSON.stringify(game)), seat, 4).remainingHands, game.hands);
+      result.remainingHands![2].pop();
+      deepStrictEqual(game.hands[2], ['5S']);
+    }
+  }
+});
+
 test('invalid bids, out-of-turn actions and expired turns preserve all state', () => {
   const game = newGame([false, false, false], 0);
   const seat = game.turn;

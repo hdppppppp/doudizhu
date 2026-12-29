@@ -134,6 +134,7 @@ test('two service instances push HTTP/WS room changes and isolate all three priv
     assert.equal(v.mySeat, i);
     assert.ok(v.game && 'hand' in v.game);
     assert.equal('hands' in v.game, false);
+    assert.equal('remainingHands' in v.game, false);
     assert.equal(v.game.hand.length, 17);
     return v.game.hand;
   });
@@ -182,7 +183,13 @@ test('three WS clients complete a deal, receive the same scores and return to th
   }
   assert.ok(room.game && 'scores' in room.game && room.game.phase === 'settled');
   assert.equal(room.game.scores.reduce((a, b) => a + b, 0), 0);
-  for (const view of views) assert.deepEqual((view.game as any).scores, room.game.scores);
+  for (const view of views) {
+    const game = view.game as any;
+    assert.deepEqual(game.scores, room.game.scores);
+    assert.deepEqual(game.remainingHands, room.game.remainingHands);
+    assert.deepEqual(game.remainingHands.map((hand: string[]) => hand.length), game.counts);
+    assert.deepEqual(game.remainingHands[view.mySeat!], game.hand);
+  }
   const body = { gameId: room.game.gameId, version: room.game.version };
   for (const peer of peers) await peer.room('next', room, body);
   const waiting = await peers[0].room('refresh');
