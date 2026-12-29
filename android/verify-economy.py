@@ -120,7 +120,18 @@ try:
     assert first['economy']['tierId']=='casual'
     assert wait_wallet(lambda w:w['reserved']==1280)['balance']==12000
     device.screen('04-coins-table')
-    device.table_tap(952,51)
+    device.table_tap(104,44)
+    recorded=call('/v1/rooms/current')['game']
+    assert recorded['props']['recorderActive'] and recorded['props']['recorder']==0
+    device.screen('04-recorder-active')
+    device.table_tap(104,44)
+    device.screen('04-recorder-collapsed')
+    device.table_tap(104,44)
+    assert call('/v1/rooms/current')['game']['props']['recorder']==0
+    device.table_tap(528,692)
+    device.screen('04-wallet-details')
+    device.table_tap(528,692)
+    device.table_tap(1038,44)
     device.lobby_controls()
     assert call('/v1/rooms/current')['game']['gameId']==first['game']['gameId']
     assert call('/v1/wallet')['reserved']==1280
@@ -129,12 +140,12 @@ try:
     device.wait_for('[Rongxia] live ')
     assert call('/v1/rooms/current')['game']['gameId']==first['game']['gameId']
     device.screen('05-cold-resume')
-    device.table_tap(1133,51)
+    device.table_tap(1176,44)
     find('认输并离桌？')
     device.screen('06-forfeit-confirm')
     press('继续对局')
     assert call('/v1/wallet')['balance']==12000
-    device.table_tap(1133,51)
+    device.table_tap(1176,44)
     press('认输离桌 · -[0-9,]+')
     after_forfeit=wait_wallet(lambda w:w['reserved']==0)
     assert after_forfeit['balance'] in (10720,11360)
@@ -153,7 +164,11 @@ try:
     assert wallet['reserved']==0
     assert wallet['balance']==after_forfeit['balance']+settlement['delta']==settlement['balanceAfter']
     device.screen('07-coins-settlement')
-    device.table_tap(640,444)
+    device.table_tap(472,622)
+    device.screen('07-inspect-table')
+    device.table_tap(480,416)
+    device.screen('07-result-reopened')
+    device.table_tap(808,622)
     next_game=call('/v1/rooms/current')
     assert next_game['game']['gameId']!=second['game']['gameId']
     assert call('/v1/wallet')['reserved']==1280

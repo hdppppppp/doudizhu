@@ -118,10 +118,10 @@ def point(x, y):
 
 
 def card_x(index, count, wide_faces):
-    # Aim at the visible rank, not the covered center. Older test packages
-    # have a fixed 53-unit gap; 1.0.3 uses additional width on wide displays.
-    spacing = min(64, max(55, int((width / scale - 228) / 19))) if wide_faces else 53
-    return 640 + (index - (count - 1) / 2) * spacing - (39 if wide_faces else 22)
+    # Aim at the exposed index of the 142-unit card face. Wider displays
+    # reveal more of each card while keeping the whole hand centered.
+    spacing = min(64, max(54, int((width / scale - 242) / 19))) if wide_faces else 53
+    return 640 + (index - (count - 1) / 2) * spacing - (43 if wide_faces else 22)
 
 
 def tap(x, y):
@@ -380,8 +380,8 @@ def check_table_voice(original, original_label, original_speaker):
     def play_first(pack, effects_on):
         time.sleep(.6)
         before = len(markers())
-        table_tap(630, 444)
-        table_tap(863, 444)
+        table_tap(630, 416)
+        table_tap(863, 416)
         time.sleep(.6)
         events = "\n".join(markers()[before:])
         assert re.search(r"SFX play vo_straight [\d.]+ " + re.escape(pack) + r"$", events, re.M), events
@@ -403,7 +403,7 @@ def check_table_voice(original, original_label, original_speaker):
     lobby_tap("返回设置")
     lobby_tap("完成")
     # Right after a win, re-enter the same puzzle.
-    table_tap(410, 444)
+    table_tap(410, 416)
     play_first("sc", False)
     screen("01-mp3-play-muted-effects")
     lobby_tap("设置")
@@ -420,10 +420,10 @@ def check_table_voice(original, original_label, original_speaker):
     assert any(n.get("content-desc") == "配音语言，普通话，女声" for n in lobby_controls())
     lobby_tap("完成")
     before = len(markers())
-    table_tap(410, 444)
+    table_tap(410, 416)
     time.sleep(.55)
-    table_tap(630, 444)
-    table_tap(863, 444)
+    table_tap(630, 416)
+    table_tap(863, 416)
     time.sleep(.6)
     events = "\n".join(markers()[before:])
     assert "SFX play run " in events and "SFX play vo_" not in events, events
@@ -471,6 +471,10 @@ def play_live(interrupt_service=None, *, classic=False, stay=False):
         if "FATAL EXCEPTION" in log or "Fatal signal" in log:
             raise AssertionError("App crashed on the live table")
         current = log.rsplit("Native lobby ready", 1)[-1]
+        # A previous game may have been forfeited without restarting the app.
+        starts = list(re.finditer(r"\[Rongxia\] " + mode + r" bid v1 (?:mine|wait)", current))
+        if starts:
+            current = current[starts[-1].start():]
         moves = pattern.findall(current)
         if not moves:
             time.sleep(.3)
@@ -489,9 +493,9 @@ def play_live(interrupt_service=None, *, classic=False, stay=False):
             if stay:
                 return
             if classic:
-                table_tap(952, 51)
+                table_tap(112, 44)
             else:
-                table_tap(640, 444)
+                table_tap(808, 622)
             return
         if turn == "wait" or version in acted:
             time.sleep(.25)
@@ -502,17 +506,18 @@ def play_live(interrupt_service=None, *, classic=False, stay=False):
             continue
         acted.add(version)
         if phase == "bid":
-            table_tap(768, 444)  # Call or rob.
+            table_tap(800, 416)  # Call or rob.
         elif phase == "double":
-            table_tap(884, 444)  # Super double.
+            screen("classic-double" if classic else "06-double-controls")
+            table_tap(824, 416)  # Super double.
         elif int(hint):
-            table_tap(747, 444)
+            table_tap(780, 416)
             if not first_play:
                 first_play = int(version)
                 screen("classic-hint" if classic else "10-hint")
-            table_tap(961, 444)
+            table_tap(988, 416)
         else:
-            table_tap(319, 444)
+            table_tap(292, 416)
     raise AssertionError("The live game did not settle in time")
 
 
@@ -593,16 +598,16 @@ if __name__ == "__main__":
         foreground()
         adb("shell", "input", "swipe", *point(ranks[19], 660), *point(ranks[18], 660), 350)
         wait_for("[Rongxia] selected 2")
-        tap(410, 444)
+        tap(410, 416)
         tap(ranks[0], 590)
         wait_for("[Rongxia] selected 1")
-        tap(410, 444)
+        tap(410, 416)
         foreground()
         adb("shell", "input", "swipe", *point(ranks[12], 590), *point(ranks[16], 590), 550)
         wait_for("[Rongxia] selected 5")
         time.sleep(.6)
         screen("02-swipe")
-        tap(410, 444)
+        tap(410, 416)
         # Index 12 (8) through 15 (5) needs the next 4. Index 17 adds
         # one 4 too many. Both gestures must leave the play uncommitted.
         for end, count, label in [(15, 4, "extend"), (17, 6, "trim")]:
@@ -612,41 +617,41 @@ if __name__ == "__main__":
             time.sleep(.35)
             screen("02-swipe-" + label)
             assert "[Rongxia] passed 1" not in logs(), "A swipe played the cards without approval"
-            tap(410, 444)
-        tap(630, 444)
+            tap(410, 416)
+        tap(630, 416)
         wait_for("[Rongxia] hint 5")
-        tap(863, 444)
+        tap(863, 416)
         wait_for("[Rongxia] passed 1")
         wait_for("SFX play vo_straight")
         wait_for("Kotlin confirmPlay")
         screen("03-play")
         for number, count in [(2, 2), (3, 4)]:
-            tap(863, 444)
+            tap(863, 416)
             wait_for(f"[Rongxia] exercise {number} hand 20")
-            tap(630, 444)
+            tap(630, 416)
             wait_for(f"[Rongxia] hint {count}")
-            tap(863, 444)
+            tap(863, 416)
             wait_for(f"[Rongxia] passed {number}")
             wait_for("SFX play vo_pair_2" if number == 2 else "SFX play vo_bomb")
         time.sleep(.6)
         screen("04-bomb")
-        tap(863, 444)
+        tap(863, 416)
         wait_for("[Rongxia] exercise 4 hand 6")
         for combo, left in [("bomb", 2), ("single", 1), ("single", 0)]:
-            tap(630, 444)
-            tap(863, 444)
+            tap(630, 416)
+            tap(863, 416)
             wait_for(f"[Rongxia] passed 4 {combo} remaining {left}")
             if left:
                 wait_for(f"SFX play vo_left_{left}")
                 time.sleep(1.4)
             screen("04-remaining-" + str(left))
-        tap(863, 444)
+        tap(863, 416)
         wait_for("[Rongxia] exercise 5 hand 20")
         if args.media:
             time.sleep(.55)
             screen("04-jokers-in-hand")
-        tap(630, 444)
-        tap(863, 444)
+        tap(630, 416)
+        tap(863, 416)
         wait_for("[Rongxia] passed 5 rocket remaining 18")
         time.sleep(.85)
         screen("04-rocket")
