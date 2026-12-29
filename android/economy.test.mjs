@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveSession, liveError, liveTip } from '../client/assets/Live.ts';
+import { amount, settlementRows } from '../client/assets/TablePresentation.ts';
 
 function table() {
   return {code:'012345',quick:true,mySeat:0,seats:[{computer:false,username:'我'},{computer:true,username:null},{computer:true,username:null}],
@@ -16,6 +17,20 @@ test('coin settlement uses the confirmed capped amount and free modes retain rul
   assert.equal(liveTip(paid),'地主胜  ·  金豆 +1280');
   assert.equal(liveTip(paid,640),'地主胜  ·  金豆 +640');
   assert.equal(liveTip({...paid,economy:undefined}),'地主胜  ·  本局 +512 分');
+});
+
+test('settlement rows put the current seat first and use the confirmed coin delta at the cap', () => {
+  const paid = table();
+  assert.deepEqual(settlementRows(paid).map(r => [r.seat, r.multiplier, r.delta]),
+    [[0, 128, 1280], [2, 64, -640], [1, 64, -640]]);
+  const farmer = { ...paid, mySeat: 2, economy: { ...paid.economy, settlement: { ...paid.economy.settlement, delta: -640 } } };
+  assert.deepEqual(settlementRows(farmer).map(r => [r.seat, r.delta]), [[2, -640], [1, -640], [0, 1280]]);
+  const confirmed = { ...paid, economy: { ...paid.economy, settlement: { ...paid.economy.settlement, delta: 0 } } };
+  assert.equal(settlementRows(confirmed)[0].delta, 0);
+  assert.deepEqual(settlementRows({ ...paid, economy: undefined }).map(r => r.delta), [512, -256, -256]);
+  assert.equal(amount(12000), '12,000');
+  assert.equal(amount(-1280, true), '−1,280');
+  assert.equal(amount(640, true), '+640');
 });
 
 test('wallet-only updates replace the wallet without replaying the settled hand',()=>{

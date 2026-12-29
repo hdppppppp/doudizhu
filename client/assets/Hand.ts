@@ -10,8 +10,8 @@ export const exercises = [
 ];
 // Dimensions describe the solid face of S06605. Its transparent shadow does
 // not get a hit target. A wide screen can expose more of each card.
-export const cardWidth = 128, cardHeight = 172;
-export const gap = 55;
+export const cardWidth = 142, cardHeight = 190;
+export const gap = 54;
 export const handSpacing = (width: number) =>
     Math.min(64, Math.max(gap, Math.floor((width - cardWidth - 100) / 19)));
 export const handStart = (count: number, spacing = gap) => (1280 - (count - 1) * spacing - cardWidth) / 2;

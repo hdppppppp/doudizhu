@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cards, check, exercises, gap, start, cardWidth, cardHeight } from '../client/assets/Hand.ts';
-import { trickWidth, trickHeight } from '../client/assets/CardLayout.ts';
+import { kitty, trickWidth, trickHeight } from '../client/assets/CardLayout.ts';
 import { center, flight, handX, handY, impact, MotionClock, pose, projectile, seatY, stagger, tableX, tableY, travel } from '../client/assets/Motion.ts';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, a + ' != ' + b);
@@ -33,7 +33,8 @@ for (const [round, exercise] of exercises.entries()) {
             const radians = p.angle * Math.PI / 180;
             const halfHeight = (cardHeight + (trickHeight - cardHeight) * p.face) / 2 * Math.cos(radians)
               + (cardWidth + (trickWidth - cardWidth) * p.face) / 2 * Math.abs(Math.sin(radians));
-            assert.ok(p.y - p.scale * halfHeight >= 205, 'card corners clear the bottom of the kitty');
+            assert.ok(p.y - p.scale * halfHeight >= Math.max(kitty.y, kitty.practiceY) + kitty.panelHeight / 2 + 16,
+              'card corners clear the kitty in both practice and live layouts');
             assert.ok(p.scale >= .9 && p.scale <= 1.22);
             assert.ok(p.face >= lastFace && p.face <= 1);
             lastFace = p.face;
@@ -70,7 +71,7 @@ test('bomb and rocket reach the announced impact point, including off-center thr
     for (let time = .101; time < hit; time += .001) {
       projectile(p, x, time, rocket);
       highest = Math.min(highest, p.y);
-      assert.ok(p.y - 77 * p.scale > 197);
+      assert.ok(p.y - 77 * p.scale > Math.max(kitty.y, kitty.practiceY) + kitty.panelHeight / 2 + 16);
       assert.ok(p.x > 80 && p.x < 1200);
     }
     assert.ok(highest < tableY);

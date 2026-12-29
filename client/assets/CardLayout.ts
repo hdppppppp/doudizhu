@@ -6,8 +6,8 @@ export type Face = { rank: Mark, suit: Mark, corner?: Mark, joker: Mark, portrai
 // Keep the corner index inside one exposed strip, even with 20 cards.
 // The next sheet naturally covers the lower-right pip until it moves away.
 export const handFace: Face = {
-    rank: [-39, 55, 46, 46], suit: [-39, 13, 35, 35], corner: [30, -50, 73, 73],
-    joker: [-43, 5, 27, 146], portrait: [0, 0, 125, 168],
+    rank: [-43, 61, 51, 51], suit: [-43, 14, 39, 39], corner: [33, -55, 81, 81],
+    joker: [-47, 5, 30, 162], portrait: [0, 0, 138, 186],
 };
 export const trickFace: Face = {
     rank: [-16, 26, 34, 34], suit: [-16, -4, 25, 25], corner: [16, -27, 34, 34],
@@ -18,7 +18,7 @@ export const kittyFace: Face = {
     joker: [-13, 1, 9, 49], portrait: [0, 0, 44, 58],
 };
 export const trickWidth = 70, trickHeight = 94;
-export const kitty = { y: 119, width: 46, height: 60, spacing: 36, panelWidth: 336, panelHeight: 72 };
+export const kitty = { x: 894, y: 44, practiceY: 119, width: 46, height: 60, spacing: 40, panelWidth: 164, panelHeight: 72 };
 export const kittyX = (i: number) => 640 + (i - 1) * kitty.spacing;
 
 export const remainingTray = { centers: [410, 870], y: 254, width: 384, height: 178 };

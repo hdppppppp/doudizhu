@@ -16,6 +16,8 @@ import { Classic } from './Classic';
 import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, myTurn, playedKitty, player, settlementHands, tableMusic } from './Live';
 import type { Play, Reply, TableView, LiveEvent } from './Live';
 import { LiveHud } from './LiveHud';
+import { TableSettlement } from './TableSettlement';
+import { actionY } from './TablePresentation';
 import type { Control } from './LiveHud';
 import { captionDelay, center, flight, handX, handY, impact, mix, MotionClock, out, pose,
     seatY, smooth, stagger, tableX, tableY, travel, unit } from './Motion';
@@ -52,6 +54,7 @@ export class Table extends Component {
     private kittyKey = '';
     private practice!: Node;
     private hud!: LiveHud;
+    private settlement!: TableSettlement;
     private live = new LiveSession(true);
     private classic?: Classic;
     private savedOffline = '';
@@ -60,6 +63,8 @@ export class Table extends Component {
     private pollIn = 0;
     private leftName!: Label;
     private rightName!: Label;
+    private leftRemaining!: Label;
+    private rightRemaining!: Label;
     private handLayer!: Node;
     private flightLayer!: Node;
     private remainingLayer!: Node;
@@ -119,10 +124,9 @@ export class Table extends Component {
 
         this.board = this.layer(this.stage, 'Board', 0, 0, 1280, 720);
         this.board.active = false;
-        this.art?.draw(this.board, 'left', -496, 104, 114, 114);
-        this.art?.draw(this.board, 'right', 496, 104, 114, 114);
-        this.kittyPanel = this.box(this.board, center, kitty.y, kitty.panelWidth, kitty.panelHeight, 11, '#103E37', '#ECB669');
-        this.text(this.board, '底牌', 528, kitty.y, 21, cream);
+        this.art?.draw(this.board, 'left', -544, 130, 108, 108);
+        this.art?.draw(this.board, 'right', 544, 130, 108, 108);
+        this.kittyPanel = this.box(this.board, kitty.x, kitty.y, kitty.panelWidth, kitty.panelHeight, 10, '#E7F1FD', '#FFFFFF');
         this.practice = this.layer(this.board, 'Practice', 0, 0, 1280, 720);
         this.button(124, 51, 154, '‹ 大厅', '#123633', '#D5B47C', cream, () => this.returnToLobby());
         this.badge(270, 49, 70, 36, '#AA372A', '#EFA55F', '练习', 20, cream);
@@ -135,26 +139,30 @@ export class Table extends Component {
         this.button(1133, 51, 166, '好友房  ›', '#9DEBD1', '#DAFFEB', '#105041', () => {
             if (isAndroid()) native.reflection.callStaticMethod(activity, 'openRoom', '()V');
         });
-        this.text(this.practice, '地主', 752, kitty.y, 21, gold);
-        this.leftName = this.text(this.board, '阿橘', 144, 337, 27, cream);
-        this.opponentCount = this.text(this.board, '', 144, 372, 20, '#C6EAD1');
-        this.rightName = this.text(this.board, '白团', 1136, 337, 27, cream);
-        this.otherCount = this.text(this.board, '电脑  ·  17 张', 1136, 372, 20, '#C6EAD1');
+        this.text(this.practice, '底牌', 640, 162, 16, cream);
+        this.leftName = this.text(this.board, '阿橘', 96, 310, 23, cream);
+        this.opponentCount = this.text(this.board, '', 96, 344, 19, '#C6EAD1');
+        this.rightName = this.text(this.board, '白团', 1184, 310, 23, cream);
+        this.otherCount = this.text(this.board, '电脑', 1184, 344, 19, '#C6EAD1');
+        this.box(this.board, 176, 252, 48, 64, 9, '#172F60', '#84ACD5');
+        this.box(this.board, 1104, 252, 48, 64, 9, '#172F60', '#84ACD5');
+        this.leftRemaining = this.text(this.board, '', 176, 252, 34, cream);
+        this.rightRemaining = this.text(this.board, '', 1104, 252, 34, cream);
 
         const captions = this.layer(this.board, 'Captions', 0, 0, 1280, 720);
         this.captions = captions.addComponent(UIOpacity);
-        this.previous = this.text(captions, '', center, 228, 23, cream);
+        this.previous = this.text(captions, '', center, 198, 21, cream);
         this.leads = lessons.map(exercise => {
             const group = this.layer(this.board, 'Opponent', 0, 360 - tableY, 400, 96);
             group.addComponent(UIOpacity);
             exercise.lead.forEach((c, i) => this.card(group, c, tableX(i, exercise.lead.length), 360));
             return group;
         });
-        this.message = this.text(captions, '', center, 380, 22, cream);
+        this.message = this.text(captions, '', center, 360, 22, cream);
         this.controls = this.layer(this.board, 'Actions', 0, 0, 1280, 720).addComponent(UIOpacity);
-        this.resetAction = this.button(410, 444, 192, '重选', '#19564D', '#9EC1A8', cream, () => this.reset());
-        this.hintAction = this.button(630, 444, 192, '提示', '#9DEBD1', '#DAFFEB', '#105041', () => this.hint());
-        this.action = this.button(863, 444, 218, '出牌', '#FFCE5B', '#FFF3A7', '#733413', () => this.play());
+        this.resetAction = this.button(410, actionY, 192, '重选', '#19564D', '#9EC1A8', cream, () => this.reset());
+        this.hintAction = this.button(630, actionY, 192, '提示', '#9DEBD1', '#DAFFEB', '#105041', () => this.hint());
+        this.action = this.button(863, actionY, 218, '出牌', '#FFCE5B', '#FFF3A7', '#733413', () => this.play());
         const live = this.layer(this.board, 'Online', 0, 0, 1280, 720);
         this.hud = new LiveHud(live, {
             text: (...args) => this.text(live, ...args),
@@ -175,6 +183,15 @@ export class Table extends Component {
         this.badge(86, 690, 104, 35, '#FFD375', '#FFF0AA', '我  地主', 18, '#743805');
         this.count = this.text(this.board, '', 244, 690, 20, cream);
         this.guide = this.text(this.board, '', 640, 690, 19, '#BCE0CD');
+        // HUD popovers must cover the hand; the shared selection count stays above the footer.
+        live.setSiblingIndex(this.board.children.length - 1);
+        this.count.node.setSiblingIndex(this.board.children.length - 1);
+        const result = this.layer(this.board, 'Settlement', 0, 0, 1280, 720);
+        this.settlement = new TableSettlement(result, {
+            text: (...args) => this.text(result, ...args),
+            box: (...args) => this.box(result, ...args),
+            button: (...args) => this.button(...args, result),
+        }, action => this.choose(action));
         this.muted = sys.localStorage.getItem(silentKey) === '1';
         this.voiceOn = sys.localStorage.getItem(voiceKey) !== '1';
         this.syncMotion();
@@ -367,15 +384,16 @@ export class Table extends Component {
 
     private button(x: number, y: number, width: number, title: string, fill: string, edge: string, color: string,
         run: () => void, parent = this.controls?.node ?? this.practice) {
-        const node = this.layer(parent, 'Button', x - center, 360 - y, width, 62);
+        const height = y >= 680 ? 40 : 62;
+        const node = this.layer(parent, 'Button', x - center, 360 - y, width, height);
         const cue = title === '‹ 大厅' || title === '暂离' || title.startsWith('返回') || title.startsWith('离开')
             ? 'uiBack' : 'uiClick';
         this.buttons.push({ x, y, width, run, node, cue });
         if (this.art) {
             const style = fill === '#FFCE5B' ? 'gold' : fill === '#9DEBD1' ? 'hint' : 'cool';
-            this.art.draw(node, style, 0, 0, width + 7, 70);
+            this.art.draw(node, style, 0, 0, width + 7, height + 8);
             color = style === 'gold' ? '#6F3004' : style === 'hint' ? '#123E78' : '#FFFFFF';
-        } else this.box(node, center, 360, width, 62, 30, fill, edge);
+        } else this.box(node, center, 360, width, height, height / 2, fill, edge);
         return this.text(node, title, center, 360, 27, color);
     }
 
@@ -585,7 +603,7 @@ export class Table extends Component {
         const node = this.message.node;
         this.clock.play(node, .22, t => {
             const offset = (1 - t) * 8 * Math.sin(4 * Math.PI * t);
-            node.setPosition(offset, -20, 0);
+            node.setPosition(offset, 0, 0);
         });
     }
 
@@ -645,7 +663,7 @@ export class Table extends Component {
         this.landed = false;
         this.won = this.round < finish || remaining === 0;
         this.lastChoice = ids;
-        this.message.node.setPosition(0, -20, 0);
+        this.message.node.setPosition(0, 0, 0);
         this.captions.opacity = 0;
         this.message.string = message;
         this.message.color = tint(cream);
@@ -750,7 +768,13 @@ export class Table extends Component {
         this.flightLayer.active = this.previous.node.active = true;
         this.round = mode === 'endgame' ? finish : mode === 'free' ? free : 0;
         this.hud.root.active = false;
+        this.settlement.root.active = false;
+        this.kittyPanel.setPosition(0, 360 - kitty.practiceY, 0);
         this.controls.node.active = this.practice.active = true;
+        this.guide.node.active = true;
+        this.count.node.setPosition(244 - center, 360 - 690, 0);
+        this.count.fontSize = 20;
+        this.leftRemaining.string = this.rightRemaining.string = '';
         this.leftName.string = '阿橘';
         this.rightName.string = '白团';
         this.leftName.color = this.rightName.color = tint(cream);
@@ -829,7 +853,10 @@ export class Table extends Component {
     private present(table: TableView, now: number) {
         const change = this.live.accept(table, now);
         if (!change) {
-            if (this.live.table === table) this.hud.show(table, !!this.classic);
+            if (this.live.table === table) {
+                this.hud.show(table, !!this.classic);
+                this.settlement.show(table, !!this.classic);
+            }
             return;
         }
         if (change.recovered) {
@@ -903,6 +930,7 @@ export class Table extends Component {
     private choose(action: Control, value?: number) {
         const table = this.live.table;
         if (!table || !this.live.canInteract(action === 'temp')) return;
+        if (action === 'result') return this.settlement.show(table, !!this.classic, true);
         if (action === 'temp') {
             if (table.quick && table.game.phase === 'settled' && !this.live.offline) return this.choose('leave');
             return this.returnToLobby();
@@ -946,6 +974,10 @@ export class Table extends Component {
         if (first || g.phase !== 'double' || !myTurn(table)) this.cancelInput();
         this.clock.finish();
         this.practice.active = this.controls.node.active = false;
+        this.kittyPanel.setPosition(kitty.x - center, 360 - kitty.y, 0);
+        this.guide.node.active = false;
+        this.count.node.setPosition(752 - center, 360 - 692, 0);
+        this.count.fontSize = 18;
         this.leads.forEach(lead => lead.active = false);
         this.hud.show(table, !!this.classic);
         this.showKitty(g.phase === 'bid' ? [] : g.kitty, playedKitty(g));
@@ -953,8 +985,8 @@ export class Table extends Component {
         this.busy = false;
         this.won = g.phase === 'settled';
         this.captions.opacity = 255;
-        this.message.node.setPosition(0, -20, 0);
-        this.message.string = liveTip(table);
+        this.message.node.setPosition(0, 0, 0);
+        this.message.string = g.phase === 'double' && myTurn(table) ? '请选择倍数' : liveTip(table);
         this.message.color = tint(this.won ? gold : cream);
         this.guide.string = table.quick ?
             this.won ? '本局已结算，可以再来一局' : '暂离后可从大厅继续对局' :
@@ -968,18 +1000,24 @@ export class Table extends Component {
             const landlord = g.landlord === seat;
             const bid = g.events.find(e => e.deal === g.deal && e.seat === seat && e.action === 'bid');
             const role = g.phase === 'bid' ? bid ? bidName(bid.bid!, bid.rob) : '待叫牌' : landlord ? '地主' : '农民';
-            name.string = player(table, seat) + (table.economy && table.seats[seat].computer ? ' · 电脑' : '');
+            name.string = player(table, seat);
             name.color = tint(g.turn === seat ? gold : cream);
             const score = table.economy ? Math.sign(g.scores[seat]) * (landlord ? 2 : 1) *
                 table.economy.baseCoins * table.economy.effectiveMultiplier : g.scores[seat];
             const choice = g.doubles?.[seat];
             status.string = role + '  ·  ' + (g.phase === 'double' ? choice ? factorName[choice] : '选择中' :
-                this.won ? (score > 0 ? '+' : '') + score + (table.economy ? ' 金豆' : ' 分') : g.counts[seat] + ' 张');
+                this.won ? (score > 0 ? '+' : '') + score + (table.economy ? ' 豆' : ' 分') :
+                table.seats[seat].computer ? '电脑' : '在线');
             status.color = tint(this.won ? score > 0 ? gold : '#C6EAD1' :
                 g.counts[seat] <= 2 || landlord ? gold : '#C6EAD1');
         };
         other((mine + 2) % 3, this.leftName, this.opponentCount);
         other((mine + 1) % 3, this.rightName, this.otherCount);
+        [this.leftRemaining, this.rightRemaining].forEach((label, side) => {
+            const count = g.counts[(mine + (side === 0 ? 2 : 1)) % 3];
+            label.string = String(count);
+            label.color = tint(count <= 2 ? gold : cream);
+        });
         const last = [...g.events].reverse().find(event => event.action !== 'use-prop');
         this.previous.color = tint(g.target?.seat === mine ? gold : cream);
         this.previous.string = g.phase === 'double' ? player(table, g.landlord!) + '是地主' :
@@ -1027,6 +1065,7 @@ export class Table extends Component {
             '剩余 ' + g.hand.length + ' 张';
         this.count.color = tint(g.hand.length <= 2 ? gold : cream);
         this.showRemaining(table);
+        this.settlement.show(table, !!this.classic);
     }
 
     private showRemaining(table: TableView) {
@@ -1123,7 +1162,12 @@ export class Table extends Component {
     }
 
     private hit(x: number, y: number) {
-        return this.buttons.find(b => b.node.activeInHierarchy && Math.abs(b.x - x) <= b.width / 2 && Math.abs(b.y - y) <= 36);
+        // Only the visible settlement can receive input while it covers the table.
+        for (let i = this.buttons.length - 1; i >= 0; i--) {
+            const b = this.buttons[i];
+            if (this.settlement.root.active && b.node.parent !== this.settlement.root) continue;
+            if (b.node.activeInHierarchy && Math.abs(b.x - x) <= b.width / 2 && Math.abs(b.y - y) <= 36) return b;
+        }
     }
 
     private down(e: EventTouch) {
@@ -1137,6 +1181,7 @@ export class Table extends Component {
             this.press(button.node, true);
             return;
         }
+        if (this.settlement.root.active) return;
         const first = cardAt(x, this.hand.length, this.spacing);
         if (first < 0 || y < handY - cardHeight / 2 - 16 || y > handY + cardHeight / 2) {
             this.emptyTouch = e.getID()!;

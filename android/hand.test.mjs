@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { cards, cardAt, cardHeight, cardWidth, check, drag, exercises, gap, handSpacing, handStart, HandStroke, start } from '../client/assets/Hand.ts';
 import { handFace, kitty, kittyFace, kittyX, remainingPositions, remainingTray, trickFace, trickWidth } from '../client/assets/CardLayout.ts';
 import { handX, handY, tableSpacing } from '../client/assets/Motion.ts';
+import { actionY } from '../client/assets/TablePresentation.ts';
 
 test('up to twenty unplayed cards fit beside each avatar without crossing the score, button or player hand', () => {
   for (const side of [0, 1]) {
@@ -43,14 +44,16 @@ test('every exposed rank stays tappable from one to twenty cards across landscap
       }
     }
   }
-  assert.ok(handY - cardHeight / 2 - 16 >= 444 + 36);
+  assert.ok(handY - cardHeight / 2 - 16 >= actionY + 36 + 4);
   assert.ok(handY + cardHeight / 2 < 690 - 18);
   assert.ok(Math.abs(cardWidth / cardHeight - 157 / 210) < .01);
 });
 
 test('compact kitty sits above the trick and shows each index even on overlapping cards', () => {
-  assert.ok(kitty.y - kitty.panelHeight / 2 > 50 + 27);
-  assert.ok(kitty.y + kitty.panelHeight / 2 < 166);
+  assert.ok(kitty.y - kitty.panelHeight / 2 >= 8);
+  assert.ok(kitty.y + kitty.panelHeight / 2 <= 80);
+  assert.ok(kitty.x - kitty.panelWidth / 2 > 808, 'kitty clears the expanded recorder');
+  assert.ok(kitty.x + kitty.panelWidth / 2 < 982, 'kitty clears the exit buttons');
   assert.equal(kittyX(0) + kittyX(2), 1280);
   for (const [face, w, exposed] of [[kittyFace, kitty.width, kitty.spacing], [trickFace, trickWidth, tableSpacing(20)]]) {
     for (const [dx, , width] of [face.rank, face.suit, face.joker]) {

@@ -1,6 +1,6 @@
 import type { Animation } from './Effects';
 
-export const handY = 582, tableY = 301, center = 640;
+export const handY = 570, tableY = 280, center = 640;
 export const handX = (index: number, count: number, distance: number) =>
     center + (index - (count - 1) / 2) * distance;
 export const tableSpacing = (count: number) => Math.min(71, 710 / Math.max(1, count - 1));

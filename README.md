@@ -72,6 +72,8 @@ CI 直接读取 `client/android/media/` 内的索引和已筛选的素材包。�
 
 ## 开发与验证
 
+牌桌顶部将记牌器和底牌并排显示，余牌数放在两侧头像旁。自己的金豆和总倍数位于底栏，点击金豆可查看可用、锁定与当前身份的最大损失。叫牌、加倍和出牌按钮共用手牌上方的操作区，倒计时位于按钮之间。结算面板展示本人输赢及三人明细，可点「查看牌桌」检查剩余牌，再点「查看结算」返回。金豆场按服务端确认金额展示本人金豆，电脑行仅表示本局对应输赢；免费玩法继续显示对局积分。
+
 - [Android 交互测试](./.github/workflows/smoke.yml) 用 Node.js 22.17 或更高版本执行 `node --experimental-strip-types --test "android/*.test.mjs"`，覆盖手势、动效、配音、联机状态与断线恢复。云端不启动模拟器。
 - 后端在独立 PostgreSQL 测试库上执行 `npm test`。流水线还会解压制品、安装运行依赖并执行两账号联机验证。
 - Windows 本地验收仅在已运行且名称完整匹配「MuMu安卓设备」的实例上进行。将签名 APK 和校验清单放在 `out/release/v<版本号>/`。运行 `python android/verify.py --release --cards-only --rules --settings --media --classic` 可检查玩法说明、设置、语言切换与试听、五组练习和离线结算。脚本会安装对应版本、重启游戏并自动操作。开始时需开启三项偏好与系统动画。调试包放到 `out/rongxia-<架构>/` 并省略 `--release`。可用 `--output out/mumu/<编号>` 隔离不同构建的记录。

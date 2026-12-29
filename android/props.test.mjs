@@ -30,6 +30,7 @@ const hook = registerHooks({
   },
 });
 const { LiveHud } = await import('../client/assets/LiveHud.ts');
+const { TableSettlement } = await import('../client/assets/TableSettlement.ts');
 const { Classic } = await import('../client/assets/Classic.ts');
 hook.deregister();
 
@@ -50,7 +51,7 @@ class DrawNode {
   setPosition() {}
 }
 
-function screen() {
+function screen(Renderer = LiveHud) {
   const root = new DrawNode(), labels = [], buttons = [], boxes = [], calls = [];
   function text(string, x, y, size, color, parent = root) {
     const label = { string, x, y, size, color, node: new DrawNode(parent) };
@@ -63,7 +64,7 @@ function screen() {
       buttons.push({ title, label, run, x, y, width }); return label;
     },
   };
-  const hud = new LiveHud(root, draw, (...args) => calls.push(args));
+  const hud = new Renderer(root, draw, (...args) => calls.push(args));
   return { hud, root, labels, boxes, buttons, calls };
 }
 
@@ -112,15 +113,15 @@ test('HUD enables the recorder once, updates all 15 ranks and toggles visibility
   const active = table({ props: { recorder: 0, superDouble: 1, recorderActive: true },
     recorder: [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2] });
   hud.show(active, false);
-  assert.equal(recorder.label.string, '记牌器 · 收起');
-  const counts = labels.filter(label => label.y === 195);
+  assert.equal(recorder.label.string, '记牌器 ‹');
+  const counts = labels.filter(label => label.y === 57);
   assert.deepEqual(counts.map(label => label.string), active.game.recorder.map(String));
-  assert.equal(counts[0].color.hex, '#88B79D');
+  assert.equal(counts[0].color.hex, '#8EA6C3');
   assert.ok(counts.every(label => label.node.active));
-  const frame = boxes.find(box => box.width === 816);
+  const frame = boxes.find(box => box.width === 616);
   assert.equal(frame.node.active, true);
   recorder.run();
-  assert.equal(recorder.label.string, '记牌器 · 展开');
+  assert.equal(recorder.label.string, '记牌器 ›');
   assert.equal(frame.node.active, false);
   assert.ok(counts.every(label => !label.node.active));
   hud.show(active, false);
@@ -141,7 +142,7 @@ test('HUD disables exhausted cards and shows the super-double cost only while ch
   const superDouble = buttons.find(b => b.title === '超级加倍');
   const game = { phase: 'double', turn: -1, doubles: [null, null, null] };
   hud.show(table(game), true);
-  assert.equal(superDouble.label.string, '超级加倍卡 ×4');
+  assert.equal(superDouble.label.string, '超级加倍 ×4');
   assert.equal(superDouble.label.node.parent.components[0].opacity, 255);
   superDouble.run();
   assert.deepEqual(calls, [['double', 4]]);
@@ -151,13 +152,47 @@ test('HUD disables exhausted cards and shows the super-double cost only while ch
   assert.equal(recorder.label.node.parent.components[0].opacity, 105);
   superDouble.run(); recorder.run();
   assert.deepEqual(calls, []);
-  const cost = labels.find(label => label.y === 400);
+  const cost = labels.find(label => label.y === 366);
   assert.equal(cost.node.active, true);
-  assert.equal(cost.string, '本局次数已用完');
+  assert.equal(cost.string, '超级加倍卡已用完');
   hud.show(table({ ...game, doubles: [4, null, null] }), true);
   assert.equal(cost.node.active, false);
   hud.show(table({ props: undefined }), true);
   assert.equal(recorder.label.node.parent.active, false);
+});
+
+test('settlement opens once, preserves inspecting the table on wallet refresh, and can be reopened', () => {
+  const { hud: result, root, buttons } = screen(TableSettlement);
+  const settled = table({ phase: 'settled', scores: [8, -4, -4], multiplier: 4, winner: 0 });
+  result.show(settled, true);
+  assert.equal(root.active, true);
+  buttons.find(b => b.title === '查看牌桌').run();
+  assert.equal(root.active, false);
+  result.show({ ...settled, wallet: { balance: 14000 } }, true);
+  assert.equal(root.active, false);
+  result.show(settled, true, true);
+  assert.equal(root.active, true);
+  result.show(table({ gameId: 'next-hand' }), true);
+  assert.equal(root.active, false);
+  result.show({ ...settled, game: { ...settled.game, gameId: 'next-hand' } }, true);
+  assert.equal(root.active, true);
+});
+
+test('settlement separates free points from capped coins and retains lobby and next actions', () => {
+  const { hud: result, labels, buttons, calls } = screen(TableSettlement);
+  const settled = table({ phase: 'settled', scores: [-512, 256, 256], multiplier: 256, winner: 1 });
+  result.show(settled, true);
+  assert.ok(labels.some(l => l.string === '−512 分'));
+  assert.ok(labels.some(l => l.string === '免费对局 · 不扣金豆'));
+  result.show({ ...settled, economy: { name: '休闲场', baseCoins: 10, effectiveMultiplier: 64, multiplierCap: 64,
+    settlement: { delta: -1280, balanceAfter: 8720 } } }, false);
+  assert.ok(labels.some(l => l.string === '−1,280 金豆'));
+  assert.ok(labels.some(l => l.string === '结算后 8,720'));
+  assert.ok(labels.some(l => l.string.includes('按 64 倍封顶')));
+  assert.equal(labels.find(l => l.x === 984 && l.y === 344).string, '−1,280');
+  buttons.find(b => b.title === '返回大厅').run();
+  buttons.find(b => b.title === '再来一局').run();
+  assert.deepEqual(calls, [['temp'], ['next']]);
 });
 
 test('super double rejects exhausted cards locally and still permits normal doubling', () => {
