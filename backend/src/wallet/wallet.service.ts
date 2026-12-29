@@ -85,7 +85,7 @@ export class WalletService implements OnModuleInit {
     system: string, metadata: unknown = {}, day: string | null = null) {
     const row = await this.lock(client, userId);
     const balance = Number(row.balance) + delta, reserved = Number(row.reserved) + locked;
-    if (![balance, reserved].every(Number.isSafeInteger) || balance > MAX) walletError('WALLET_LIMIT');
+    if (![balance, reserved].every(Number.isSafeInteger) || balance > MAX-reserved) walletError('WALLET_LIMIT');
     if (balance < 0 || reserved < 0 || reserved > balance) walletError('INSUFFICIENT_BEANS');
     const id = randomUUID();
     await client.query('INSERT INTO wallet_events(id,user_id,event_key,kind,day,metadata) VALUES ($1,$2,$3,$4,$5,$6)',

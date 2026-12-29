@@ -229,12 +229,16 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
       const pending = room.pending;
       const coinGame = room.game?.economy ? room.game : null;
       if (coinGame && (action === 'next' || action === 'leave') && !tracked) fail('BAD_REQUEST',400);
-      if (coinGame && action === 'leave' && coinGame.phase !== 'settled') {
+      if (coinGame && action === 'leave') {
         if (seatOf(room,user) !== 0) fail('NOT_SEATED',403);
         const input = requestBody(body);
-        if (input.gameId !== coinGame.gameId || input.version !== coinGame.version) fail('STALE_GAME');
-        if (input.confirmLoss !== forfeitLoss(coinGame)) fail('FORFEIT_QUOTE_CHANGED');
-        await this.wallets.settle(client,coinGame,'forfeit',now);
+        if (input.gameId !== coinGame.gameId || !Number.isInteger(input.version) || (input.version as number) < 1 ||
+          (input.version as number) > coinGame.version) fail('STALE_GAME');
+        if (coinGame.phase !== 'settled') {
+          if (typeof input.confirmLoss !== 'number' || !Number.isSafeInteger(input.confirmLoss) ||
+            input.confirmLoss < forfeitLoss(coinGame) || input.confirmLoss > coinGame.economy!.reservedAmount) fail('FORFEIT_QUOTE_CHANGED');
+          await this.wallets.settle(client,coinGame,'forfeit',now);
+        }
       }
       const upgrading = action === 'next' && room.game?.quick && !!body && typeof body === 'object' && 'economyVersion' in body;
       if ((coinGame && action === 'next') || upgrading) {

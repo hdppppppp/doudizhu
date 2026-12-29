@@ -163,6 +163,34 @@ Android 1.0.9 起，房间与牌局通过同源的 /v1/live WebSocket 长连接�
 | 429 | `TOO_MANY_REQUESTS`，稍后再试 |
 | 500 / 503 | `INTERNAL_ERROR`、`DATABASE_UNAVAILABLE`、`LOBBY_FULL`，检查服务及数据库状态 |
 
+## 金豆钱包与经典场次
+
+Android 1.0.16 起支持金豆。HTTP 请求及 WS 握手增加 `X-Rongxia-Economy: 1`。没有此声明的旧客户端仍可使用免费经典局和好友房，但不能读取或操作同账号已开的金豆局，会收到 `CLIENT_UPDATE_REQUIRED`。好友房和单机不改变钱包。
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /v1/wallet/activate` | 幂等启用钱包，终身一次发放 10,000 金豆 |
+| `GET /v1/wallet` | `balance`、`reserved`、`available`、`version`、补给资格和两档场次 |
+| `GET /v1/wallet/entries?cursor=...` | 本人流水，每页最多 30 条，使用返回的 `nextCursor` 继续 |
+| `POST /v1/wallet/claims/daily` | 每日领取 2,000，请求体带稳定 `requestId` |
+| `POST /v1/wallet/claims/relief` | 总余额低于 2,000、无活动金豆局时补到 3,000，每日最多两次，带稳定 `requestId` |
+
+每日按服务端 UTC+8 的 00:00 重置。钱包金额是安全整数，`available = balance - reserved`。发牌前按地主最高损失锁定额度，锁定不扣总余额。休闲场 `casual` 底注 10、2,000 起、锁定 1,280；标准场 `standard` 底注 100、20,000 起、锁定 12,800。两档统一先把规则倍率截断至 64，再按地主两份、农民一份计算金豆，规则 `scores` 保留原值。
+
+金豆 `quick` 与 `next` 带 `economyVersion: 1`、`tierId` 和稳定 `requestId`。例如 WS 命令：
+
+~~~json
+{"id":"start1","action":"quick","body":{"economyVersion":1,"tierId":"casual","requestId":"new-deal-1"}}
+~~~
+
+房间快照增加 `economy` 和本人 `wallet`，`economy.settlement` 含唯一 `settlementId`、原因、实际 `delta` 与记账后的 `balanceAfter`。原房间编号和规则动作继续使用。结算后的 `next` 仍需 `gameId`、`version`。同一 `requestId` 重试返回原结果，更换动作或参数返回 `REQUEST_CONFLICT`。
+
+金豆局中途 `leave` 是认输，需要 `gameId`、`version`、`confirmLoss` 与 `requestId`，最多扣已确认金额；身份未定时按地主最高损失，已确定为农民时按一份损失。其他人正常出牌不会使同局且足额的认输确认失效。结算后离开只需本局身份信息与请求编号，不再扣款。服务端先补算到请求时间，已自然结束时按真实结果结算。
+
+余额变动通过 WS `type: wallet` 消息同步，不包含他人的钱包。钱包、独立对局记录与流水在同一事务落库，每个余额事件都有对应系统账户分录。后台每 30 秒分批补算无人在线的金豆局，按上次扫描时间轮换；确认丢失房间的孤立对局作废释放锁定。已有免费牌局不会追溯扣豆。
+
+启动时在事务和迁移锁中应用 `schema_migrations` 的版本化迁移，应用角色仍需创建表、索引和修改表权限。钱包表、业务幂等请求、独立金豆局记录与账本不会随房间删除。常见业务错误包括 `WALLET_NOT_ACTIVE`、`INSUFFICIENT_BEANS`、`DAILY_ALREADY_CLAIMED`、`RELIEF_NOT_ELIGIBLE`、`RELIEF_EXHAUSTED`、`FORFEIT_QUOTE_CHANGED`、`REQUEST_CONFLICT`。
+
 ## 数据与部署
 
 - `users` 保存 UUID、用户名和每人独立随机盐的 scrypt 密码摘要。`sessions` 仅保存随机令牌的 SHA-256 摘要、用户关联及时间信息。签发新会话时分批清理过期记录。

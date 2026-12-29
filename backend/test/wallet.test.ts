@@ -8,6 +8,7 @@ import { RoomsService } from '../src/rooms/rooms.service';
 import { WalletService } from '../src/wallet/wallet.service';
 import { coinDay, coinDelta, TIERS } from '../src/wallet/economy';
 import type { GameState } from '../src/game';
+import { WebSocket } from 'ws';
 
 // These tests create their own accounts; direct SQL below only prepares their fixtures.
 type Json = Record<string, any>;
@@ -141,6 +142,14 @@ test('last play settles capped coins with the board, replayed next opens exactly
   assert.equal((await http('wallet/entries',p)).items.filter((e:Json)=>e.kind==='normal').length,1);
 });
 
+test('forfeit accepts intervening moves and a lower final quote, never a different game',async()=>{
+  const p=await player(),r=await open(p),old=r.game;
+  await fixture(r,{landlord:1,version:old.version+3,deadline:Date.now()+60000});
+  await reject(move(p,r,'leave',{gameId:key(),version:old.version,confirmLoss:1280,requestId:key()}),'STALE_GAME');
+  await move(p,r,'leave',{gameId:old.gameId,version:old.version,confirmLoss:1280,requestId:key()});
+  assert.equal((await http('wallet',p)).balance,9360);
+});
+
 test('natural completion wins a race with forfeit, sweeper settles unseen deals and voids proven orphan rooms',async()=>{
   const p=await player(), r=await open(p);
   const game=await fixture(r,{phase:'play',landlord:0,turn:0,hands:[['3H'],['4D'],['5C']],plays:[1,1,1],
@@ -169,4 +178,58 @@ test('legacy classic and friend rooms do not change coins; every balance event i
   const bad=await db().query(`SELECT e.id FROM wallet_events e JOIN wallet_entries n ON n.event_id=e.id
     WHERE e.user_id=ANY($1::uuid[]) GROUP BY e.id HAVING sum(n.delta)<>0`,[players.map(p=>p.user.id)]);
   assert.equal(bad.rowCount,0);
+});
+
+test('thresholds, insufficient rematch and cross-action request reuse leave consistent balances',async()=>{
+  const p=await player();
+  await db().query('UPDATE wallets SET balance=1999 WHERE user_id=$1',[p.user.id]);
+  await reject(open(p),'INSUFFICIENT_BEANS');
+  await db().query('UPDATE wallets SET balance=2000 WHERE user_id=$1',[p.user.id]);
+  const r=await open(p);
+  await fixture(r,{phase:'play',landlord:1,turn:1,hands:[['3H'],['4D'],['5C']],plays:[1,1,1],highBid:1,multiplier:1,target:null,deadline:1});
+  const result=await http('rooms/current',p);
+  assert.equal(result.wallet.balance,1990);assert.equal(result.wallet.reserved,0);
+  await reject(move(p,r,'next',{gameId:result.game.gameId,version:result.game.version,economyVersion:1,tierId:'casual',requestId:key()}),'INSUFFICIENT_BEANS');
+  assert.equal((await http('rooms/current',p)).game.gameId,result.game.gameId);
+  assert.equal((await http('wallet',p)).reserved,0);
+  const q=await player(), id=key();
+  const actions=await Promise.allSettled([http('wallet/claims/daily',q,{requestId:id}),open(q,{economyVersion:1,tierId:'casual',requestId:id})]);
+  assert.equal(actions.filter(x=>x.status==='fulfilled').length,1);
+  assert.equal((actions.find(x=>x.status==='rejected') as PromiseRejectedResult).reason.message,'REQUEST_CONFLICT');
+});
+
+test('ledger pagination keeps microsecond ordering and isolates accounts',async()=>{
+  const p=await player(), other=await player();
+  for(let day=1;day<=34;day++) await app.get(WalletService).claim(p.user,'daily',{requestId:key()},Date.UTC(2025,0,day));
+  await db().query("UPDATE wallet_events SET created_at='2025-06-01T01:02:03.123456Z' WHERE user_id=$1",[p.user.id]);
+  const first=await http('wallet/entries',p);assert.equal(first.items.length,30);assert.ok(first.nextCursor);
+  const second=await http('wallet/entries?cursor='+encodeURIComponent(first.nextCursor),p);
+  assert.equal(second.items.length,5);assert.equal(second.nextCursor,null);
+  assert.equal(new Set([...first.items,...second.items].map(x=>x.id)).size,35);
+  assert.equal((await http('wallet/entries?cursor='+encodeURIComponent(first.nextCursor),other)).items.length,0);
+  await reject(http('wallet/entries?cursor='+Buffer.from(JSON.stringify({at:'2025-01-01',id:'x'.repeat(36)})).toString('base64url'),p),'BAD_REQUEST');
+});
+
+test('WebSocket coin commands and wallet pushes retain private room ownership across restart',async()=>{
+  const p=await player();
+  const ws=new WebSocket(url.replace('http:','ws:')+'/v1/live',{headers:{Authorization:'Bearer '+p.token,'X-Rongxia-Economy':'1'}});
+  const queue:Json[]=[],listeners=new Set<()=>void>();
+  ws.on('error',()=>{});ws.on('message',data=>{queue.push(JSON.parse(data.toString()));for(const listener of listeners)listener();});
+  function next(predicate:(f:Json)=>boolean):Promise<Json>{return new Promise((resolve,reject)=>{
+    const timer=setTimeout(()=>{listeners.delete(check);reject(new Error('wallet WS timeout'));},5000);
+    function check(){const index=queue.findIndex(predicate);if(index>=0){clearTimeout(timer);listeners.delete(check);resolve(queue.splice(index,1)[0]);}}
+    listeners.add(check);check();
+  });}
+  try {
+    await next(f=>f.type==='ready');
+    ws.send(JSON.stringify({id:'bean_open',action:'quick',body:{economyVersion:1,tierId:'casual',requestId:key()}}));
+    const response=await next(f=>f.id==='bean_open');assert.equal(response.error,undefined);
+    const r=response.room;rooms.add(r.roomId);assert.equal(r.wallet.reserved,1280);
+    await http('wallet/claims/daily',p,{requestId:key()});
+    const pushed=await next(f=>f.type==='wallet'&&f.wallet.balance===12000);assert.equal(pushed.wallet.reserved,1280);
+    ws.terminate();
+    await app.close();app=await createApp();await app.listen(0,'127.0.0.1');url=await app.getUrl();
+    const resumed=await http('rooms/current',p);assert.equal(resumed.game.gameId,r.game.gameId);
+    assert.equal(resumed.wallet.balance,12000);assert.equal(resumed.wallet.reserved,1280);
+  } finally {ws.terminate();}
 });

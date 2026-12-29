@@ -137,6 +137,9 @@ internal object RoomApi {
             val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: throw IOException("Empty response"))
             if (status !in 200..299) throw RoomError(json.getString("error"))
             return json
+        } catch (e: IOException) {
+            if (e !is RoomError) walletSynced = false
+            throw e
         } finally {
             connection.disconnect()
         }
