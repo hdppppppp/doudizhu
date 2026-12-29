@@ -213,7 +213,7 @@ class RoomActivity : Activity() {
     private fun enterGame(): Boolean {
         val table = room ?: return false
         if (!active || isFinishing || table.mine == null || table.game == null) return false
-        if (entry == ACCOUNT || table.quick != (entry == QUICK)) return false
+        if (entry == ACCOUNT || entry == WALLET || table.quick != (entry == QUICK)) return false
         RongxiaActivity.enterRoomGame(table)
         finish()
         return true

@@ -189,7 +189,7 @@ Android 1.0.16 起支持金豆。HTTP 请求及 WS 握手增加 `X-Rongxia-Econo
 
 余额变动通过 WS `type: wallet` 消息同步，不包含他人的钱包。钱包、独立对局记录与流水在同一事务落库，每个余额事件都有对应系统账户分录。后台每 30 秒分批补算无人在线的金豆局，按上次扫描时间轮换；确认丢失房间的孤立对局作废释放锁定。已有免费牌局不会追溯扣豆。
 
-启动时在事务和迁移锁中应用 `schema_migrations` 的版本化迁移，应用角色仍需创建表、索引和修改表权限。钱包表、业务幂等请求、独立金豆局记录与账本不会随房间删除。常见业务错误包括 `WALLET_NOT_ACTIVE`、`INSUFFICIENT_BEANS`、`DAILY_ALREADY_CLAIMED`、`RELIEF_NOT_ELIGIBLE`、`RELIEF_EXHAUSTED`、`FORFEIT_QUOTE_CHANGED`、`REQUEST_CONFLICT`。
+启动时在事务和迁移锁中应用 `schema_migrations` 的版本化迁移，应用角色仍需创建表、索引和修改表权限。钱包表、业务幂等请求、独立金豆局记录与账本不会随房间删除。启用金豆前需升级全部后端实例，旧服务进程不能与金豆版本混跑；回滚前先停开新局并处理未结算金豆局，不能让旧服务直接读写金豆局。常见业务错误包括 `WALLET_NOT_ACTIVE`、`INSUFFICIENT_BEANS`、`DAILY_ALREADY_CLAIMED`、`RELIEF_NOT_ELIGIBLE`、`RELIEF_EXHAUSTED`、`FORFEIT_QUOTE_CHANGED`、`REQUEST_CONFLICT`。
 
 ## 数据与部署
 
