@@ -140,7 +140,7 @@ test('voice and effects can be muted independently, including mid-flight and red
     assert.deepEqual(played.splice(0), ['vo_bomb', 'vo_left_2']);
     audio.play(cues, false, true);
     for (let i = 0; i < 100; i++) audio.tick(.02);
-    assert.deepEqual(played.splice(0), reduced ? ['blast'] : ['throw', 'fuse', 'blast']);
+    assert.deepEqual(played.splice(0), reduced ? ['alert', 'blast'] : ['alert', 'throw', 'fuse', 'blast']);
     audio.play(cues, false, false);
     audio.tick(2);
     assert.deepEqual(played, []);

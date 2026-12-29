@@ -65,8 +65,8 @@ test('6 → 2 → 1 → 0 is a real playable sequence with exactly two audible w
     assert.equal(alerts.commit(count), null);
   }
   assert.deepEqual(actual, [
-    'vo_bomb', 'throw', 'fuse', 'blast', 'pass', 'vo_left_2',
-    'vo_single_a', 'throw', 'single', 'pass', 'vo_left_1',
+    'vo_bomb', 'alert', 'throw', 'fuse', 'blast', 'pass', 'vo_left_2',
+    'vo_single_a', 'alert', 'throw', 'single', 'pass', 'vo_left_1',
     'vo_single_2', 'throw', 'single',
   ]);
   assert.equal(cardAt(640, 0), -1);
@@ -91,7 +91,7 @@ test('muting or pausing cancels later warnings. A long frame skips a stale fuse'
   player.tick(.112);
   player.clear();
   player.tick(2);
-  assert.deepEqual(played, ['vo_bomb', 'throw', 'fuse', 'stop']);
+  assert.deepEqual(played, ['vo_bomb', 'alert', 'throw', 'fuse', 'stop']);
   player.play(playSounds('bomb', 'KC', .705, null, false));
   player.tick(.75);
   assert.deepEqual(played.slice(-2), ['throw', 'blast']);

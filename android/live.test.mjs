@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { LiveSession, bidName, decisionVoice, liveError, liveTip, myTurn, playedKitty, player, settlementHands, tableMusic } from '../client/assets/Live.ts';
+import { RoundSounds } from '../client/assets/Effects.ts';
 
 const target = { seat: 0, cards: ['3D'], type: 'single' };
 const played = {
@@ -32,6 +33,66 @@ function session(overrides) {
   live.accept(table(overrides), 100);
   return live;
 }
+
+test('round sounds play the deal, kitty flip and landlord confirmation once, without replaying recovery', () => {
+  const audio = new RoundSounds();
+  const bid = table({ phase: 'bid', version: 1, landlord: null, counts: [17, 17, 17] });
+  assert.deepEqual(audio.accept(bid, true), [{ at: 0, name: 'deal' }]);
+  assert.deepEqual(audio.accept(bid), []);
+  const double = table({ phase: 'double', version: 5 });
+  assert.deepEqual(audio.accept(double), [{ at: 0, name: 'flip' }, { at: .42, name: 'landlord' }]);
+  assert.deepEqual(audio.accept(double), []);
+  assert.deepEqual(audio.accept(table({ phase: 'double', version: 6 })), []);
+  assert.deepEqual(audio.accept(bid), []);
+  assert.deepEqual(audio.accept(table({ phase: 'play', version: 9 }), true), []);
+  const redeal = table({ phase: 'bid', version: 10, deal: 2, landlord: null });
+  assert.deepEqual(audio.accept(redeal), [{ at: 0, name: 'deal' }]);
+  assert.deepEqual(audio.accept(bid), []);
+  const late = new RoundSounds();
+  assert.deepEqual(late.accept(table({ phase: 'play' }), true), []);
+  const resumed = new RoundSounds();
+  resumed.accept(bid);
+  assert.deepEqual(resumed.accept(double, true), []);
+});
+
+test('only a fresh positive settlement counts up, with one score tick under reduced motion', () => {
+  for (const reduced of [false, true]) {
+    const audio = new RoundSounds();
+    audio.accept(table());
+    const win = table({ phase: 'settled', version: 8, winner: 2, scores: [-8, 4, 4] });
+    assert.deepEqual(audio.accept(win, false, reduced),
+      (reduced ? [0] : [.12, .30, .48]).map(at => ({ at, name: 'score' })));
+    assert.deepEqual(audio.accept(win, true), []);
+    assert.deepEqual(audio.accept(table({ ...win.game, version: 9 })), []);
+    assert.ok(liveTip(win, 0).includes('+0 分'));
+    assert.ok(liveTip(win).includes('+4 分'));
+    const losing = new RoundSounds();
+    losing.accept(table());
+    assert.deepEqual(losing.accept(table({ phase: 'settled', version: 8, scores: [8, -4, -4] })), []);
+    const resumed = new RoundSounds();
+    resumed.accept(table());
+    assert.deepEqual(resumed.accept(win, true), []);
+  }
+});
+
+test('the five-second alert fires once for our own turn, including doubling, with no replay after resume', () => {
+  const audio = new RoundSounds(), t = table();
+  for (const seconds of [10, 8, 6]) assert.equal(audio.countdown(t, seconds), false);
+  assert.equal(audio.countdown(t, 5), true);
+  for (const seconds of [5, 4, 3]) assert.equal(audio.countdown(t, seconds), false);
+  audio.pause();
+  assert.equal(audio.countdown(t, 2), false);
+  const next = table({ deadline: 60000 });
+  assert.equal(audio.countdown(next, 10), false);
+  assert.equal(audio.countdown(next, 4), true);
+  assert.equal(audio.countdown(table({ turn: 2 }), 5), false);
+  assert.equal(new RoundSounds().countdown(t, 4), false);
+  const double = table({ phase: 'double', doubles: [1, null, null], turn: -1 });
+  assert.equal(audio.countdown(double, 9), false);
+  assert.equal(audio.countdown(double, 5), true);
+  assert.equal(audio.countdown(table({ ...double.game, doubles: [1, 1, null] }), 4), false);
+  assert.equal(audio.countdown(table({ phase: 'settled' }), 4), false);
+});
 
 test('settlement music follows each seat score including the winning farmer partner', () => {
   const farmersWin = table({ phase: 'settled', winner: 2, landlord: 0, scores: [-8, 4, 4], counts: [2, 3, 0] });

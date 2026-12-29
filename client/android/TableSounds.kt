@@ -3,6 +3,8 @@ package com.cocos.game
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.SoundPool
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 
@@ -22,10 +24,14 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
     private var voiceReady = false
     private var preview: (() -> Boolean)? = null
     private val effects = IntArray(12)
+    private val effectLevels = FloatArray(12)
+    private val main = Handler(Looper.getMainLooper())
+    private val restoreEffects = Runnable { effectVolumes(false) }
     private var slot = 0
     private var speech = 0
     private var speechUntil = 0L
     private var lastPick = -100L
+    private var lastAlert = -1000L
     private var active = false
     private var released = false
 
@@ -43,7 +49,7 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
             samples[name] = loadAsset("rongxia/sfx/$name.mp3").takeIf { it > 0 }
                 ?: pool.load(context, clip.resource, 1)
         }
-        for (name in listOf("rocketBlast", "endgameDeal")) {
+        for (name in listOf("rocketBlast", "endgameDeal", "landlord", "alert", "score", "flip")) {
             loadAsset("rongxia/sfx/$name.mp3").takeIf { it > 0 }?.let { samples[name] = it }
         }
         selectVoice(initial)
@@ -125,6 +131,16 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
         if (speech != 0) pool.stop(speech)
         speech = 0
         speechUntil = 0L
+        main.removeCallbacks(restoreEffects)
+        effectVolumes(false)
+    }
+
+    private fun effectVolumes(duck: Boolean) {
+        if (released) return
+        for (i in effects.indices) if (effects[i] != 0) {
+            val level = effectLevels[i] * if (duck) .48f else 1f
+            pool.setVolume(effects[i], level, level)
+        }
     }
 
     private fun stopEffects() {
@@ -148,6 +164,10 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
         val id = (if (clip.startsWith("vo_")) voices[clip] else samples[clip]) ?: return
         if (!ready.contains(id)) return
         val now = SystemClock.elapsedRealtime()
+        if (name == "alert") {
+            if (now - lastAlert < 850) return
+            lastAlert = now
+        }
         if (name == "pick" || name == "drop") {
             if (now - lastPick < 55) return
             lastPick = now
@@ -158,6 +178,9 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
         // interrupting a fuse or suppressing the next valid card announcement.
         if (duration > 0) stopVoice()
         val level = when (name) {
+            "alert", "score" -> .38f
+            "flip" -> .48f
+            "landlord" -> .55f
             "throw", "rocket", "plane", "pass" -> .48f
             "blast", "rocketBlast" -> .72f
             else -> .68f
@@ -174,8 +197,11 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
             speech = stream
             speechUntil = now + duration
             BackgroundMusic.duckSpeech(duration)
+            effectVolumes(true)
+            main.postDelayed(restoreEffects, duration.toLong() + 20L)
         } else {
             effects[slot] = stream
+            effectLevels[slot] = level
             slot = (slot + 1) % effects.size
         }
         val source = if (duration > 0) " $voicePack" else ""
@@ -184,6 +210,7 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
 
     fun release() {
         released = true
+        main.removeCallbacks(restoreEffects)
         pool.setOnLoadCompleteListener(null)
         pool.release()
     }

@@ -14,6 +14,7 @@ function table() {
 test('coin settlement uses the confirmed capped amount and free modes retain rule points',()=>{
   const paid=table();
   assert.equal(liveTip(paid),'地主胜  ·  金豆 +1280');
+  assert.equal(liveTip(paid,640),'地主胜  ·  金豆 +640');
   assert.equal(liveTip({...paid,economy:undefined}),'地主胜  ·  本局 +512 分');
 });
 

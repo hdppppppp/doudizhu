@@ -16,9 +16,10 @@ MANDARIN = "mandarin"
 VOICE_EXTRAS = {"vo_pass", "vo_bid0", "vo_bid1", "vo_bid2", "vo_bid3"}
 SFX = {
     "pick": "S002", "drop": "S157", "uiClick": "S012", "uiBack": "S013",
-    "deal": "S058", "endgameDeal": "S082", "single": "S004", "pair": "S004", "triple": "S004", "attached": "S004",
+    "deal": "S001", "endgameDeal": "S082", "single": "S004", "pair": "S004", "triple": "S004", "attached": "S004",
     "quad": "S004", "run": "S005", "chain": "S006", "plane": "S007",
     "blast": "S008", "rocketBlast": "S010", "invalid": "S127",
+    "landlord": "S003", "alert": "S011", "score": "S015", "flip": "S023",
 }
 # Supplied background music uses a separate manifest and streamed playback.
 COMBOS = {
