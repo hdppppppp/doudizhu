@@ -159,6 +159,19 @@ class RoomActivity : Activity() {
     override fun onResume() {
         super.onResume()
         active = true
+        RoomApi.watch(this) { latest, error, _ -> main.post {
+            if (!active || isDestroyed || isFinishing || busy || room?.mine == null) return@post
+            if (error != null) {
+                note.tag = "error"
+                note.setTextColor(page.danger)
+                note.text = if (error == "LOGIN_REQUIRED") "登录已失效，请重新登录" else "连接中断，正在自动重连…"
+                if (error == "LOGIN_REQUIRED") { room = null; showPage() }
+            } else if (room != latest || note.tag == "error") {
+                room = latest
+                showPage()
+                Log.i("Rongxia", "Room seats=" + (room?.seats?.size ?: 0) + " ready=" + (room?.canStart ?: false))
+            }
+        } }
         if (!busy && enterGame()) return
         if (!busy && RoomApi.current != room && room?.mine != null) {
             room = RoomApi.current
@@ -169,6 +182,7 @@ class RoomActivity : Activity() {
 
     override fun onPause() {
         active = false
+        RoomApi.unwatch(this)
         if (::taps.isInitialized) taps.clear()
         form?.conceal()
         main.removeCallbacks(refresh)
@@ -178,7 +192,7 @@ class RoomActivity : Activity() {
     private fun scheduleRefresh() {
         main.removeCallbacks(refresh)
         if (entry == FRIENDS && room?.quick == false && active && !isFinishing && !polling &&
-            !busy && room?.mine != null) main.postDelayed(refresh, 1800)
+            !busy && room?.mine != null) main.postDelayed(refresh, 30_000)
     }
 
     private fun enterGame(): Boolean {

@@ -6,6 +6,7 @@ export type Seat = { userId: string | null; username: string | null; ready: bool
 type Result = { mySeat: number; seats: ReturnType<typeof publicSeats>; game: GameView };
 export type Room = {
   id: string;
+  revision?: number;
   code: string;
   seats: Seat[];
   game: (GameState & { quick?: true }) | null;
@@ -181,12 +182,13 @@ export function project(room: Room, user: User, now: number) {
   const pending = mine >= 0 && room.pending?.[user.id];
   if (pending) {
     return {
-      roomId: room.id, code: room.code, quick: false, seats: pending.seats, mySeat: pending.mySeat,
+      roomId: room.id, revision: room.revision ?? 0, code: room.code, quick: false, seats: pending.seats, mySeat: pending.mySeat,
       canStart: false, game: { ...pending.game, serverTime: now, hint: [] as string[] },
     };
   }
   return {
     roomId: room.id,
+    revision: room.revision ?? 0,
     code: room.code,
     quick: !!game?.quick,
     seats: publicSeats(room.seats, room.pending),

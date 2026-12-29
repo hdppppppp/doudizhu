@@ -133,7 +133,10 @@ export class AuthService {
   }
 
   async logout(session: Session) {
-    await this.db.query('DELETE FROM sessions WHERE token_hash = $1', [session.tokenHash]);
+    await this.db.withTransaction(async client => {
+      await client.query('DELETE FROM sessions WHERE token_hash = $1', [session.tokenHash]);
+      await client.query("SELECT pg_notify('rongxia_live', $1)", ['session:' + session.tokenHash.toString('hex')]);
+    });
     return { ok: true };
   }
 }

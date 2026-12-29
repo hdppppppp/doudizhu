@@ -1,29 +1,34 @@
 package com.cocos.game
 
 import android.graphics.Canvas
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.SystemClock
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.ViewConfiguration
-import android.view.animation.DecelerateInterpolator
 import android.widget.EditText
 import android.widget.FrameLayout
-import kotlin.math.cos
+import io.github.hdppppppp.doudizhu.R
 import kotlin.math.roundToInt
-import kotlin.math.sin
 
 /** A non-interactive view stays above the native controls and the Cocos SurfaceView. */
 internal class TapFeedback(private val host: View) : View(host.context) {
     private val container = host as ViewGroup
     private data class Pulse(val x: Float, val y: Float, val started: Long)
     private val pulses = ArrayList<Pulse>(4)
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val curve = DecelerateInterpolator()
-    private val density = host.resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val destination = RectF()
+    private val center = BitmapFactory.decodeResource(resources, R.drawable.tap_center)
+    private val ring = BitmapFactory.decodeResource(resources, R.drawable.tap_ring)
+    private val additive = PorterDuffXfermode(PorterDuff.Mode.ADD)
     private val slop = ViewConfiguration.get(host.context).scaledTouchSlop.toFloat()
     private val origin = IntArray(2)
     private val fieldBounds = Rect()
@@ -111,28 +116,34 @@ internal class TapFeedback(private val host: View) : View(host.context) {
     override fun onDraw(canvas: Canvas) {
         val now = SystemClock.uptimeMillis()
         if (!UiMotion.allowed()) pulses.clear()
-        pulses.removeAll { now - it.started >= 200L }
+        pulses.removeAll { now - it.started >= 700L }
+        val unit = minOf(width / 1280f, height / 720f)
         for (pulse in pulses) {
-            val t = ((now - pulse.started) / 200f).coerceIn(0f, 1f)
-            val expand = curve.getInterpolation(t)
-            val fade = 1f - t
-            val radius = (6f + 22f * expand) * density
-            paint.style = Paint.Style.STROKE
-            paint.strokeWidth = (2f - .7f * t) * density
-            paint.color = 0xffedffff.toInt()
-            paint.alpha = (210 * fade).roundToInt()
-            canvas.drawCircle(pulse.x, pulse.y, radius, paint)
-            paint.color = 0xffffd477.toInt()
-            paint.alpha = (190 * fade).roundToInt()
-            canvas.drawCircle(pulse.x, pulse.y, radius * .64f, paint)
-            paint.style = Paint.Style.FILL
-            for (i in 0..3) {
-                val angle = Math.PI * (.25 + i * .5)
-                canvas.drawCircle(pulse.x + cos(angle).toFloat() * radius,
-                    pulse.y + sin(angle).toFloat() * radius, 1.8f * density * fade, paint)
+            val t = (now - pulse.started) / 1000f
+            // Existing click_effect textures and linear keys, see tap-source.json.
+            image(canvas, center, pulse, unit, 1f - t / .5f, false)
+            if (t < 13f / 30f) {
+                val scale = if (t <= .2f) .1f + .4f * t / .2f
+                    else .5f + .2f * (t - .2f) / (7f / 30f)
+                image(canvas, ring, pulse, unit * scale, 1f - t / (13f / 30f), true)
+            }
+            if (t >= 5f / 30f) {
+                val progress = ((t - 5f / 30f) / (16f / 30f)).coerceIn(0f, 1f)
+                image(canvas, ring, pulse, unit * (.1f + .6f * progress), 1f - progress, true)
             }
         }
         if (pulses.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
+    private fun image(canvas: Canvas, bitmap: Bitmap, pulse: Pulse, scale: Float, alpha: Float, add: Boolean) {
+        if (alpha <= 0f) return
+        val halfWidth = bitmap.width * scale / 2f
+        val halfHeight = bitmap.height * scale / 2f
+        destination.set(pulse.x - halfWidth, pulse.y - halfHeight, pulse.x + halfWidth, pulse.y + halfHeight)
+        paint.alpha = (255 * alpha.coerceIn(0f, 1f)).roundToInt()
+        paint.xfermode = if (add) additive else null
+        canvas.drawBitmap(bitmap, null, destination, paint)
+        paint.xfermode = null
     }
 
     fun clear() {

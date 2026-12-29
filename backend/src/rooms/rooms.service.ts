@@ -24,6 +24,7 @@ export class RoomsService implements OnApplicationBootstrap {
           game jsonb
         );
         ALTER TABLE rooms ADD COLUMN IF NOT EXISTS pending jsonb;
+        ALTER TABLE rooms ADD COLUMN IF NOT EXISTS revision integer NOT NULL DEFAULT 0;
         CREATE TABLE IF NOT EXISTS room_seats (
           room_id uuid NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
           position smallint NOT NULL CHECK (position BETWEEN 0 AND 2),
@@ -42,7 +43,7 @@ export class RoomsService implements OnApplicationBootstrap {
       'code' in lookup ? ['code = $1', lookup.code] :
         ['id = (SELECT room_id FROM room_seats WHERE user_id = $1)', lookup.userId];
     const row = await client.query<StoredRoom>(
-      'SELECT id, code, game, pending FROM rooms WHERE ' + where + ' FOR UPDATE', [value]);
+      'SELECT id, code, game, pending, revision FROM rooms WHERE ' + where + ' FOR UPDATE', [value]);
     if (!row.rows[0]) return null;
     const { rows: seats } = await client.query<Seat>(`
       SELECT s.user_id AS "userId", u.username, s.ready
@@ -62,13 +63,43 @@ export class RoomsService implements OnApplicationBootstrap {
     }
   }
 
+  private async notify(client: PoolClient, id: string) {
+    // PostgreSQL delivers only after COMMIT, including to other service instances.
+    await client.query("SELECT pg_notify('rongxia_live', $1)", ['room:' + id]);
+  }
+
+  async realtime(id: string) {
+    return this.db.withTransaction(async client => {
+      const room = await this.load(client, { id });
+      if (!room) return { views: new Map<string, ReturnType<typeof project>>(), deadline: null };
+      const now = Date.now();
+      if (room.game) {
+        const version = room.game.version;
+        advance(room.game, now);
+        if (version !== room.game.version) {
+          room.revision = (room.revision ?? 0) + 1;
+          await client.query('UPDATE rooms SET game = $2, revision = $3 WHERE id = $1', [id, room.game, room.revision]);
+        }
+      }
+      const views = new Map<string, ReturnType<typeof project>>();
+      for (const seat of room.seats) if (seat.userId) {
+        views.set(seat.userId, project(room, { id: seat.userId, username: seat.username! }, now));
+      }
+      // Use the internal earliest deadline: the public double-phase countdown
+      // is the latest human deadline and would delay computer decisions.
+      return { views, deadline: room.game && room.game.phase !== 'settled' ? room.game.deadline : null };
+    });
+  }
+
   private async snapshot(client: PoolClient, room: Room, user: User) {
     const now = Date.now();
     if (room.game && seatOf(room, user) >= 0) {
       const version = room.game.version;
       advance(room.game, now);
       if (version !== room.game.version) {
-        await client.query('UPDATE rooms SET game = $2 WHERE id = $1', [room.id, room.game]);
+        room.revision = (room.revision ?? 0) + 1;
+        await client.query('UPDATE rooms SET game = $2, revision = $3 WHERE id = $1', [room.id, room.game, room.revision]);
+        await this.notify(client, room.id);
       }
     }
     return project(room, user, now);
@@ -91,6 +122,7 @@ export class RoomsService implements OnApplicationBootstrap {
           'INSERT INTO rooms(id, code, game) VALUES ($1, $2, $3) ON CONFLICT (code) DO NOTHING', [id, code, room.game]);
         if (result.rowCount) {
           await this.saveSeats(client, room);
+          await this.notify(client, id);
           return project(room, user, now);
         }
       }
@@ -124,14 +156,19 @@ export class RoomsService implements OnApplicationBootstrap {
       const version = room.game?.version;
       const pending = room.pending;
       change(room, user, action, body, now);
+      const changed = JSON.stringify(room.seats) !== oldSeats || gameId !== room.game?.gameId ||
+        version !== room.game?.version || pending !== room.pending;
+      if (changed) room.revision = (room.revision ?? 0) + 1;
       if (!room.seats.length) {
         await client.query('DELETE FROM rooms WHERE id = $1', [id]);
       } else {
+        if (changed) await client.query('UPDATE rooms SET revision = $2 WHERE id = $1', [id, room.revision]);
         if (JSON.stringify(room.seats) !== oldSeats) await this.saveSeats(client, room);
         if (gameId !== room.game?.gameId || version !== room.game?.version || pending !== room.pending) {
           await client.query('UPDATE rooms SET game = $2, pending = $3 WHERE id = $1', [id, room.game, room.pending]);
         }
       }
+      if (changed) await this.notify(client, id);
       return project(room, user, now);
     });
   }

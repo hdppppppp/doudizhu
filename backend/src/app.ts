@@ -9,6 +9,7 @@ import { AuthModule } from './auth/auth.module';
 import { DatabaseModule } from './database/database.module';
 import { DatabaseService } from './database/database.service';
 import { RoomsModule } from './rooms/rooms.module';
+import { RoomsLive } from './rooms/rooms-live';
 
 @Controller()
 class HealthController {
@@ -68,5 +69,6 @@ export async function createApp() {
   });
   app.useBodyParser('json', { limit: '8kb' });
   app.useGlobalFilters(new ApiFilter());
+  app.get(RoomsLive).attach(app.getHttpServer());
   return app;
 }

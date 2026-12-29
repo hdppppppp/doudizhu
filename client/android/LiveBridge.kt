@@ -20,9 +20,21 @@ internal object LiveBridge {
             roomId = table.id
             messages.addLast(message("enter", table))
         }
+        RoomApi.watch(this) { latest, error, resync ->
+            synchronized(lock) {
+                val target = roomId ?: return@synchronized
+                val response = if (error != null) failure("connection", error)
+                    else message("snapshot", latest?.takeIf { it.id == target }, resync)
+                // Bound delivery while the game thread is paused. A later
+                // snapshot is sufficient to restore the entire private view.
+                if (messages.size > 32) messages.removeAll { JSONObject(it).optString("action") == "snapshot" }
+                messages.addLast(response)
+            }
+        }
     }
 
     @JvmStatic fun detach() {
+        RoomApi.unwatch(this)
         synchronized(lock) {
             generation++
             messages.clear()
@@ -67,8 +79,8 @@ internal object LiveBridge {
     private fun failure(action: String, reason: String): String =
         JSONObject().put("action", action).put("error", reason).toString()
 
-    private fun message(action: String, table: WaitingRoom?): String {
-        val result = JSONObject().put("action", action)
+    private fun message(action: String, table: WaitingRoom?, resync: Boolean = false): String {
+        val result = JSONObject().put("action", action).put("resync", resync)
         if (table?.game == null || table.mine == null) return result.put("done", true).toString()
         val seats = JSONArray()
         for (seat in table.seats) {

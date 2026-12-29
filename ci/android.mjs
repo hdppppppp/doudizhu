@@ -97,6 +97,7 @@ if (process.env.ANDROID_VARIANT === 'release') {
   assert.doesNotMatch(readFileSync(build, 'utf8'), /signingConfig|RELEASE_STORE_FILE/);
 }
 replace(build, "apply plugin: 'com.android.application'", "$&\napply plugin: 'org.jetbrains.kotlin.android'");
+replace(build, 'dependencies {', "dependencies {\n    implementation 'com.squareup.okhttp3:okhttp:4.12.0'");
 replace(build, 'android {', `kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_1_8

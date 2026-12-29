@@ -1,7 +1,7 @@
 import type { Combo } from './Practice';
 
 export type LiveAction = 'bid' | 'double' | 'play' | 'pass' | 'next' | 'leave';
-type Action = LiveAction | 'refresh' | 'enter';
+type Action = LiveAction | 'refresh' | 'enter' | 'snapshot' | 'connection';
 export type Play = { seat: number, cards: string[], type: Combo };
 export type LiveEvent = {
     version: number, deal: number, seat: number, action: 'bid' | 'double' | 'play' | 'pass',
@@ -20,7 +20,7 @@ export type TableView = {
     code: string, quick?: boolean, mySeat: number, seats: { computer: boolean, username: string | null }[],
     game: OnlineGame,
 };
-export type Reply = { action: Action, table?: TableView, error?: string, done?: boolean };
+export type Reply = { action: Action, table?: TableView, error?: string, done?: boolean, resync?: boolean };
 
 export const factors = [1, 2, 4];
 export const factorName: Record<number, string> = { 1: '不加倍', 2: '加倍', 4: '超级加倍' };
@@ -101,6 +101,8 @@ export function liveError(code: string) {
 // Update the clock on every reply, but apply a move only once. Reconnecting
 // into an existing trick restores the cards without replaying old voice clips.
 export class LiveSession {
+    private readonly push: boolean;
+    constructor(push = false) { this.push = push; }
     table?: TableView;
     sending = false;
     refreshing = false;
@@ -123,7 +125,7 @@ export class LiveSession {
 
     finishRequest(reply: Reply, now: number) {
         if (reply.action === 'refresh') this.refreshing = false;
-        else this.sending = false;
+        else if (reply.action !== 'snapshot' && reply.action !== 'connection') this.sending = false;
         if (reply.done || reply.error && ['LOGIN_REQUIRED', 'ROOM_NOT_FOUND', 'NOT_SEATED', 'NO_GAME'].includes(reply.error)) {
             return 'done';
         }
@@ -131,6 +133,7 @@ export class LiveSession {
             this.draining = this.refreshing || this.sending;
             return 'ignore';
         }
+        if (reply.resync) this.offline = true;
         if (reply.error) {
             // Only retry the snapshot. Never replay a bid, play or leave on an
             // ambiguous network failure, even if the user is still on turn.
@@ -164,7 +167,7 @@ export class LiveSession {
         const newGame = !prev || g.gameId !== prev.gameId;
         if (!newGame && g.version < prev.version) return null;
         this.due = now + Math.max(0, g.deadline - g.serverTime);
-        this.nextRefresh = now + (g.turn === table.mySeat ? 900 : 350);
+        this.nextRefresh = now + (this.push ? 30_000 : g.turn === table.mySeat ? 900 : 350);
         const recovered = this.offline;
         this.offline = false;
         this.retryDelay = 1300;

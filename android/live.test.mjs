@@ -33,6 +33,31 @@ function session(overrides) {
   return live;
 }
 
+test('WS snapshots keep command acknowledgements separate and replace frequent polling with a watchdog', () => {
+  const live = new LiveSession(true);
+  live.accept(table(), 100);
+  assert.equal(live.shouldRefresh(1000), false);
+  assert.equal(live.shouldRefresh(30099), false);
+  assert.equal(live.shouldRefresh(30100), true);
+  assert.ok(live.command('play', { cards: ['8C'] }));
+  live.finishRequest({ action: 'snapshot', table: table({ version: 8 }) }, 200);
+  assert.equal(live.sending, true);
+  assert.equal(live.command('play', { cards: ['8C'] }), null);
+  live.finishRequest({ action: 'play', table: table({ version: 8 }) }, 210);
+  assert.equal(live.sending, false);
+});
+
+test('WS reconnection restores a snapshot without replaying its most recent voice', () => {
+  const live = new LiveSession(true);
+  live.accept(table(), 100);
+  const next = table({ version: 8, target, events: [played] });
+  live.finishRequest({ action: 'snapshot', table: next, resync: true }, 200);
+  const change = live.accept(next, 200);
+  assert.equal(change.recovered, true);
+  assert.equal(change.event, null);
+  assert.equal(live.offline, false);
+});
+
 test('classic online rematch accepts a fresh deal in the same room with no old actions or multiplier', () => {
   const live = new LiveSession();
   const done = { ...table({ rulesVersion: 3, phase: 'settled', version: 72, multiplier: 64,

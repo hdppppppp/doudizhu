@@ -52,7 +52,7 @@ export class Table extends Component {
     private kittyKey = '';
     private practice!: Node;
     private hud!: LiveHud;
-    private live = new LiveSession();
+    private live = new LiveSession(true);
     private classic?: Classic;
     private paused = false;
     private backPending = false;
@@ -734,7 +734,7 @@ export class Table extends Component {
     }
 
     private startClassic() {
-        this.live = new LiveSession();
+        this.live = new LiveSession(true);
         this.hud.cancelLeave();
         this.classic = new Classic();
         this.present(this.classic.table(), this.classic.now);
@@ -780,7 +780,7 @@ export class Table extends Component {
     }
 
     private receive(reply: Reply, now: number) {
-        if (reply.action === 'enter') this.live = new LiveSession();
+        if (reply.action === 'enter') this.live = new LiveSession(true);
         else if (!this.live.table) return;
         const outcome = this.live.finishRequest(reply, now);
         if (outcome === 'ignore') return;
@@ -822,7 +822,7 @@ export class Table extends Component {
         if (!isAndroid()) return this.startPractice('practice');
         if (this.live.table && !this.classic) native.reflection.callStaticMethod(bridge, 'detach', '()V');
         this.classic = undefined;
-        this.live = new LiveSession();
+        this.live = new LiveSession(true);
         this.board.active = false;
         this.backPending = false;
         this.replayIn = 0;

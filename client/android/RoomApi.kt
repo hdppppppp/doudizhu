@@ -11,7 +11,7 @@ internal data class Seat(val computer: Boolean, val ready: Boolean, val username
 
 internal data class WaitingRoom(
     val id: String, val code: String, val seats: List<Seat>, val mine: Int?, val canStart: Boolean,
-    val game: String? = null, val quick: Boolean = false
+    val game: String? = null, val quick: Boolean = false, val revision: Long = 0
 ) {
     companion object {
         fun from(json: JSONObject): WaitingRoom {
@@ -27,7 +27,7 @@ internal data class WaitingRoom(
                 require(seat.getInt("index") == i)
                 Seat(seat.getBoolean("computer"), seat.getBoolean("ready"),
                     if (seat.isNull("username")) null else seat.getString("username"), seat.optBoolean("settling"))
-            }, index, json.getBoolean("canStart"), json.optJSONObject("game")?.toString(), json.optBoolean("quick"))
+            }, index, json.getBoolean("canStart"), json.optJSONObject("game")?.toString(), json.optBoolean("quick"), json.optLong("revision"))
         }
     }
 }
@@ -46,6 +46,47 @@ internal object RoomApi {
         private set
     private lateinit var store: SessionStore
     private var token: String? = null
+    private var streamEpoch = -1L
+    private var streamSequence = -1L
+    private val observers = LinkedHashMap<Any, (WaitingRoom?, String?, Boolean) -> Unit>()
+
+    init {
+        RoomSocket.observe = { frame -> worker.execute { receive(frame) } }
+    }
+
+    fun watch(owner: Any, callback: (WaitingRoom?, String?, Boolean) -> Unit) {
+        worker.execute {
+            observers[owner] = callback
+            // Cover a push that arrived during the Activity-to-Cocos handoff.
+            if (current != null) callback(current, null, true)
+        }
+    }
+
+    fun unwatch(owner: Any) { worker.execute { observers.remove(owner) } }
+
+    private fun receive(frame: StreamFrame) {
+        if (!RoomSocket.isCurrent(frame.epoch)) return
+        val error = frame.json.optString("error").takeIf { it.isNotEmpty() }
+        if (error != null) {
+            if (error == "LOGIN_REQUIRED") forget()
+            observers.values.toList().forEach { it(current, error, false) }
+            return
+        }
+        if (!accept(frame)) return
+        val room = frame.json.optJSONObject("room")?.let { WaitingRoom.from(it) }
+        if (room != null && current?.id == room.id && current!!.revision > room.revision) return
+        current = room?.takeIf { it.mine != null }
+        observers.values.toList().forEach { it(current, null, frame.json.optString("type") == "ready") }
+    }
+
+    private fun accept(frame: StreamFrame): Boolean {
+        if (!RoomSocket.isCurrent(frame.epoch) || frame.epoch < streamEpoch) return false
+        val sequence = frame.json.getLong("seq")
+        if (frame.epoch == streamEpoch && sequence <= streamSequence) return false
+        streamEpoch = frame.epoch
+        streamSequence = sequence
+        return true
+    }
 
     private fun call(path: String, method: String = "POST", body: JSONObject? = null,
                      bearer: String? = token): JSONObject {
@@ -90,6 +131,7 @@ internal object RoomApi {
         }
         if (token == null) return null
         username = call("auth/me", "GET").getJSONObject("user").getString("username")
+        RoomSocket.configure(token)
         return findRoom(quick)
     }
 
@@ -100,6 +142,7 @@ internal object RoomApi {
         username = response.getJSONObject("user").getString("username")
         token = session
         remembered = store.save(session)
+        RoomSocket.configure(token)
         return findRoom(quick)
     }
 
@@ -113,6 +156,7 @@ internal object RoomApi {
     }
 
     private fun forget() {
+        RoomSocket.configure(null)
         token = null
         username = null
         current = null
@@ -139,27 +183,24 @@ internal object RoomApi {
 
     fun request(action: String, previous: WaitingRoom?, code: String = "", body: JSONObject? = null): WaitingRoom? {
         try {
-            val json = when (action) {
-                "create" -> call("rooms")
-                "quick" -> call("rooms/quick")
-                "preview" -> {
-                    require(code.matches(Regex("[0-9]{6}")))
-                    call("rooms/" + code, "GET")
-                }
-                "refresh" -> call("rooms/current", "GET")
-                else -> call("rooms/" + requireNotNull(previous).id + "/" + action, body = body)
-            }
+            if (action == "preview") require(code.matches(Regex("[0-9]{6}")))
+            val frame = RoomSocket.request(action, previous?.id, code, body)
+            val fresh = accept(frame)
             if (action == "leave") {
-                current = null
+                if (fresh) current = null
                 return null
             }
+            val json = frame.json.getJSONObject("room")
             val result = WaitingRoom.from(json)
             if (action == "refresh" && ((previous != null && result.id != previous.id) || result.mine == null)) {
                 throw RoomError("ROOM_NOT_FOUND")
             }
-            current = result.takeIf { it.mine != null }
-            return result
+            if (fresh && action != "preview" && (current?.id != result.id || current!!.revision <= result.revision)) {
+                current = result.takeIf { it.mine != null }
+            }
+            return if (action != "preview" && current?.id == result.id) current else result
         } catch (e: RoomError) {
+            if (e.reason == "LOGIN_REQUIRED") forget()
             if (e.reason in setOf("LOGIN_REQUIRED", "ROOM_NOT_FOUND", "NOT_SEATED")) current = null
             throw e
         }
