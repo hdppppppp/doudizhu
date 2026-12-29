@@ -13,6 +13,7 @@ import android.text.InputFilter
 import android.text.InputType
 import android.util.Log
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -42,6 +43,7 @@ class RoomActivity : Activity() {
     private lateinit var page: RoomBoard
     private lateinit var scroll: ScrollView
     private lateinit var note: TextView
+    private lateinit var taps: TapFeedback
     private var form: AccountForm? = null
     private var room: WaitingRoom? = null
     private var active = false
@@ -73,6 +75,7 @@ class RoomActivity : Activity() {
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         fitWindow(root)
         setContentView(root)
+        taps = TapFeedback(window.decorView)
         window.drawGameToEdges()
         note = page.label(if (entry == QUICK) "正在进入牌桌…" else "正在恢复登录…",
             390, 312, 500, 96, 30, page.ink, true).apply {
@@ -80,6 +83,12 @@ class RoomActivity : Activity() {
         }
         send("restore")
         Log.i("Rongxia", "Native waiting room ready")
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        if (::taps.isInitialized) taps.observe(event, true)
+        return handled
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -160,6 +169,7 @@ class RoomActivity : Activity() {
 
     override fun onPause() {
         active = false
+        if (::taps.isInitialized) taps.clear()
         form?.conceal()
         main.removeCallbacks(refresh)
         super.onPause()

@@ -12,6 +12,12 @@ internal object UiMotion {
     private var enabled = true
     private val controls = mutableListOf<WeakReference<View>>()
 
+    fun allowed() = enabled && RongxiaActivity.animationsEnabled()
+
+    fun pressed() = controls.any { ref ->
+        ref.get()?.let { it.isPressed && it.isShown && it.hasWindowFocus() } == true
+    }
+
     fun bind(view: View) {
         controls.removeAll { it.get() == null }
         controls.add(WeakReference(view))
@@ -40,7 +46,7 @@ internal object UiMotion {
         view.stateListAnimator = null
         view.scaleX = 1f
         view.scaleY = 1f
-        if (!enabled || !RongxiaActivity.animationsEnabled()) return
+        if (!allowed()) return
         view.stateListAnimator = StateListAnimator().apply {
             fun scale(to: Float, ms: Long) = AnimatorSet().apply {
                 playTogether(ObjectAnimator.ofFloat(view, View.SCALE_X, to),

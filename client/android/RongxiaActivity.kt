@@ -12,6 +12,7 @@ import android.util.Log
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -39,6 +40,7 @@ class RongxiaActivity : AppActivity() {
     private var overlay: FrameLayout? = null
     private var returnFocus: View? = null
     private lateinit var tableSettings: RoomBoard
+    private lateinit var taps: TapFeedback
     private var resumed = false
     private var openingRoom = false
     private var switching = false
@@ -84,7 +86,15 @@ class RongxiaActivity : AppActivity() {
             Log.w("Rongxia", "Audio unavailable", it)
             null
         }
+        taps = TapFeedback(window.decorView)
         Log.i("Rongxia", "Kotlin activity ready")
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        if (::taps.isInitialized) taps.observe(event,
+            cover.visibility == View.VISIBLE || overlay != null || voicePicker != null)
+        return handled
     }
 
     override fun onResume() {
@@ -100,11 +110,13 @@ class RongxiaActivity : AppActivity() {
 
     override fun onPause() {
         resumed = false
+        if (::taps.isInitialized) taps.clear()
         sounds?.pause()
         super.onPause()
     }
 
     override fun onDestroy() {
+        if (::taps.isInitialized) taps.clear()
         if (current.get() === this) current.clear()
         unregisterBack?.invoke()
         unregisterBack = null
@@ -344,6 +356,11 @@ class RongxiaActivity : AppActivity() {
         }
 
         @JvmStatic fun speechMs(name: String): Int = current.get()?.sounds?.speechMs(name) ?: 0
+
+        @JvmStatic fun emptyTap() = withActivity {
+            if (it.resumed && it.overlay == null && it.voicePicker == null &&
+                it.cover.visibility != View.VISIBLE) it.taps.tableSound()
+        }
 
         @JvmStatic fun sound(name: String) {
             val activity = current.get() ?: return

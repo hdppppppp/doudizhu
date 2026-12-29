@@ -91,6 +91,7 @@ export class Table extends Component {
     private selected = new Set<number>();
     private stroke?: HandStroke;
     private pending?: { id: number, button: Hotspot };
+    private emptyTouch?: number;
     private buttons: Hotspot[] = [];
     private round = 0;
     private won = false;
@@ -1025,6 +1026,7 @@ export class Table extends Component {
     }
 
     private down(e: EventTouch) {
+        this.emptyTouch = undefined;
         if (!this.board.active || this.stroke || this.pending || this.replayIn > 0) return;
         const { x, y } = this.point(e);
         const button = this.hit(x, y);
@@ -1035,9 +1037,12 @@ export class Table extends Component {
             return;
         }
         const first = cardAt(x, this.hand.length, this.spacing);
+        if (first < 0 || y < handY - cardHeight / 2 - 16 || y > handY + cardHeight / 2) {
+            this.emptyTouch = e.getID()!;
+            return;
+        }
         if (this.won || this.busy || (this.live.table && this.live.table.game.phase !== 'play') ||
-            !this.live.canInteract() || first < 0 ||
-            y < handY - cardHeight / 2 - 16 || y > handY + cardHeight / 2) return;
+            !this.live.canInteract()) return;
         this.stroke = new HandStroke(e.getID()!, first, this.selected);
         this.move(e);
     }
@@ -1077,14 +1082,19 @@ export class Table extends Component {
                 }
             }
             console.log('[Rongxia] selected ' + this.selected.size);
+        } else if (this.emptyTouch === e.getID()) {
+            this.emptyTouch = undefined;
+            if (isAndroid()) native.reflection.callStaticMethod(activity, 'emptyTap', '()V');
         }
     }
 
     private cancel(e: EventTouch) {
-        if (this.pending?.id === e.getID() || this.stroke?.id === e.getID()) this.cancelInput();
+        if (this.pending?.id === e.getID() || this.stroke?.id === e.getID() ||
+            this.emptyTouch === e.getID()) this.cancelInput();
     }
 
     private cancelInput() {
+        this.emptyTouch = undefined;
         if (this.pending) {
             this.press(this.pending.button.node, false);
             this.pending = undefined;
