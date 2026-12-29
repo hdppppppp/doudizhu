@@ -1,0 +1,442 @@
+package com.cocos.game
+
+import android.animation.ValueAnimator
+import android.annotation.TargetApi
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.Typeface
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.util.Log
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.TextView
+import android.window.OnBackInvokedCallback
+import android.window.OnBackInvokedDispatcher
+import com.cocos.lib.EngineAudioFocus
+import io.github.hdppppppp.doudizhu.R
+import java.lang.ref.WeakReference
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
+import org.json.JSONObject
+
+class RongxiaActivity : AppActivity() {
+    private data class LobbySettings(val voiceOn: Boolean, val soundOn: Boolean,
+                                     val motionOn: Boolean, val allowed: Boolean)
+
+    private var sounds: TableSounds? = null
+    private lateinit var voicePacks: VoicePacks
+    private lateinit var cover: FrameLayout
+    private var lobby: LobbyView? = null
+    private var settings: LobbySettings? = null
+    private var sheet: GameSettings? = null
+    private var voicePicker: VoicePicker? = null
+    private var overlay: FrameLayout? = null
+    private var coinDialog: AlertDialog? = null
+    private var returnFocus: View? = null
+    private lateinit var tableSettings: RoomBoard
+    private lateinit var taps: TapFeedback
+    private var resumed = false
+    private var openingRoom = false
+    private var switching = false
+    private var unregisterBack: (() -> Unit)? = null
+    private val pendingLobby = ConcurrentLinkedQueue<String>()
+    private val pendingBack = AtomicBoolean(false)
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        current = WeakReference(this)
+        super.onCreate(savedInstanceState)
+        EngineAudioFocus.release(this)
+        UiSounds.prepare(this)
+        BackgroundMusic.prepare(this)
+        window.drawGameToEdges()
+        if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
+        if (Build.VERSION.SDK_INT >= 33) installBackCallback()
+        // Leave the engine surface attached and drawing under one opaque native
+        // view. This also consumes taps between launcher, lobby and first deal.
+        cover = FrameLayout(this).apply {
+            isClickable = true
+            setBackgroundResource(R.color.rongxia_blue)
+        }
+        val size = resources.getDimensionPixelSize(R.dimen.rongxia_logo_size)
+        cover.addView(ImageView(this).apply {
+            setImageResource(R.mipmap.ic_launcher)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+        }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
+        cover.addView(TextView(this).apply {
+            setText(R.string.app_name)
+            textSize = 26f
+            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            letterSpacing = .09f
+            setShadowLayer(3f, 0f, 2f, 0x55224069)
+            gravity = Gravity.CENTER
+            // Top padding moves the text below the logo without moving its center.
+            setPadding(0, size + (60 * resources.displayMetrics.density).roundToInt(), 0, 0)
+        }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        addContentView(cover, FrameLayout.LayoutParams(-1, -1))
+        tableSettings = GameSettings.tableButton(this, ::showSettings)
+        tableSettings.visibility = View.GONE
+        addContentView(tableSettings, FrameLayout.LayoutParams(-1, -1))
+        voicePacks = VoicePacks(applicationContext)
+        sounds = runCatching { TableSounds(applicationContext, voicePacks.selected) }.getOrElse {
+            Log.w("Rongxia", "Audio unavailable", it)
+            null
+        }
+        taps = TapFeedback(window.decorView)
+        Log.i("Rongxia", "Kotlin activity ready")
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        if (::taps.isInitialized) taps.observe(event,
+            cover.visibility == View.VISIBLE || overlay != null || voicePicker != null)
+        return handled
+    }
+
+    override fun onResume() {
+        super.onResume()
+        EngineAudioFocus.release(this)
+        resumed = true
+        openingRoom = false
+        if (cover.visibility == View.VISIBLE) {
+            lobby?.refresh()
+            applySettings()
+        }
+        sounds?.resume()
+        BackgroundMusic.scene(cover.visibility != View.VISIBLE)
+        BackgroundMusic.resume(this)
+    }
+
+    override fun onPause() {
+        coinDialog?.dismiss()
+        resumed = false
+        if (::taps.isInitialized) taps.clear()
+        sounds?.pause()
+        BackgroundMusic.pause()
+        super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) EngineAudioFocus.release(this)
+    }
+
+    override fun onDestroy() {
+        if (::taps.isInitialized) taps.clear()
+        if (current.get() === this) current.clear()
+        unregisterBack?.invoke()
+        unregisterBack = null
+        closeOverlay()
+        cover.removeAllViews()
+        lobby = null
+        sounds?.release()
+        sounds = null
+        super.onDestroy()
+    }
+
+    private fun displayLobby() {
+        pendingBack.set(false)
+        switching = false
+        sounds?.play("stop")
+        closeOverlay()
+        tableSettings.visibility = View.GONE
+        val view = lobby ?: LobbyView(this, ::chooseMode, ::showRules, ::showSettings).also {
+            lobby = it
+            cover.removeAllViews()
+            cover.addView(it, FrameLayout.LayoutParams(-1, -1))
+        }
+        cover.visibility = View.VISIBLE
+        BackgroundMusic.scene(false)
+        view.refresh()
+        applySettings()
+        Log.i("Rongxia", "Native lobby ready")
+    }
+
+    private fun applySettings() {
+        val value = settings ?: return
+        UiMotion.sync(value.motionOn)
+        sheet?.update(value.voiceOn, value.soundOn, value.motionOn, value.allowed)
+        sheet?.updateLanguage(voicePacks.selected, voicePacks.languages.size > 1)
+        voicePicker?.update(voicePacks.selected, value.voiceOn)
+    }
+
+    private fun canOpen() = resumed && !switching && !openingRoom && overlay == null
+
+    private fun showRules() {
+        if (!canOpen() || cover.visibility != View.VISIBLE) return
+        val motion = settings?.motionOn ?: animationsEnabled()
+        showOverlay(RulesView(this, motion, ::closeOverlay), "玩法说明")
+    }
+
+    private fun showSettings() {
+        if (!canOpen()) return
+        val prefs = settings ?: return
+        val controls = GameSettings(this, prefs.motionOn, { key ->
+            if (resumed && sheet != null) {
+                if (key == "music") {
+                    BackgroundMusic.setEnabled(!BackgroundMusic.enabled)
+                    applySettings()
+                } else pendingLobby.add(key)
+            }
+        }, ::showVoicePicker, ::closeOverlay)
+        sheet = controls
+        applySettings()
+        showOverlay(controls.panel, "游戏设置")
+        controls.panel.reveal(true)
+    }
+
+    private fun showVoicePicker() {
+        val prefs = settings ?: return
+        if (!resumed || sheet == null || voicePacks.languages.size < 2) return
+        val picker = VoicePicker(this, prefs.motionOn, voicePacks.languages, voicePacks.selected, prefs.voiceOn,
+            { language, gender ->
+                val pack = voicePacks.select(language, gender)
+                if (pack != null && voicePicker != null) {
+                    sounds?.selectVoice(pack)
+                    applySettings()
+                    Log.i("Rongxia", "Voice selected " + pack.id)
+                    sounds?.previewVoice {
+                        voicePicker != null && settings?.voiceOn == true && hasWindowFocus()
+                    }
+                }
+            }, ::closeVoicePicker)
+        overlay?.visibility = View.GONE
+        voicePicker = picker
+        addContentView(picker.panel, FrameLayout.LayoutParams(-1, -1))
+        if (Build.VERSION.SDK_INT >= 28) picker.panel.accessibilityPaneTitle = "配音语言"
+        picker.panel.requestFocus()
+        picker.panel.reveal(true)
+    }
+
+    private fun closeVoicePicker() {
+        val picker = voicePicker ?: return
+        voicePicker = null
+        sounds?.play("stopVoice")
+        picker.panel.animate().cancel()
+        (picker.panel.parent as? ViewGroup)?.removeView(picker.panel)
+        overlay?.visibility = View.VISIBLE
+        overlay?.requestFocus()
+    }
+
+    // The panels share one slot. Block both D-pad and accessibility traversal
+    // to the lobby or table while the panel owns input.
+    private fun showOverlay(view: FrameLayout, title: String) {
+        overlay = view
+        returnFocus = currentFocus
+        cover.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        tableSettings.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        tableSettings.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        view.isClickable = true
+        view.isFocusableInTouchMode = true
+        if (Build.VERSION.SDK_INT >= 28) view.accessibilityPaneTitle = title
+        addContentView(view, FrameLayout.LayoutParams(-1, -1))
+        view.requestFocus()
+        view.requestApplyInsets()
+    }
+
+    private fun closeOverlay() {
+        val view = overlay ?: return
+        closeVoicePicker()
+        overlay = null
+        sheet = null
+        view.animate().cancel()
+        (view.parent as? ViewGroup)?.removeView(view)
+        cover.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        tableSettings.descendantFocusability = ViewGroup.FOCUS_BEFORE_DESCENDANTS
+        cover.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
+        tableSettings.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        returnFocus?.takeIf { resumed && it.isShown }?.requestFocus()
+        returnFocus = null
+    }
+
+    private fun chooseMode(mode: String) {
+        if (!canOpen() || cover.visibility != View.VISIBLE) return
+        if (mode in roomEntries) return launchRoom(true, mode)
+        if (mode !in modes) return
+        switching = true
+        pendingLobby.add(mode)
+        Log.i("Rongxia", "Lobby mode $mode")
+    }
+
+    private fun launchRoom(fromLobby: Boolean, entry: String = RoomActivity.FRIENDS) {
+        if (!canOpen()) return
+        // Don't pause the game thread ahead of queued preference changes.
+        if (fromLobby && pendingLobby.isNotEmpty()) {
+            switching = true
+            pendingLobby.add(entry)
+            return
+        }
+        pendingBack.set(false)
+        openingRoom = true
+        startActivity(Intent(this, RoomActivity::class.java)
+            .putExtra(RoomActivity.ENTRY, entry)
+            .putExtra(RoomActivity.FROM_LOBBY, fromLobby)
+            .putExtra(RoomActivity.MOTION, settings?.motionOn ?: true))
+    }
+
+    private fun handleBack() {
+        if (voicePicker != null) {
+            UiSounds.play(window.decorView, UiCue.BACK)
+            return closeVoicePicker()
+        }
+        if (overlay != null) {
+            UiSounds.play(window.decorView, UiCue.BACK)
+            return closeOverlay()
+        }
+        if (!resumed || switching || openingRoom) return
+        UiSounds.play(window.decorView, UiCue.BACK)
+        if (cover.visibility == View.VISIBLE) moveTaskToBack(true)
+        else pendingBack.set(true)
+    }
+
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() = handleBack()
+
+    @TargetApi(33)
+    private fun installBackCallback() {
+        val callback = OnBackInvokedCallback { handleBack() }
+        val dispatcher = onBackInvokedDispatcher
+        dispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback)
+        unregisterBack = { dispatcher.unregisterOnBackInvokedCallback(callback) }
+    }
+
+    // Older GameActivity versions dispatch hardware Back to native code before
+    // onBackPressed. Intercept the completed key gesture once, at the boundary.
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.keyCode != KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) handleBack()
+        return true
+    }
+
+    companion object {
+        @Volatile private var current = WeakReference<RongxiaActivity>(null)
+        private val roomEntries = setOf(RoomActivity.FRIENDS, RoomActivity.QUICK, RoomActivity.ACCOUNT, RoomActivity.WALLET)
+        private val modes = setOf("classic", "practice", "endgame", "free")
+
+        private fun withActivity(run: (RongxiaActivity) -> Unit) {
+            val activity = current.get() ?: return
+            activity.runOnUiThread {
+                if (current.get() === activity && !activity.isFinishing && !activity.isDestroyed) run(activity)
+            }
+        }
+
+        @JvmStatic fun tableReady() = withActivity {
+            if (it.lobby == null) it.displayLobby()
+        }
+
+        @JvmStatic fun pollLobby(): String {
+            val owner = current.get() ?: return ""
+            val command = owner.pendingLobby.poll() ?: return ""
+            if (command !in roomEntries) return command
+            withActivity {
+                if (it === owner) {
+                    it.switching = false
+                    it.launchRoom(true, command)
+                }
+            }
+            return ""
+        }
+
+        @JvmStatic fun lobbySettings(voiceOn: Boolean, soundOn: Boolean, motionOn: Boolean, allowed: Boolean) =
+            withActivity {
+                it.settings = LobbySettings(voiceOn, soundOn, motionOn, allowed)
+                UiSounds.sync(it, soundOn)
+                it.applySettings()
+            }
+
+        @JvmStatic fun pollBack(): Boolean = current.get()?.pendingBack?.getAndSet(false) == true
+
+        @JvmStatic fun showLobby() = withActivity { it.displayLobby() }
+
+        @JvmStatic fun confirmCoinLeave(payload: String) = withActivity { owner ->
+            if (!owner.resumed || owner.coinDialog != null) return@withActivity
+            val loss = runCatching { JSONObject(payload).getLong("confirmLoss") }.getOrNull() ?: return@withActivity
+            owner.coinDialog = AlertDialog.Builder(owner).setTitle("认输并离桌？")
+                .setMessage("本局将扣除 " + String.format(java.util.Locale.US, "%,d", loss) +
+                    " 金豆。\n暂离会保留牌局，超时由系统代出。")
+                .setNegativeButton("继续对局") { _, _ -> }
+                .setPositiveButton("认输离桌 · -$loss") { _, _ -> LiveBridge.send("leave", payload) }
+                .create().apply { setOnDismissListener { owner.coinDialog = null }; show() }
+        }
+
+        @JvmStatic fun hideLobby() = withActivity {
+            it.switching = false
+            it.cover.visibility = View.GONE
+            it.tableSettings.visibility = View.VISIBLE
+            BackgroundMusic.scene(true)
+            Log.i("Rongxia", "Native lobby hidden")
+        }
+
+        // Keep the cover until the engine acknowledges the first live frame.
+        // A process restored directly into RoomActivity may not have an engine
+        // activity yet, so enqueue the snapshot even if current is unavailable.
+        internal fun enterRoomGame(table: WaitingRoom) {
+            current.get()?.let {
+                it.switching = true
+                it.pendingBack.set(false)
+            }
+            LiveBridge.enter(table)
+        }
+
+        @JvmStatic fun speechMs(name: String): Int = current.get()?.sounds?.speechMs(name) ?: 0
+
+        @JvmStatic fun musicUrgent(urgent: Boolean) = withActivity {
+            BackgroundMusic.urgency(urgent)
+        }
+
+        @JvmStatic fun musicScene(scene: String) = withActivity {
+            BackgroundMusic.table(scene)
+        }
+
+        @JvmStatic fun emptyTap() = withActivity {
+            if (it.resumed && it.overlay == null && it.voicePicker == null &&
+                it.cover.visibility != View.VISIBLE) it.taps.tableSound()
+        }
+
+        @JvmStatic fun sound(name: String) {
+            val activity = current.get() ?: return
+            activity.runOnUiThread {
+                if (name == "uiClick" || name == "uiBack") {
+                    if (activity.resumed && activity.overlay == null && activity.cover.visibility != View.VISIBLE)
+                        UiSounds.play(activity.window.decorView, if (name == "uiBack") UiCue.BACK else UiCue.CLICK)
+                    return@runOnUiThread
+                }
+                if (name.startsWith("stop") || (activity.voicePicker == null && activity.hasWindowFocus() &&
+                    (activity.cover.visibility != View.VISIBLE || activity.switching))) activity.sounds?.play(name)
+            }
+        }
+
+        @JvmStatic fun animationsEnabled(): Boolean {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) return ValueAnimator.areAnimatorsEnabled()
+            val activity = current.get() ?: return true
+            return Settings.Global.getFloat(activity.contentResolver,
+                Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f
+        }
+
+        @JvmStatic fun openRoom() = withActivity {
+            it.launchRoom(it.cover.visibility == View.VISIBLE)
+        }
+
+        // Called on the Cocos game thread. Respect the user's system haptics setting.
+        @JvmStatic fun confirmPlay() {
+            val activity = current.get() ?: return
+            activity.runOnUiThread {
+                if (!activity.isDestroyed && activity.hasWindowFocus()) {
+                    activity.window.decorView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    Log.i("Rongxia", "Kotlin confirmPlay")
+                }
+            }
+        }
+    }
+}

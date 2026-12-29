@@ -1,0 +1,307 @@
+name: Cocos native Android
+
+on:
+  push:
+    branches: [main, experiment/cocos-android]
+    paths: ['.github/workflows/android.yml', 'android/check-package.py', 'client/**', 'ci/**', 'backend/src/game/**']
+  pull_request:
+    paths: ['.github/workflows/android.yml', 'android/**', 'client/**', 'ci/**', 'backend/src/game/**']
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: Build type (release requires separate signing)
+        type: choice
+        default: debug
+        options: [debug, release]
+
+permissions:
+  contents: read
+
+env:
+  NODE_OPTIONS: --max-old-space-size=8192
+  NODE_VERSION: 22.17.0
+  COCOS_SKIP_POSTINSTALL_PREPARE: 'true'
+  SDK_KEY: cocos-4.0.0-beta.4-cli-0.2.0-beta.4-node22-win-v1
+  NDK: 27.3.13750724
+  ANDROID_VARIANT: ${{ inputs.variant || (contains(github.event.head_commit.message, '[android-release]') && 'release' || 'debug') }}
+
+jobs:
+  # Prepare the SDK once, even on the first build of a new release.
+  sdk:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - name: Look up prepared Cocos SDK
+        id: sdk
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli
+          key: ${{ env.SDK_KEY }}
+          lookup-only: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        if: steps.sdk.outputs.cache-hit != 'true'
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Fetch Cocos CLI
+        if: steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: cocos/cocos-cli
+          ref: 0.2.0-beta.4
+          path: cli
+          persist-credentials: false
+      - name: Prepare Cocos from source
+        if: steps.sdk.outputs.cache-hit != 'true'
+        working-directory: cli
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          git config --global core.longpaths true
+          npm ci --no-audit --no-fund
+          npm run fetch:engine -- --protocol=https
+          npm run install:engine
+          node workflow/compiler-engine.js --engine-path "$PWD/packages/engine" --force
+          node workflow/build-cc-module.js --engine-path "$PWD/packages/engine"
+          npm run build
+          node workflow/build-platform-plugins.js
+      - name: Save prepared Cocos SDK
+        if: steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli
+          key: ${{ env.SDK_KEY }}
+
+  android:
+    needs: sdk
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        abi: [arm64-v8a, x86_64]
+    env:
+      ABI: ${{ matrix.abi }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: 17
+          distribution: temurin
+      # Game scripts and scene art are in the export. Kotlin, Android art,
+      # audio, version and API configuration are always applied afterwards.
+      - name: Restore exact Cocos project export
+        id: exported
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &export-paths |
+            table/build/android
+            table/native
+            cli/packages/engine/LICENSE
+            cli/packages/engine/licenses
+            cli/packages/engine/native/cocos/platform/android
+          key: export-v2-${{ env.SDK_KEY }}-node${{ env.NODE_VERSION }}-ndk${{ env.NDK }}-${{ env.ANDROID_VARIANT }}-${{ matrix.abi }}-${{ hashFiles('client/android.json', 'client/assets/**', 'backend/src/game/**', 'ci/project.mjs', 'ci/local-game.mjs') }}
+      - name: Restore Cocos SDK
+        id: sdk
+        if: steps.exported.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli
+          key: ${{ env.SDK_KEY }}
+          fail-on-cache-miss: true
+      - name: Verify SDK and restore npm workspace links
+        if: steps.exported.outputs.cache-hit != 'true'
+        working-directory: cli
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          node ../ci/restore-links.mjs
+          node -p "require.resolve('@cocos/asset-db')"
+      - name: Restore the Cocos HDR importer archive
+        if: steps.exported.outputs.cache-hit != 'true'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cmft.zip
+          key: cmft-win-20230323-56b7d214
+      - name: Verify and install the importer for the built-in skybox
+        if: steps.exported.outputs.cache-hit != 'true'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (!(Test-Path cmft.zip)) {
+            Invoke-WebRequest 'https://download.cocos.com/CocosSDK/tools/cmft_win32_x64-20230323.zip' -OutFile cmft.zip -MaximumRetryCount 2
+          }
+          if ((Get-FileHash cmft.zip).Hash -ne '56B7D214A43838793BE6C89EF1336C23CB15E67E50B47B3B6B8EA713AA3DB502') {
+            throw 'Unexpected cmft archive digest'
+          }
+          Expand-Archive cmft.zip -DestinationPath cli/static/tools/cmft -Force
+          if (!(Test-Path cli/static/tools/cmft/cmftRelease64.exe)) { throw 'Missing cmft' }
+      # The CLI validates the engine's own watch list. A change to game logic
+      # must rebuild game scripts but need not rebuild the JS engine.
+      - name: Restore Cocos JavaScript engine
+        if: steps.exported.outputs.cache-hit != 'true'
+        id: jsengine
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli/packages/engine/bin/temp
+          key: js-engine-v1-${{ env.SDK_KEY }}-${{ env.ANDROID_VARIANT }}-${{ hashFiles('client/android.json', 'ci/project.mjs') }}
+      - name: Export native Android project
+        if: steps.exported.outputs.cache-hit != 'true'
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $project = Join-Path $PWD 'table'
+          $ndk = Join-Path $env:ANDROID_HOME "ndk/$env:NDK"
+          if (!(Test-Path "$ndk/source.properties")) { throw 'Android NDK 27d missing' }
+          node cli/dist/cli.js create --project $project --type 2d
+          if (!(Test-Path "$project/settings/v2/packages/engine.json")) { throw 'Cocos project creation failed' }
+          node ci/project.mjs $project $env:ABI
+          node cli/dist/cli.js build --project $project --platform android --sdkPath $env:ANDROID_HOME --ndkPath $ndk --build-config "$project/android.json"
+      - name: Save pristine export before inserting Android sources
+        if: steps.exported.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *export-paths
+          key: ${{ steps.exported.outputs.cache-primary-key }}
+      - name: Save Cocos JavaScript engine
+        if: matrix.abi == 'arm64-v8a' && steps.exported.outputs.cache-hit != 'true' && steps.jsengine.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli/packages/engine/bin/temp
+          key: ${{ steps.jsengine.outputs.cache-primary-key }}
+      - name: Apply current Kotlin, resources, version and API configuration
+        env:
+          RONGXIA_API_BASE: ${{ vars.RONGXIA_API_BASE }}
+        run: node ci/android.mjs table
+      - name: Fingerprint native engine sources, flags and toolchain
+        id: inputs
+        run: python ci/native-cache.py key
+      - name: Restore exact Cocos library for this ABI
+        id: native
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native-cache
+          key: ${{ steps.inputs.outputs.key }}
+      - name: Recover full SDK when just the native cache was evicted
+        if: steps.exported.outputs.cache-hit == 'true' && steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: cli
+          key: ${{ env.SDK_KEY }}
+          fail-on-cache-miss: true
+      - name: Restore npm links for the native rebuild
+        if: steps.exported.outputs.cache-hit == 'true' && steps.native.outputs.cache-hit != 'true'
+        working-directory: cli
+        run: node ../ci/restore-links.mjs
+      - name: Restore Gradle wrapper and dependencies
+        id: gradle
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &gradle-paths |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2
+          key: gradle-deps-v2-win-jdk17-${{ env.SDK_KEY }}-${{ hashFiles('table/build/android/proj/build.gradle', 'table/build/android/proj/gradle/wrapper/gradle-wrapper.properties', 'table/native/engine/android/app/build.gradle', 'cli/packages/engine/native/cocos/platform/android/**/*.gradle') }}
+          restore-keys: |
+            gradle-deps-v2-win-jdk17-${{ env.SDK_KEY }}-
+      - name: Verify and use prebuilt library instead of compiling C++
+        if: steps.native.outputs.cache-hit == 'true'
+        run: python ci/native-cache.py reuse
+      - name: Restore Gradle plugin transforms and compiled Groovy scripts
+        id: transforms
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: &transform-paths |
+            ~/.gradle/caches/8.*/transforms
+            ~/.gradle/caches/8.*/groovy-dsl
+            ~/.gradle/caches/jars-9
+          key: transforms-v1-${{ steps.gradle.outputs.cache-primary-key }}
+      # Cache Gradle's content-addressed task outputs separately from the large
+      # wrapper and modules archive. The generated sources include AudioBank
+      # and ServerConfig. Gradle verifies task inputs for both architectures.
+      - name: Restore Android task outputs
+        id: tasks
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-*
+          key: tasks-v1-${{ steps.gradle.outputs.cache-primary-key }}-${{ env.ANDROID_VARIANT }}-${{ hashFiles('table/native/engine/android/app/src/**', 'table/native/engine/android/app/res/**', 'table/native/engine/android/app/AndroidManifest.xml', 'client/version.json', 'client/icon.png', 'client/android/media/**', 'ci/game-media.py') }}
+          restore-keys: |
+            tasks-v1-${{ steps.gradle.outputs.cache-primary-key }}-${{ env.ANDROID_VARIANT }}-
+      # Only the APK tasks need the final textures, voices and compression flags.
+      # Keep them out of the engine and Gradle dependency fingerprints above.
+      - name: Verify and install offline game media
+        run: python ci/game-media.py install table
+      - name: Assemble native APK
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $gradle = Get-ChildItem table/build -File -Filter gradlew.bat -Recurse | Select-Object -First 1
+          if (!$gradle) { throw 'Cocos did not export a Gradle project' }
+          Set-Location $gradle.DirectoryName
+          $task = if ($env:ANDROID_VARIANT -eq 'release') { 'assembleRelease' } else { 'assembleDebug' }
+          .\gradlew.bat $task --parallel --build-cache --no-daemon --max-workers=4 --stacktrace
+      - name: Verify build type, package and native library
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $release = $env:ANDROID_VARIANT -eq 'release'
+          $suffix = if ($release) { 'release-unsigned' } else { 'debug' }
+          $files = @(Get-ChildItem table -File -Filter "*-$suffix.apk" -Recurse | Where-Object FullName -match 'outputs[\\/]apk')
+          if ($files.Count -ne 1) { throw "Expected exactly one $suffix APK" }
+          $apk = $files[0]
+          $bin = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
+          if (!$release) { & "$bin/apksigner.bat" verify --verbose $apk.FullName }
+          & "$bin/zipalign.exe" -c -P 16 4 $apk.FullName
+          $info = & "$bin/aapt.exe" dump badging $apk.FullName
+          $info | Select-String '^package:|^native-code:|^launchable-activity:|^targetSdkVersion:'
+          if (!($info -match "package: name='io.github.hdppppppp.doudizhu'")) { throw 'Wrong application ID' }
+          if (!($info -match "launchable-activity: name='com.cocos.game.RongxiaActivity'")) { throw 'Wrong launcher' }
+          if ($release) {
+            $version = Get-Content -Raw client/version.json | ConvertFrom-Json
+            if ($info -match '^application-debuggable' -or
+                !($info -match "versionCode='$($version.code)' versionName='$([regex]::Escape($version.name))'")) {
+              throw 'Expected a non-debuggable versioned release'
+            }
+          }
+          python ci/native-cache.py inspect $apk.FullName
+          $env:AAPT2 = Join-Path $bin 'aapt2.exe'
+          python android/check-package.py $apk.FullName
+          python ci/game-media.py check-apk $apk.FullName
+          New-Item -Type Directory out | Out-Null
+          $file = "rongxia-$env:ABI-$suffix.apk"
+          Copy-Item $apk.FullName "out/$file"
+          $hash = (Get-FileHash "out/$file").Hash.ToLower()
+          "$hash  $file" | Tee-Object -FilePath 'out/SHA256SUMS'
+          "### $env:ABI cache hits" >> $env:GITHUB_STEP_SUMMARY
+          "Export = ${{ steps.exported.outputs.cache-hit || 'false' }} | SDK = ${{ steps.sdk.outputs.cache-hit || 'skipped' }} | JS engine = ${{ steps.jsengine.outcome == 'skipped' && 'skipped' || steps.jsengine.outputs.cache-hit || 'false' }} | Gradle = ${{ steps.gradle.outputs.cache-hit || 'false' }} | transforms = ${{ steps.transforms.outputs.cache-hit || 'false' }} | tasks = ${{ steps.tasks.outputs.cache-hit || 'false' }} | native = ${{ steps.native.outputs.cache-hit || 'false' }}" >> $env:GITHUB_STEP_SUMMARY
+      - name: Save verified Android task outputs once
+        if: matrix.abi == 'arm64-v8a' && steps.tasks.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.gradle/caches/build-cache-*
+          key: ${{ steps.tasks.outputs.cache-primary-key }}
+      - name: Save shared plugin transforms once
+        if: matrix.abi == 'arm64-v8a' && steps.transforms.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *transform-paths
+          key: ${{ steps.transforms.outputs.cache-primary-key }}
+      - name: Save verified Cocos library
+        if: steps.native.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: native-cache
+          key: ${{ steps.inputs.outputs.key }}
+      - name: Save shared Gradle state once
+        if: matrix.abi == 'arm64-v8a' && steps.gradle.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: *gradle-paths
+          key: ${{ steps.gradle.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rongxia-${{ matrix.abi }}${{ env.ANDROID_VARIANT == 'release' && '-release-unsigned' || '' }}
+          path: out/
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 14
+
+  check:
+    uses: ./.github/workflows/smoke.yml

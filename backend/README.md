@@ -1,0 +1,217 @@
+# 榕下牌局 · 好友房服务
+
+NestJS 11 + TypeScript + PostgreSQL，支持注册、登录、三人好友房、电脑补位、完整对局和断线回桌。服务端负责发牌、校验、超时操作与结算。**当前提供本机运行和 GitHub Actions 构建，没有部署公网服务。**
+
+## 运行准备
+
+需要 Node.js 22.17 或更新版本和可连接的 PostgreSQL。CI 使用 Node.js 22 与 PostgreSQL 18。使用构建制品可以省去本机编译。以下命令在源码的 `backend/` 或制品解压后的 `package.json` 所在目录执行。
+
+### 创建数据库
+
+已有独立数据库时可跳过建库步骤。以管理员身份运行 `psql -h 127.0.0.1 -U postgres -d postgres`，逐行执行以下命令。`\password` 会交互式提示输入应用数据库口令。
+
+```sql
+CREATE ROLE rongxia LOGIN;
+\password rongxia
+CREATE DATABASE rongxia OWNER rongxia;
+\q
+```
+
+应用角色需能连接目标库并在默认 schema 中创建表、索引和外键。升级已有库时，启动程序会为 `rooms` 补充 `pending` 列，应用角色需有权限修改该表。数据库应支持 UTF-8。无需授予集群超级用户权限。
+
+将 `.env.example` 复制为 `.env`，例如在 PowerShell 执行 `Copy-Item .env.example .env`。将 `REPLACE_WITH_URL_ENCODED_PASSWORD` 替换为实际口令，特殊字符需进行 URL 百分号编码。也可直接注入环境变量，进程已有变量优先。
+
+| 变量 | 说明 |
+| --- | --- |
+| `DATABASE_URL` | 必填，形如 `postgresql://rongxia:REPLACE_WITH_URL_ENCODED_PASSWORD@127.0.0.1:5432/rongxia` |
+| `HOST` | 默认 `127.0.0.1`，仅本机可访问 |
+| `PORT` | 默认 `8080`，取值 1 至 65535 |
+
+### 选一种启动方式
+
+**从 GitHub Actions 制品启动**。下载 **NestJS and PostgreSQL** 工作流生成的 `rongxia-nestjs-server`，其中包含 `rongxia-nestjs.zip`、校验清单 `SHA256SUMS` 和测试报告 `tests.txt`。核对 SHA-256 后解压内层 ZIP，按上文配置 `.env`，执行以下命令。
+
+```sh
+npm ci --omit=dev --ignore-scripts --no-audit --no-fund
+npm start
+```
+
+**从源码启动**。在仓库的 `backend/` 目录配置 `.env`，执行以下命令。
+
+```sh
+npm ci --ignore-scripts --no-audit --no-fund
+npm run build
+npm start
+```
+
+首次启动自动在事务中建表和索引，重启保留数据。访问 [本机健康检查](http://127.0.0.1:8080/health)，返回 `{"status":"ok"}` 表示服务可查询数据库。使用 Ctrl+C 停止。安卓设备上的 `127.0.0.1` 指向设备自身，本地联调需让设备能访问这台电脑，例如通过指定设备的 ADB 端口反向转发。
+
+## HTTP 接口
+
+请求体使用 `Content-Type: application/json`，上限 8 KiB。除健康检查、注册和登录外，均要求 `Authorization: Bearer <token>`。成功默认返回 200 和 JSON。响应禁止缓存。
+
+### 账号
+
+| 方法与路径 | 请求与结果 |
+| --- | --- |
+| `GET /health` | 查询数据库，正常返回 `{"status":"ok"}` |
+| `POST /v1/auth/register` | 传 `username`、`password`，成功返回 201 并自动登录 |
+| `POST /v1/auth/login` | 传相同字段，每次成功创建独立会话 |
+| `GET /v1/auth/me` | 恢复会话，返回 `user` 和 `expiresAt` |
+| `POST /v1/auth/logout` | 仅撤销当前令牌，返回 `{"ok":true}`，保留账号、其他会话和房间座位 |
+
+用户名去掉首尾空白后为 3 至 20 个汉字、英文字母、数字或下划线，英文大小写不敏感。密码为 8 至 128 个 Unicode 字符，不能全为空白，首尾空格会保留。注册和登录返回 `{token, user: {id, username}, expiresAt}`。`id` 为 UUID，`expiresAt` 为 ISO 8601 UTC 时间，会话有效期固定 30 天。客户端重启时先调用 `me`，再调用 `/v1/rooms/current` 恢复所在房间。大厅不自动开局，只有玩家选择「经典斗地主」后才调用 `quick`。
+
+### 建房与加入
+
+| 方法与路径 | 用途 |
+| --- | --- |
+| `POST /v1/rooms/quick` | 需登录。经典斗地主直接开局，自动补两名电脑，重复请求返回同一局，已在好友房则返回 `ALREADY_SEATED` |
+| `POST /v1/rooms` | 创建好友房，房主重复请求返回当前好友房 |
+| `GET /v1/rooms/current` | 按登录账号找回所在房间，未入座返回 404 |
+| `GET /v1/rooms/{code}` | 通过六位字符串预览房间，保留前导零 |
+| `POST /v1/rooms/{roomId}/{action}` | 用预览返回的 UUID 执行下列操作，避免旧请求误入复用房号的新房间 |
+
+房间响应含 `roomId`、`code`、`quick`、`seats`、`mySeat`、`canStart`、`game`。座位从 0 编号，包含 `index`、`username`、`computer`、`ready` 和 `settling`。等待房中 `settling: true` 表示该玩家还没确认上一局的结果，安卓端显示「查看结算中」。未入座时 `mySeat` 为 `null`，进行中的对局仅显示阶段。每个账号只能同时坐一桌，多个设备共享同一座位。`quick: true` 表示经典斗地主，其他账号无法预览或加入。切换模式前需主动结束当前对局或离开房间。单机斗地主完全在本地运行。
+
+| `action` | 用途，以下操作无需请求体 |
+| --- | --- |
+| `join` | 确认加入，重复加入同桌保留原座位 |
+| `add-bot` / `remove-bot` | 房主每次增加或移除一名电脑 |
+| `ready` / `unready` | 非房主真人准备或取消准备 |
+| `start` | 三席已满、全员准备且无人待确认结算时，由房主开局。以 `canStart` 为准 |
+| `leave` | 主动退房，局中由电脑接替，最后一名真人离开后销毁房间 |
+
+等待阶段 0 号位是房主。房主和电脑自动准备，阵容变化后其他真人需重新准备。等待阶段房主退出会转让房主。主动退房会失去原座位，网络中断或退出登录则保留座位。添加、移除电脑等操作遇到网络超时时，应先查询当前房间确认结果。
+
+### 对局
+
+`game` 在等待阶段为 `null`。新版对局使用 `rulesVersion: 3`，依次经历 `bid`、`double`、`play`、`settled`。每人先发 17 张，确定地主后公开 3 张底牌并交给地主。玩家只收到自己的 `hand`、各席余牌数 `counts`、公开底牌 `kitty`、行动席 `turn`、当前需压过的牌 `target`、历史动作 `events` 等。轮到本人出牌时 `hint` 给出建议牌组。请使用 1.0.5 或更新的客户端参与新规则对局。原先已保存的版本 1 和 2 牌局分别按叫分和单轮叫抢规则完成。
+
+继续使用 `POST /v1/rooms/{roomId}/{action}`。以下操作要提交快照中的 `gameId` 和 `version`。除了同一次加倍阶段的并发选择，服务端只接受当前版本。过期时刷新快照再决定操作。
+
+| `action` | JSON 请求体示例 | 规则 |
+| --- | --- | --- |
+| `bid` | `{"gameId":"<uuid>","version":1,"bid":1}` | 首轮按座位顺序，每人一次。0 表示不叫或不抢，1 表示叫地主或抢地主。有人抢过，首叫者有一次最终抢回机会 |
+| `double` | `{"gameId":"<uuid>","version":4,"factor":4}` | 三家同时选择，1 表示不加倍，2 表示加倍，4 表示超级加倍。每席一次 |
+| `play` | `{"gameId":"<uuid>","version":7,"cards":["2S","2H"]}` | 必须使用手牌中的实际牌 ID，如黑桃 2 与红桃 2 |
+| `pass` | `{"gameId":"<uuid>","version":8}` | 跟牌时过牌，首出不能过牌 |
+| `next` | `{"gameId":"<uuid>","version":40}` | 仅在结算后可用。经典斗地主同桌开新局，好友房确认本局分数并返回等待房 |
+
+普通牌的 ID 为点数 `3` 至 `10`、`J`、`Q`、`K`、`A`、`2` 加花色 `S/H/C/D`，大小王为 `大R` 和 `小B`。支持单张、对子、三张与带牌、顺子、连对、飞机及带牌、四带二、炸弹和王炸。三人全不叫时重新发牌，第三次发牌仍全不叫时由该轮首家以 1 分当地主。
+
+第一次叫地主不翻倍。首叫之后的叫抢事件带有 `rob: true`，每次 `bid: 1` 的抢地主都会立即使 `multiplier` 翻倍。`finalRob: true` 表示轮到首叫者做最后决定，此时底牌仍隐藏。选择抢回即成为地主，不抢或超时由最后抢的人当地主。`bids` 只记录首轮，最后一次决定保存在 `events`。
+
+### WebSocket 通信
+
+Android 1.0.9 起，房间与牌局通过同源的 /v1/live WebSocket 长连接通信。HTTPS 配置自动使用 WSS；注册、登录、恢复账号和退出登录仍使用 HTTP。原有 HTTP 房间接口继续兼容旧客户端。
+
+握手必须携带 Authorization: Bearer <token> 请求头，不接受 URL 查询参数中的令牌。连接成功收到 ready 消息，其中 room 为当前账号的房间快照或 null。客户端请求包含唯一 id、action，以及按需提供的 roomId、code、body。动作与 HTTP 接口一致，例如：
+
+~~~json
+{"id":"r1","action":"play","roomId":"<uuid>","body":{"gameId":"<uuid>","version":7,"cards":["3S"]}}
+~~~
+
+服务端回执为 {type:"reply",id,action,room} 或带 error 的同类消息。主动推送为 {type:"snapshot",room}，room 为 null 表示已无座位。每条消息有递增 seq，房间有持久化递增 revision。客户端拒收旧连接及旧快照。每位玩家仅收到自己的手牌和提示；预览只返回公开信息。
+
+连接每 15 秒使用 WebSocket ping/pong 检查，Android 断线按 1、2、4、8 秒重连，最长保持 8 秒；重连首先恢复最新快照。失败和回执超时只重新读取快照，不重发出牌、叫抢、准备、离开等动作。正常状态保留 30 秒一次的 WS 快照校准，不再每 350/900/1800 毫秒发起 HTTP 轮询。HTTP 退出登录通过 PostgreSQL 通知关闭对应会话的连接；每个 WS 命令也重新校验会话。
+
+房间提交事务后通过 PostgreSQL LISTEN/NOTIFY 通知所有服务实例，通知载荷仅包含房间 ID 或已撤销会话的摘要。每个实例向自己连接的在座玩家分别投影快照。数据库通知重连后主动校准已订阅的房间。连接所在房间按服务端内部最早 deadline 安排计时器，自动推进电脑及真人超时动作，无需客户端轮询触发。没有连接的房间仍在下次访问时按原截止时间补算。
+
+部署代理需将 /v1/live 转发到同一服务，并支持 HTTP Upgrade / Connection 头，空闲超时应超过 45 秒。多个实例共享同一 PostgreSQL；通知连接需支持会话级 LISTEN，不能经过仅支持事务的连接池代理。每个 WS 帧最多 8 KiB，连接内待处理消息最多 8 条，每秒最多 30 条，每账号最多 4 条连接，慢消费者会断开后重新获取快照。
+
+### 计时与同步
+
+新客户端通过 WebSocket 接收快照；旧客户端继续查询房间。服务端按连接房间的计时器、查询和操作推进对局。`serverTime` 与 `deadline` 使用 Unix 毫秒时间戳。真人叫抢限时 10 秒，加倍共用 10 秒倒计时，出牌限时 20 秒。超时自动不叫、不抢、不加倍、过牌或领出最小单张。没有任何 WS 连接订阅的房间不运行后台计时任务，下次访问会按原截止时间依次补算超时和电脑动作。服务重启后仍沿用原截止时间。
+
+加倍时 `turn` 为 -1，`doubles` 按座位列出已选倍数，未选为 `null`。此阶段用 `doubles[mySeat] === null` 判断是否可选。三个选择都确定后，地主获得首出权。出牌阶段根据同一轮 `deal` 里地主的 `play` 事件，按完整牌 ID 匹配底牌，重连也可恢复灰色标记。
+
+电脑通常在轮到后 1 秒行动。为给上一手的报牌和动效留出时间，上一手是单张时等 1.15 秒，三张、三带一、三带一对、飞机带单或带对、四带两对时等 1.35 秒，炸弹或王炸后等 1.7 秒。上一位刚出牌后只剩 1 张或 2 张时，优先等 3 秒。以上是服务端安排的间隔，WS 客户端在动作提交后收到主动推送。
+
+### 电脑策略
+
+经典斗地主、好友房补位和退房接管使用同一套策略。叫地主时只评估本人的手牌，叫、抢、最后抢回使用不同门槛。确定地主后，加倍会结合身份、公开底牌和抢地主次数。发牌、计分和真人超时规则独立于电脑策略。
+
+出牌时电脑只接收自己的手牌、身份与座位、各家余牌数、公开底牌、本轮已出的牌和需要跟的牌。它按点数枚举可出的组合，比较出完后手中还能组成哪些顺子、连对和飞机，尽量留下能夺回出牌权的牌。农民会考虑给下家队友送小牌，或在地主只剩一张或两张时拦住能让地主走完的牌型。余牌推算采用保守估计，无法确定暗牌归属。
+
+每次决策在内存中复用同一组余牌的估分，最多检查 6,000 个递归拆牌分支。到达上限后按剩余点数组合估分。出牌仍经过和真人相同的规则校验。玩家反复查看牌桌时，提示使用独立的轻量算法。两种策略都不会在数据库中保存搜索结果。
+
+旧版安卓等待房约每 1.8 秒刷新。对局中，轮到自己时约每 900 毫秒查询一次，等待其他人时约每 350 毫秒查询一次。正常收到结算后停止轮询。网络中断、服务暂不可用或请求过频时，牌桌按 1.3、2.6、5.2、8 秒逐步延长重试间隔，最长保持 8 秒，成功后恢复正常。**失败时只重试读取快照**，不自动重发叫分、出牌或离开等操作。回到前台先同步最新状态，避免重播后台已发生的动作。
+
+### 结算与再开一局
+
+`winner` 是先出完手牌的座位。若其为农民，两名农民一起获胜。新版底分 `highBid` 为 1，三家选择的倍数相乘计入全桌 `multiplier`。每位农民的得分绝对值为 `highBid × multiplier`，地主为两倍，按胜负决定正负。`scores` 按本局座位排列，合计为零。炸弹、王炸每次翻倍，春天或反春天再翻倍，`spring` 分别为 `"spring"`、`"reverse"`，未触发时为 `null`。
+
+例如，小林先点「返回好友房」，阿南断网还没看到最后一手。小林回到等待房，看到阿南的座位标记为 `settling: true`。阿南重新登录并查询 `GET /v1/rooms/current`，仍能看到本局的 `settled` 快照、原座位和分数，即使房主已离开或座位已调整。阿南用这份快照的 `gameId`、`version` 提交 `next` 后，会拿到当前等待房的座次。
+
+每位真人各自确认。主动 `leave` 会清除本人的待确认结果并放弃座位。只要还有人待确认，`canStart` 就是 `false`，强行开局会返回 `NOT_READY`。断线不会代为确认。人员确认或离开后，凑齐三席并准备好即可开始下一局。
+
+### 常见错误
+
+失败响应形如 `{"error":"STALE_GAME"}`。
+
+| HTTP | 错误码及处理 |
+| --- | --- |
+| 400 / 413 | `INVALID_USERNAME`、`INVALID_PASSWORD`、`BAD_REQUEST`、`BODY_TOO_LARGE`，检查请求格式和大小 |
+| 401 | `INVALID_CREDENTIALS` 为账号或密码错误，`LOGIN_REQUIRED` 需重新登录 |
+| 403 | `OWNER_ONLY` 仅房主可操作，`NOT_SEATED` 需先入座 |
+| 404 | `ROOM_NOT_FOUND` 未找到房间或没有当前房间，`UNKNOWN_ACTION` 未知操作 |
+| 409 | `USERNAME_TAKEN`、`ALREADY_SEATED`、`ROOM_FULL`、`NO_BOT`、`NOT_READY`，检查账号或房间状态 |
+| 409 | `STALE_GAME`、`NOT_YOUR_TURN`、`NO_GAME`、`GAME_IN_PROGRESS`、`GAME_OVER`，刷新当前房间 |
+| 409 | `INVALID_DOUBLE` 需使用 1、2 或 4，`ALREADY_DOUBLED` 表示该席已选，请刷新房间 |
+| 409 | `INVALID_BID`、`INVALID_CARDS`、`CARDS_NOT_OWNED`、`INVALID_COMBO`、`CANNOT_BEAT`、`CANNOT_PASS`、`INVALID_ACTION`，检查出牌和阶段 |
+| 429 | `TOO_MANY_REQUESTS`，稍后再试 |
+| 500 / 503 | `INTERNAL_ERROR`、`DATABASE_UNAVAILABLE`、`LOBBY_FULL`，检查服务及数据库状态 |
+
+## 金豆钱包与经典场次
+
+Android 1.0.16 起支持金豆。HTTP 请求及 WS 握手增加 `X-Rongxia-Economy: 1`。没有此声明的旧客户端仍可使用免费经典局和好友房，但不能读取或操作同账号已开的金豆局，会收到 `CLIENT_UPDATE_REQUIRED`。好友房和单机不改变钱包。
+
+| 接口 | 说明 |
+| --- | --- |
+| `POST /v1/wallet/activate` | 幂等启用钱包，终身一次发放 10,000 金豆 |
+| `GET /v1/wallet` | `balance`、`reserved`、`available`、`version`、补给资格和两档场次 |
+| `GET /v1/wallet/entries?cursor=...` | 本人流水，每页最多 30 条，使用返回的 `nextCursor` 继续 |
+| `POST /v1/wallet/claims/daily` | 每日领取 2,000，请求体带稳定 `requestId` |
+| `POST /v1/wallet/claims/relief` | 总余额低于 2,000、无活动金豆局时补到 3,000，每日最多两次，带稳定 `requestId` |
+
+每日按服务端 UTC+8 的 00:00 重置。钱包金额是安全整数，`available = balance - reserved`。发牌前按地主最高损失锁定额度，锁定不扣总余额。休闲场 `casual` 底注 10、2,000 起、锁定 1,280；标准场 `standard` 底注 100、20,000 起、锁定 12,800。两档统一先把规则倍率截断至 64，再按地主两份、农民一份计算金豆，规则 `scores` 保留原值。
+
+金豆 `quick` 与 `next` 带 `economyVersion: 1`、`tierId` 和稳定 `requestId`。例如 WS 命令：
+
+~~~json
+{"id":"start1","action":"quick","body":{"economyVersion":1,"tierId":"casual","requestId":"new-deal-1"}}
+~~~
+
+房间快照增加 `economy` 和本人 `wallet`，`economy.settlement` 含唯一 `settlementId`、原因、实际 `delta` 与记账后的 `balanceAfter`。原房间编号和规则动作继续使用。结算后的 `next` 仍需 `gameId`、`version`。同一 `requestId` 重试返回原结果，更换动作或参数返回 `REQUEST_CONFLICT`。
+
+金豆局中途 `leave` 是认输，需要 `gameId`、`version`、`confirmLoss` 与 `requestId`，最多扣已确认金额；身份未定时按地主最高损失，已确定为农民时按一份损失。其他人正常出牌不会使同局且足额的认输确认失效。结算后离开只需本局身份信息与请求编号，不再扣款。服务端先补算到请求时间，已自然结束时按真实结果结算。
+
+余额变动通过 WS `type: wallet` 消息同步，不包含他人的钱包。钱包、独立对局记录与流水在同一事务落库，每个余额事件都有对应系统账户分录。后台每 30 秒分批补算无人在线的金豆局，按上次扫描时间轮换；确认丢失房间的孤立对局作废释放锁定。已有免费牌局不会追溯扣豆。
+
+启动时在事务和迁移锁中应用 `schema_migrations` 的版本化迁移，应用角色仍需创建表、索引和修改表权限。钱包表、业务幂等请求、独立金豆局记录与账本不会随房间删除。启用金豆前需升级全部后端实例，旧服务进程不能与金豆版本混跑；回滚前先停开新局并处理未结算金豆局，不能让旧服务直接读写金豆局。常见业务错误包括 `WALLET_NOT_ACTIVE`、`INSUFFICIENT_BEANS`、`DAILY_ALREADY_CLAIMED`、`RELIEF_NOT_ELIGIBLE`、`RELIEF_EXHAUSTED`、`FORFEIT_QUOTE_CHANGED`、`REQUEST_CONFLICT`。
+
+## 数据与部署
+
+- `users` 保存 UUID、用户名和每人独立随机盐的 scrypt 密码摘要。`sessions` 仅保存随机令牌的 SHA-256 摘要、用户关联及时间信息。签发新会话时分批清理过期记录。
+- `rooms.game` 保存完整牌局。结算后第一位真人回到等待房或离开时，服务端把其他真人各自的结算快照写入 `rooms.pending`，随后清空 `game`。`pending` 中的结果按账号分别清除。两列均使用 JSONB，当前没有长期战绩表。`room_seats` 保存座位和准备状态。事务锁定房间行，唯一约束限制账号同时只占一个座位。
+- 注册与登录的限流在单进程内生效。同一来源 IP 每分钟最多 60 次有效格式的尝试，同一来源和用户名连续失败 6 次后需等待窗口重置。同时处理的认证任务上限为 8。反向代理环境需在可信入口按真实来源另做限流，多个实例间的内存计数独立。
+- 对外提供服务前配置 HTTPS、受限的数据库网络访问和备份。远程数据库使用校验证书的 TLS 连接。不要提交 `.env` 或记录密码、令牌、完整连接串、其他玩家手牌。六位房号用于查找房间，知道房号的已登录玩家可在有空位时加入。
+
+## 测试和构建
+
+使用独立测试库，避免在正式数据库运行测试。源码安装开发依赖后，设置测试用 `DATABASE_URL`，执行 `npm test`。测试会编译到 `dist-test/`，覆盖账号、并发入座、重启回桌、完整三人对局、牌型、电脑计时和个人结算保留。
+
+只测规则、电脑和内存房间逻辑时，可以在源码的 `backend/` 目录运行以下命令，无需启动数据库。默认模拟 100 局，设置环境变量 `GAME_SIMULATIONS=10000` 可增加到 10,000 局。
+
+```sh
+npm exec -- tsc -p tsconfig.test.json
+node --test "dist-test/test/game*.test.js" dist-test/test/room-retry.test.js
+node dist-test/test/strategy-match.js 200 1
+```
+
+最后一行用 200 副固定牌（从种子 1 开始）比较新策略与原来的贪心策略。每副牌固定地主和底牌，全桌不加倍。第一局新策略当地主，第二局新策略控制两名农民，统计分阵营胜场、两局全胜与全负的副数，以及双方每步计算耗时。不包含网络、数据库或报牌等待时间。该胜率只反映出牌策略在此对手下的表现，无法预测真人胜率。
+
+云端每次验证 10,000 局含叫抢和加倍的完整对局，另用 5,000 副不同种子的牌做 10,000 局双向对照，结果写入制品中的 `strategy-match.json`。
+
+GitHub Actions 使用 `package-lock.json` 作为 npm 缓存依据。每次重新安装锁定依赖、编译并运行测试。流水线还会解压实际制品，仅安装运行依赖，启动服务后从源码目录执行 `node smoke.mjs`。脚本仅访问 `127.0.0.1:8080`，创建两个测试账号，验证建房、补位、发牌隔离、退出登录后回桌及离开。冒烟测试会保留这两个测试账号，请使用可丢弃的数据库。

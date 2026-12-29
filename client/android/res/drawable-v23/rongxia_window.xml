@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/rongxia_blue"/>
+    <item android:width="@dimen/rongxia_logo_size" android:height="@dimen/rongxia_logo_size"
+          android:gravity="center" android:drawable="@mipmap/ic_launcher"/>
+</layer-list>

@@ -1,0 +1,127 @@
+{
+  "sourceThread": "01a2c159-0e5c-7fa3-9c0f-683e53b7f1cc",
+  "effect": "click_effect",
+  "adaptation": "1.0.10 根据反馈调整为单个浅淡小圆环，160 毫秒内消失，最大透明度 23%，最多一个；不使用中心光斑、叠加双环或加色混合。原关键帧仅作来源记录。",
+  "originalUse": "活动页点击位置，非已确认的全局空白点击",
+  "textures": [
+    "中心光斑.png",
+    "扩散光圈.png"
+  ],
+  "curves": {
+    "duration": 1.6666667461395264,
+    "sample": 30,
+    "curveData": {
+      "paths": {
+        "lightsphere": {
+          "props": {
+            "opacity": [
+              {
+                "frame": 0,
+                "value": 255,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.5,
+                "value": 0,
+                "curve": "linear"
+              }
+            ]
+          },
+          "comps": {}
+        },
+        "Ring-light03": {
+          "props": {
+            "opacity": [
+              {
+                "frame": 0,
+                "value": 255,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.4333333373069763,
+                "value": 0,
+                "curve": "linear"
+              }
+            ],
+            "scaleX": [
+              {
+                "frame": 0,
+                "value": 0.10000000149011612,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.20000000298023224,
+                "value": 0.5,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.4333333373069763,
+                "value": 0.699999988079071,
+                "curve": "linear"
+              }
+            ],
+            "scaleY": [
+              {
+                "frame": 0,
+                "value": 0.10000000149011612,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.20000000298023224,
+                "value": 0.5,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.4333333373069763,
+                "value": 0.699999988079071,
+                "curve": "linear"
+              }
+            ]
+          },
+          "comps": {}
+        },
+        "Ring-light03_1": {
+          "props": {
+            "opacity": [
+              {
+                "frame": 0.1666666716337204,
+                "value": 255,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.699999988079071,
+                "value": 0,
+                "curve": "linear"
+              }
+            ],
+            "scaleX": [
+              {
+                "frame": 0.1666666716337204,
+                "value": 0.10000000149011612,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.699999988079071,
+                "value": 0.699999988079071,
+                "curve": "linear"
+              }
+            ],
+            "scaleY": [
+              {
+                "frame": 0.1666666716337204,
+                "value": 0.10000000149011612,
+                "curve": "linear"
+              },
+              {
+                "frame": 0.699999988079071,
+                "value": 0.699999988079071,
+                "curve": "linear"
+              }
+            ]
+          },
+          "comps": {}
+        }
+      }
+    }
+  }
+}

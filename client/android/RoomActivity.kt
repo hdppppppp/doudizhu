@@ -1,0 +1,610 @@
+package com.cocos.game
+
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Color
+import android.graphics.Rect
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.text.InputFilter
+import android.text.InputType
+import android.util.Log
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.View
+import android.view.WindowInsets
+import android.view.WindowManager
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.ScrollView
+import android.widget.TextView
+import io.github.hdppppppp.doudizhu.R
+import org.json.JSONObject
+
+// The Cocos activity stays underneath the native account and waiting room.
+class RoomActivity : Activity() {
+    companion object {
+        internal const val FROM_LOBBY = "com.cocos.game.from_lobby"
+        internal const val MOTION = "com.cocos.game.motion"
+        internal const val ENTRY = "com.cocos.game.entry"
+        internal const val FRIENDS = "friends"
+        internal const val QUICK = "quick"
+        internal const val ACCOUNT = "account"
+        internal const val WALLET = "wallet"
+    }
+
+    private var entry = FRIENDS
+    private val main = Handler(Looper.getMainLooper())
+    private lateinit var page: RoomBoard
+    private lateinit var scroll: ScrollView
+    private lateinit var note: TextView
+    private lateinit var taps: TapFeedback
+    private var form: AccountForm? = null
+    private var room: WaitingRoom? = null
+    private var active = false
+    private var busy = false
+    private var polling = false
+    private var recovering = false
+    private var selectedTier = "casual"
+    private var startRequest = java.util.UUID.randomUUID().toString()
+    private var ledgerOffset = 0
+    private val refresh = Runnable { if (active && room?.mine != null && !busy) send("refresh") }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        entry = savedInstanceState?.getString(ENTRY) ?: intent.getStringExtra(ENTRY) ?: FRIENDS
+        selectedTier = getSharedPreferences("bean_economy", MODE_PRIVATE).getString("tier", "casual") ?: "casual"
+        UiSounds.prepare(this)
+        window.statusBarColor = 0xff488ed7.toInt()
+        window.navigationBarColor = 0xff245799.toInt()
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN or
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING)
+        page = RoomBoard(this, intent.getBooleanExtra(MOTION, true) && RongxiaActivity.animationsEnabled())
+        scroll = ScrollView(this).apply {
+            isVerticalScrollBarEnabled = false
+            overScrollMode = View.OVER_SCROLL_NEVER
+            addView(page, FrameLayout.LayoutParams(-1, -2))
+        }
+        val root = FrameLayout(this)
+        root.addView(ImageView(this).apply {
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            setImageResource(R.drawable.lobby_sky)
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, FrameLayout.LayoutParams(-1, -1))
+        root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        fitWindow(root)
+        setContentView(root)
+        taps = TapFeedback(window.decorView)
+        window.drawGameToEdges()
+        note = page.label(if (entry == QUICK) "正在进入牌桌…" else "正在恢复登录…",
+            390, 312, 500, 96, 30, page.ink, true).apply {
+            background = page.shape(0xf5f2fbff.toInt(), Color.WHITE)
+        }
+        send("restore")
+        Log.i("Rongxia", "Native waiting room ready")
+    }
+
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        val handled = super.dispatchTouchEvent(event)
+        if (::taps.isInitialized) taps.observe(event, true)
+        return handled
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        outState.putString(ENTRY, entry)
+        super.onSaveInstanceState(outState)
+    }
+
+    // Keep the illustrated board still while the IME opens. Make only the part
+    // above the keyboard scrollable, with the focused field always in view.
+    private fun fitWindow(root: FrameLayout) {
+        var left = 0
+        var right = 0
+        var top = 0
+        var bottom = 0
+        var ime = 0
+        fun applyInsets() {
+            if (root.height <= 0) return
+            page.viewport(root.height - top - bottom)
+            val edge = maxOf(bottom, ime)
+            val side = maxOf(left, right)
+            if (scroll.paddingLeft == side && scroll.paddingTop == top &&
+                scroll.paddingRight == side && scroll.paddingBottom == edge) return
+            scroll.setPadding(side, top, side, edge)
+            scroll.post {
+                val field = currentFocus
+                if (edge == bottom) scroll.scrollTo(0, 0)
+                else if (field is EditText) {
+                    val available = root.height - edge - top
+                    val center = (field.top + field.bottom) / 2
+                    scroll.scrollTo(0, (center - available / 2).coerceAtLeast(0))
+                }
+            }
+        }
+        root.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> applyInsets() }
+        root.setOnApplyWindowInsetsListener { _, insets ->
+            if (Build.VERSION.SDK_INT >= 30) {
+                val safe = insets.getInsets(WindowInsets.Type.displayCutout())
+                left = safe.left
+                top = safe.top
+                right = safe.right
+                bottom = safe.bottom
+                ime = insets.getInsets(WindowInsets.Type.ime()).bottom
+            } else {
+                left = insets.systemWindowInsetLeft
+                top = insets.systemWindowInsetTop
+                right = insets.systemWindowInsetRight
+                bottom = minOf(insets.stableInsetBottom, insets.systemWindowInsetBottom)
+                if (Build.VERSION.SDK_INT >= 28) {
+                    insets.displayCutout?.let {
+                        left = maxOf(left, it.safeInsetLeft)
+                        right = maxOf(right, it.safeInsetRight)
+                    }
+                }
+            }
+            applyInsets()
+            insets
+        }
+        if (Build.VERSION.SDK_INT < 30) {
+            val frame = Rect()
+            root.viewTreeObserver.addOnGlobalLayoutListener {
+                root.getWindowVisibleDisplayFrame(frame)
+                ime = (root.rootView.height - frame.bottom).coerceAtLeast(0)
+                applyInsets()
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        active = true
+        BackgroundMusic.scene(false)
+        BackgroundMusic.resume(this)
+        RoomApi.watch(this) { latest, error, _ -> main.post {
+            if (!active || isDestroyed || isFinishing || busy) return@post
+            if (entry == WALLET || entry == QUICK && room == null) {
+                room = latest
+                showPage()
+                if (error != null) { note.setTextColor(page.danger); note.text = message(error) }
+                return@post
+            }
+            if (room?.mine == null) return@post
+            if (error != null) {
+                note.tag = "error"
+                note.setTextColor(page.danger)
+                note.text = if (error == "LOGIN_REQUIRED") "登录已失效，请重新登录" else "连接中断，正在自动重连…"
+                if (error == "LOGIN_REQUIRED") { room = null; showPage() }
+            } else if (room != latest || note.tag == "error") {
+                room = latest
+                showPage()
+                Log.i("Rongxia", "Room seats=" + (room?.seats?.size ?: 0) + " ready=" + (room?.canStart ?: false))
+            }
+        } }
+        if (!busy && enterGame()) return
+        if (!busy && RoomApi.current != room && room?.mine != null) {
+            room = RoomApi.current
+            showPage()
+        }
+        scheduleRefresh()
+    }
+
+    override fun onPause() {
+        active = false
+        BackgroundMusic.pause()
+        RoomApi.unwatch(this)
+        if (::taps.isInitialized) taps.clear()
+        form?.conceal()
+        main.removeCallbacks(refresh)
+        super.onPause()
+    }
+
+    private fun scheduleRefresh() {
+        main.removeCallbacks(refresh)
+        if (entry == FRIENDS && room?.quick == false && active && !isFinishing && !polling &&
+            !busy && room?.mine != null) main.postDelayed(refresh, 30_000)
+    }
+
+    private fun enterGame(): Boolean {
+        val table = room ?: return false
+        if (!active || isFinishing || table.mine == null || table.game == null) return false
+        if (entry == ACCOUNT || entry == WALLET || table.quick != (entry == QUICK)) return false
+        RongxiaActivity.enterRoomGame(table)
+        finish()
+        return true
+    }
+
+    private fun showPage(registering: Boolean = false, initialName: String = "", animate: Boolean = false) {
+        if (enterGame()) return
+        hideKeyboard()
+        form = null
+        page.reset()
+        scroll.scrollTo(0, 0)
+        val table = room
+        val user = RoomApi.username
+        val back = if (intent.getBooleanExtra(FROM_LOBBY, false)) "回大厅" else "回牌桌"
+        page.back(back) { if (!busy) finish() }
+        when {
+            recovering -> {
+                if (entry == FRIENDS) page.heading("好友房", R.drawable.room_friends)
+                else page.heading(if (entry == QUICK) "经典斗地主" else "账号管理")
+                note = page.label("", 681, 224, 482, 92, 25, page.danger, true, 2)
+                page.action("重新连接", 697, 346) { send("restore") }
+                page.linkButton("退出登录", 800, 478, 244, 80, 28) { send("logout") }
+            }
+            user == null -> {
+                val account = AccountForm(page, registering, initialName, { name ->
+                    if (!busy) showPage(!registering, name, animate = true)
+                }) { username, password ->
+                    send(if (registering) "register" else "login", credentials =
+                        JSONObject().put("username", username).put("password", password))
+                }
+                form = account
+                note = account.note
+                if (entry == QUICK) page.label("登录后选择金豆场次", 670, 169, 504, 45, 23, page.muted)
+            }
+            entry == WALLET -> showWallet()
+            entry == QUICK && table == null -> showClassic()
+            entry == ACCOUNT || entry == QUICK || table?.quick == true -> showAccount(user, table)
+            table == null -> showEntrance(user)
+            else -> showSeats(table)
+        }
+        note.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        page.reveal(animate)
+    }
+
+    // Opening a different mode must not silently abandon a live deal or a friend's seat.
+    private fun showAccount(user: String, table: WaitingRoom?) {
+        val quick = table?.quick == true
+        val hasGame = table?.game != null
+        page.heading(when (entry) {
+            ACCOUNT -> "账号管理"
+            QUICK -> "经典斗地主"
+            else -> "好友房"
+        })
+        page.art(R.drawable.lobby_user, 867, 186, 110, 110)
+        page.label(user, 688, 303, 468, 50, 30, page.ink, true)
+        note = page.label(when {
+            quick -> "你有一局经典斗地主可以继续"
+            table != null -> "你已在好友房 " + table.code + "，离开后可开新局"
+            !RoomApi.remembered -> "本机无法保存登录状态，重启后请重新登录"
+            else -> "已登录，可以直接开始游戏"
+        }, 675, 353, 494, 69, 22, page.muted, lines = 2)
+        val title = when {
+            table == null -> "开始经典斗地主"
+            hasGame -> "继续对局"
+            else -> "返回好友房"
+        }
+        page.action(title, 697, 428, size = 34) {
+            if (!busy) {
+                entry = if (table == null || quick) QUICK else FRIENDS
+                send("restore")
+            }
+        }
+        if (entry == FRIENDS && quick) {
+            page.linkButton("返回本局查看离桌选项", 701, 536, 442, 80, 26) { entry = QUICK; showPage() }
+        } else {
+            page.linkButton("退出登录", 796, 536, 252, 80, 26) { send("logout") }
+        }
+    }
+
+    private fun beanPanel(title: String) {
+        page.art(R.drawable.lobby_brand, 450, 0, 380, 100, "榕下牌局")
+        page.place(View(this).apply { background = page.shape(0xf5eff9ff.toInt(), Color.WHITE, 22f) }, 55, 116, 1170, 548)
+        page.label(title, 85, 133, 1110, 57, 35, page.ink, true)
+    }
+
+    private fun amount(value: Long) = String.format(java.util.Locale.US, "%,d", value)
+
+    private fun showClassic() {
+        beanPanel("经典斗地主 · 金豆场")
+        val wallet = RoomApi.wallet
+        val balance = wallet?.optLong("balance") ?: 0L
+        page.label("我的金豆  " + amount(balance) + if (RoomApi.walletSynced) "" else " · 未同步",
+            100, 192, 1080, 46, 27, page.ink, true)
+        val tiers = listOf("casual", "standard")
+        tiers.forEachIndexed { index, tier ->
+            val x = 100 + 550 * index
+            val chosen = selectedTier == tier
+            page.place(View(this).apply { background = if (chosen) page.shape(0xfffff1c8.toInt(), 0xffd99a25.toInt())
+                else page.shape(Color.WHITE, 0xffa2c6e8.toInt()) }, x, 252, 530, 224)
+            page.linkButton(if (tier == "casual") "休闲场" else "标准场", x + 25, 263, 480, 61, 32) {
+                if (busy) return@linkButton
+                selectedTier = tier; startRequest = java.util.UUID.randomUUID().toString()
+                getSharedPreferences("bean_economy", MODE_PRIVATE).edit().putString("tier", tier).apply()
+                showPage()
+            }
+            val base = if (index == 0) 10 else 100
+            page.label("底注 $base 金豆 · " + amount(if (index == 0) 2000 else 20000) + " 起", x+15, 335, 500, 45, 27)
+            page.label("最高 64 倍 · 地主最多输 " + amount(if (index == 0) 1280 else 12800), x+10, 389, 510, 43, 24, page.muted)
+        }
+        val minimum = if (selectedTier == "casual") 2000 else 20000
+        page.action(if (selectedTier == "casual") "开始休闲场" else "开始标准场", 420, 496, 440, 91, 32) { send("quick") }
+            .apply { isEnabled = RoomApi.walletSynced && balance >= minimum; alpha = if (isEnabled) 1f else .5f }
+        page.linkButton("领取补给 / 明细", 94, 506, 300, 75, 25) { if (!busy) { entry = WALLET; showPage(); send("wallet") } }
+        page.linkButton("刷新余额", 913, 506, 274, 75, 25) { send("wallet") }
+        note = page.label(if (balance < minimum) "金豆不足，可领取补给或回大厅玩单机"
+            else "对手为电脑；认输按身份封顶扣豆，暂离保留牌局", 86, 592, 1108, 52, 23, page.muted, lines = 2)
+    }
+
+    private fun showWallet() {
+        beanPanel("我的金豆")
+        val wallet = RoomApi.wallet ?: JSONObject()
+        val synced = RoomApi.walletSynced
+        page.label(amount(wallet.optLong("balance")), 85, 215, 435, 82, 53, page.ink, true)
+        page.label("可用 " + amount(wallet.optLong("available")) + " · 锁定 " + amount(wallet.optLong("reserved")),
+            76, 306, 465, 49, 23, page.muted)
+        page.label(if (synced) "金豆用于经典局输赢" else "余额未同步，请刷新后操作", 86, 366, 445, 48, 23, page.muted)
+        val daily = wallet.optBoolean("dailyAvailable")
+        page.action(if (daily) "每日补给 +2,000" else "今日补给已领取", 96, 432, 430, 86, 28) { send("daily") }
+            .apply { isEnabled = synced && daily; alpha = if (isEnabled) 1f else .5f }
+        val relief = wallet.optBoolean("reliefAvailable")
+        page.action("低余额补给 · 余" + (2-wallet.optInt("reliefUsed")) + "次", 96, 531, 430, 86, 27, false) { send("relief") }
+            .apply { isEnabled = synced && relief; alpha = if (isEnabled) 1f else .5f }
+        page.label("金豆明细", 584, 201, 576, 49, 29, page.ink, true)
+        val ledger = RoomApi.ledger
+        val items = ledger?.optJSONArray("items")
+        val names = mapOf("welcome" to "首次金豆", "daily" to "每日补给", "relief" to "低余额补给",
+            "reserve" to "本局锁定", "normal" to "牌局结算", "forfeit" to "认输离桌", "void" to "对局作废")
+        if (items == null || items.length() == 0) page.label(if (items == null) "刷新以查看明细" else "暂无记录", 590, 294, 570, 65, 25, page.muted)
+        else for (i in 0 until minOf(6, items.length()-ledgerOffset)) {
+            val item = items.getJSONObject(ledgerOffset+i)
+            val delta = item.getLong("delta")
+            val kind = item.getString("kind")
+            val value = if (kind == "reserve") "锁定 " + amount(item.getLong("reservedDelta"))
+                else (if (delta > 0) "+" else "") + amount(delta)
+            val stamp = item.optString("at").take(16).replace('T', ' ')
+            page.label((names[kind] ?: kind) + "\n" + stamp + " UTC", 580, 265+i*42, 270, 41, 17, page.muted, lines = 2)
+            page.label(value, 852, 265+i*42, 310, 41, 24, if (delta >= 0) 0xff137554.toInt() else page.danger, true)
+        }
+        page.linkButton("刷新 / 最新", 578, 528, 275, 64, 25) { ledgerOffset = 0; send("wallet") }
+        val hasMore = items != null && (ledgerOffset+6 < items.length() || !ledger!!.isNull("nextCursor"))
+        page.linkButton("更多记录", 874, 528, 275, 64, 25) {
+            if (items != null && ledgerOffset+6 < items.length()) { ledgerOffset += 6; showPage() }
+            else ledger?.optString("nextCursor")?.takeIf { it.isNotEmpty() }?.let { send("entries", it) }
+        }.apply { isEnabled = hasMore; alpha = if (hasMore) 1f else .4f }
+        note = page.label(if (wallet.optBoolean("activeGame")) "锁定金豆仍属于你，本局结束后释放"
+            else "低于2,000可补到3,000，每日两次；补给每天00:00（UTC+8）重置",
+            555, 600, 638, 44, 19, page.muted, lines = 2)
+    }
+
+    private fun showEntrance(user: String) {
+        page.heading("好友房", R.drawable.room_friends)
+        page.label("欢迎，$user", 676, 196, 492, 61, 31, page.ink, true)
+        page.action("创建房间", 697, 273) { send("create") }
+        page.label("或输入房号加入", 705, 375, 434, 48, 24, page.muted)
+        for (x in listOf(705, 1031)) {
+            page.place(View(this).apply { setBackgroundColor(0xffb1d6f1.toInt()) }, x, 398, 108, 2)
+        }
+        val field = EditText(this).apply {
+            hint = "6 位房号"
+            contentDescription = "房号"
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_NUMBER
+            imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI or EditorInfo.IME_ACTION_DONE
+            filters = arrayOf(InputFilter.LengthFilter(6))
+            gravity = Gravity.CENTER
+            setTextColor(page.ink)
+            setHintTextColor(page.muted)
+            background = page.shape(Color.WHITE, 0xff92bbe5.toInt())
+        }
+        fun preview() {
+            val code = field.text.toString()
+            if (code.matches(Regex("[0-9]{6}"))) send("preview", code)
+            else {
+                hideKeyboard()
+                note.setTextColor(page.danger)
+                note.text = "请输入完整的 6 位房号"
+            }
+        }
+        field.setOnEditorActionListener { _, action, _ ->
+            if (action == EditorInfo.IME_ACTION_DONE) { preview(); true } else false
+        }
+        page.place(field, 700, 437, 224, 79, 31, 12, 12)
+        page.action("查看房间", 936, 431, 208, 94, 29, false) { preview() }
+        note = page.label(if (RoomApi.remembered) "房主可添加电脑补位"
+            else "本机无法保存登录状态，重启后请重新登录",
+            674, 523, 496, 48, 22, page.muted, lines = 2)
+        page.linkButton("退出登录", 819, 565, 206, 70, 26) { send("logout") }
+    }
+
+    private fun showSeats(table: WaitingRoom) {
+        val owner = table.mine == 0
+        val preview = table.mine == null
+        val full = table.seats.size == 3
+        val bots = table.seats.count { it.computer }
+        val isReady = table.mine?.let { table.seats[it].ready } ?: false
+        page.art(R.drawable.lobby_brand, 450, 0, 380, 100, "榕下牌局")
+        page.place(View(this).apply { background = page.shape(0x55154383, radius = 22f) },
+            75, 131, 1130, 536)
+        page.place(View(this).apply { background = page.shape(0xf3e6f7ff.toInt(), Color.WHITE, 22f) },
+            75, 121, 1130, 536)
+        page.label("房号   " + table.code, 378, 133, 524, 80, 42, page.ink, true)
+        page.linkButton("复制房号", 955, 133, 221, 80, 26) {
+            if (!busy) {
+                val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("房号", table.code))
+                note.setTextColor(page.link)
+                note.text = "已复制六位房号"
+            }
+        }
+        for (i in 0..2) {
+            val seat = table.seats.getOrNull(i)
+            val me = i == table.mine
+            val name = when {
+                seat == null -> "空位"
+                seat.computer -> "电脑"
+                me -> "我 · " + (seat.username ?: RoomApi.username.orEmpty())
+                else -> seat.username ?: "好友"
+            }
+            val state = when {
+                seat == null -> "等待加入"
+                seat.settling -> "查看结算中"
+                seat.ready -> "已准备"
+                else -> "未准备"
+            }
+            val avatar = when {
+                seat == null -> R.drawable.room_seat_empty
+                seat.computer -> R.drawable.room_seat_bot
+                me -> R.drawable.lobby_user
+                else -> R.drawable.room_seat_bunny
+            }
+            val x = 115 + i * 356
+            page.place(View(this).apply {
+                background = if (me) page.shape(0xfffff6d8.toInt(), 0xffffbc42.toInt())
+                    else page.shape(0xfaffffff.toInt(), 0xff9ecbf5.toInt())
+            }, x, 223, 338, 244)
+            page.art(avatar, x + 108, 239, 122, 122)
+            page.label(if (i == 0) "房主" else "座位 " + (i + 1), x + 8, 235, 94, 40, 21,
+                if (i == 0) 0xffb14e13.toInt() else page.muted, true)
+            page.label(name, x + 15, 365, 308, 51, 30, page.ink, true)
+            page.label(state, x + 20, 415, 298, 40, 23, when {
+                seat?.settling == true -> 0xffb14e13.toInt()
+                seat?.ready == true -> 0xff047653.toInt()
+                else -> page.muted
+            }, true)
+        }
+        val info = when {
+            table.game != null -> "这桌正在游戏中"
+            preview && full -> "座位已满"
+            preview -> "确认房号和座位后加入"
+            table.seats.any { it.settling } -> "等待牌友确认上一局的分数"
+            table.canStart -> if (owner) "全员已准备 · 可以开局了" else "全员已准备 · 等待房主开局"
+            !full -> "还缺 " + (3 - table.seats.size) + " 人，房主可以添加电脑"
+            else -> "还在等好友准备"
+        }
+        note = page.label(info, 104, 472, 1072, 60, 26, page.muted, true)
+        val actions = mutableListOf<Pair<String, String>>()
+        if (preview) {
+            actions.add("返回" to "back")
+            if (!full && table.game == null) actions.add("确认加入" to "join")
+        } else {
+            actions.add("离开房间" to "leave")
+            if (owner) {
+                if (bots > 0) actions.add("移除电脑" to "remove-bot")
+                if (!full) actions.add("添加电脑" to "add-bot")
+                if (table.canStart) actions.add("开始游戏" to "start")
+            } else if (isReady) actions.add("取消准备" to "unready")
+            else actions.add("准备" to "ready")
+        }
+        actions.forEachIndexed { i, (label, action) ->
+            val x = 640 - actions.size * 170 + i * 340 + 13
+            page.action(label, x, 538, 314, 94, 32, action in setOf("add-bot", "start", "ready", "join"),
+                if (action in setOf("back", "leave", "unready")) UiCue.BACK else UiCue.CLICK) {
+                if (!busy && action == "back") { room = null; showPage() }
+                else if (!busy) send(action)
+            }
+        }
+    }
+    private fun hideKeyboard() {
+        val keyboard = getSystemService(INPUT_METHOD_SERVICE) as InputMethodManager
+        keyboard.hideSoftInputFromWindow(page.windowToken, 0)
+    }
+
+    private fun message(reason: String?): String = when (reason) {
+        "INVALID_USERNAME" -> "用户名需为 3～20 位汉字、英文字母、数字或下划线"
+        "INVALID_PASSWORD" -> "密码需为 8～128 位，且不能全是空格"
+        "USERNAME_TAKEN" -> "该用户名已注册，请换一个或返回登录"
+        "INVALID_CREDENTIALS" -> "用户名或密码有误，请重新输入"
+        "TOO_MANY_REQUESTS" -> "操作过于频繁，请稍后重试"
+        "LOGIN_REQUIRED" -> "登录已过期，请重新登录"
+        "ROOM_NOT_FOUND" -> "没有找到这间房，请核对房号"
+        "ROOM_FULL" -> "座位已满"
+        "OWNER_ONLY" -> "只有房主可以执行此操作"
+        "NO_BOT" -> "已经没有电脑了"
+        "ALREADY_SEATED" -> "请先离开原房间"
+        "NOT_SEATED" -> "你已离开这间房"
+        "NOT_READY" -> "还有牌友没准备好"
+        "INSUFFICIENT_BEANS" -> "金豆不足，可领取补给或选择休闲场"
+        "DAILY_ALREADY_CLAIMED" -> "今天的每日补给已领取"
+        "RELIEF_NOT_ELIGIBLE" -> "需低于2,000金豆且没有未结算金豆局"
+        "RELIEF_EXHAUSTED" -> "今天两次低余额补给已用完，可回大厅玩单机"
+        "CLIENT_UPDATE_REQUIRED" -> "本局需要更新客户端才能继续"
+        "GAME_IN_PROGRESS" -> "这桌正在游戏中"
+        "LOBBY_FULL" -> "房间暂时已满，请稍后重试"
+        "DATABASE_UNAVAILABLE", "INTERNAL_ERROR" -> "服务暂时不可用，请稍后重试"
+        else -> if (API_BASE.startsWith("http://127.0.0.1:"))
+            "暂时连不上对局服务，可回大厅玩单机斗地主" else "暂时无法连接服务器，请稍后重试"
+    }
+
+    private fun send(action: String, code: String = "", credentials: JSONObject? = null) {
+        if (busy) return
+        main.removeCallbacks(refresh)
+        // Polling must never swallow a player's tap. The worker executes queued
+        // actions in order and the newest foreground request owns the UI.
+        if (action == "refresh") polling = true else busy = true
+        val previous = room
+        if (action != "refresh") {
+            hideKeyboard()
+            form?.loading(true) ?: run {
+                note.setTextColor(page.muted)
+                note.text = "正在连接…"
+            }
+        }
+        val app = applicationContext
+        val quick = entry == QUICK
+        val requestedTier = selectedTier
+        val requestedStart = startRequest
+        RoomApi.worker.execute {
+            val result = runCatching {
+                when (action) {
+                    "restore" -> RoomApi.restore(app, quick).also { if (entry == WALLET && RoomApi.username != null) RoomApi.loadEntries() }
+                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick).also { if (entry == WALLET) RoomApi.loadEntries() }
+                    "logout" -> RoomApi.logout()
+                    "wallet" -> { RoomApi.refreshWallet(); RoomApi.loadEntries(); ledgerOffset = 0; RoomApi.current }
+                    "entries" -> { RoomApi.loadEntries(code); ledgerOffset = 0; RoomApi.current }
+                    "daily", "relief" -> { RoomApi.claim(action); RoomApi.loadEntries(); ledgerOffset = 0; RoomApi.current }
+                    "quick" -> RoomApi.request(action, previous, body = JSONObject().put("economyVersion", 1)
+                        .put("tierId", requestedTier).put("requestId", requestedStart))
+                    else -> RoomApi.request(action, previous, code)
+                }
+            }
+            main.post {
+                if (isDestroyed || isFinishing) return@post
+                if (action == "refresh") {
+                    polling = false
+                    if (busy) return@post
+                } else {
+                    busy = false
+                    form?.loading(false)
+                }
+                val error = result.exceptionOrNull()
+                if (error == null) {
+                    recovering = false
+                    room = result.getOrNull()
+                    if (action == "logout" && entry == ACCOUNT) {
+                        finish()
+                        return@post
+                    }
+                    if (room != previous || action != "refresh" || note.tag == "error") {
+                        showPage(animate = action in setOf("restore", "register", "login", "logout", "create", "join"))
+                    }
+                    if (room != previous) Log.i("Rongxia", "Room seats=" + (room?.seats?.size ?: 0) +
+                        " ready=" + (room?.canStart ?: false))
+                } else {
+                    val cause = (error as? RoomError)?.reason
+                    val authRequest = action in setOf("restore", "login", "register")
+                    if (action == "logout" || (authRequest && (action == "restore" || RoomApi.username != null)) ||
+                        cause in setOf("LOGIN_REQUIRED", "ROOM_NOT_FOUND", "NOT_SEATED")) {
+                        recovering = authRequest && cause != "LOGIN_REQUIRED"
+                        room = null
+                        showPage()
+                    }
+                    note.tag = "error"
+                    val detail = if (action == "logout" && cause != "LOGIN_REQUIRED")
+                        "已退出本机，未能通知服务器撤销会话" else message(cause)
+                    form?.error(detail, cause) ?: run {
+                        note.setTextColor(page.danger)
+                        note.text = detail
+                    }
+                }
+                scheduleRefresh()
+            }
+        }
+    }
+}

@@ -1,0 +1,51 @@
+{
+  "version": 1,
+  "origin": "supplied-local",
+  "tracks": {
+    "lobby": {
+      "row": "B001",
+      "resource": "MusicEx_Welcome",
+      "file": "MusicEx_Welcome.mp3",
+      "bytes": 133592,
+      "loop": true,
+      "durationMs": 33280,
+      "sha256": "da22618558b422a1ff12dbbdb582e00e8be3f7ca479dd7a42e52e1713059f5ea"
+    },
+    "table": {
+      "row": "B002",
+      "resource": "MusicEx_Normal",
+      "file": "MusicEx_Normal.mp3",
+      "bytes": 122934,
+      "loop": true,
+      "durationMs": 30620,
+      "sha256": "a5fdb394cc86169d78ef01df68b74af161dd0ba5202eabe892d30ceb52e5f451"
+    },
+    "urgent": {
+      "row": "B003",
+      "resource": "MusicEx_Normal2",
+      "file": "MusicEx_Normal2.mp3",
+      "bytes": 130039,
+      "loop": true,
+      "durationMs": 32390,
+      "sha256": "1ccef46ec5d964c3661f41bbc5d1ee8c8fff10b3ea1e625ff773d63b8c4e4eba"
+    },
+    "win": {
+      "row": "B004",
+      "resource": "MusicEx_Win",
+      "file": "MusicEx_Win.mp3",
+      "bytes": 22205,
+      "loop": false,
+      "durationMs": 5430,
+      "sha256": "e370fbd2bc59c4271f7c19c1fd9a8df311fd8f10b1ecc9ccb0890c371e7dd2a4"
+    },
+    "lose": {
+      "row": "B005",
+      "resource": "MusicEx_Lose",
+      "file": "MusicEx_Lose.mp3",
+      "bytes": 24086,
+      "loop": false,
+      "durationMs": 5900,
+      "sha256": "fd781da632d8d137b113d367ead97a8288a9e3bb3af50df6592c72d4a1d699a9"
+    }
+  }
+}
