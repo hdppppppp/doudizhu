@@ -15,7 +15,7 @@ export type OnlineGame = {
     doubles?: (number | null)[],
     hand: string[], hint: string[], counts: number[], target: Play | null, deal: number,
     remainingHands?: string[][],
-    serverTime: number, deadline: number, multiplier: number, winner: number | null,
+    serverTime: number, deadline: number, bombs?: number, multiplier: number, winner: number | null,
     spring: 'spring' | 'reverse' | null, scores: number[], events: LiveEvent[],
     props?: { recorder: number, superDouble: number, recorderActive: boolean },
     recorder?: number[],

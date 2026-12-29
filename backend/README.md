@@ -125,6 +125,12 @@ Android 1.0.9 起，房间与牌局通过同源的 /v1/live WebSocket 长连接�
 
 部署代理需将 /v1/live 转发到同一服务，并支持 HTTP Upgrade / Connection 头，空闲超时应超过 45 秒。多个实例共享同一 PostgreSQL；通知连接需支持会话级 LISTEN，不能经过仅支持事务的连接池代理。每个 WS 帧最多 8 KiB，连接内待处理消息最多 8 条，每秒最多 30 条，每账号最多 4 条连接，慢消费者会断开后重新获取快照。
 
+### 战绩查询
+
+`GET /v1/rooms/history?mode=quick` 查看经典局，`mode=friends` 查看好友房。需要登录，只能读取本人战绩。返回 `records`（每页最多 5 局）、`next`（下一页游标或 `null`）和 `summary`（对应模式的 `total`、`wins`、`score`）。翻页传 `before=<next>`。记录含 `gameId`、`completedAt`（Unix 毫秒）、`mySeat`、公开玩家名称、`landlord`、`winner`、三家 `scores`、`baseScore`、`multiplier`、`bombs`、`spring` 和好友房 `roomCode`，不含手牌、出牌明细或账号 ID。
+
+启动时自动创建 `match_history` 表；每局结算与房间状态在同一事务提交，按账号和对局 ID 去重。新局保存原参与者，即使真人中途由电脑接管，最终结算仍记入原账号；全员退出且尚未结算的对局不记。房间删除不影响历史，账号删除会清理所属战绩。旧版本未归档的已结束对局无法恢复。
+
 ### 计时与同步
 
 新客户端通过 WebSocket 接收快照；旧客户端继续查询房间。服务端按连接房间的计时器、查询和操作推进对局。`serverTime` 与 `deadline` 使用 Unix 毫秒时间戳。真人叫抢限时 10 秒，加倍共用 10 秒倒计时，出牌限时 20 秒。超时自动不叫、不抢、不加倍、过牌或领出最小单张。没有任何 WS 连接订阅的房间不运行后台计时任务，下次访问会按原截止时间依次补算超时和电脑动作。服务重启后仍沿用原截止时间。

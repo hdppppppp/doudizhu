@@ -146,7 +146,7 @@ class RongxiaActivity : AppActivity() {
         sounds?.play("stop")
         closeOverlay()
         tableSettings.visibility = View.GONE
-        val view = lobby ?: LobbyView(this, ::chooseMode, ::showRules, ::showSettings).also {
+        val view = lobby ?: LobbyView(this, ::chooseMode, ::showRules, ::showSettings, ::showHistory).also {
             lobby = it
             cover.removeAllViews()
             cover.addView(it, FrameLayout.LayoutParams(-1, -1))
@@ -172,6 +172,14 @@ class RongxiaActivity : AppActivity() {
         if (!canOpen() || cover.visibility != View.VISIBLE) return
         val motion = settings?.motionOn ?: animationsEnabled()
         showOverlay(RulesView(this, motion, ::closeOverlay), "玩法说明")
+    }
+
+    private fun showHistory() {
+        if (!canOpen() || cover.visibility != View.VISIBLE) return
+        showOverlay(HistoryView(this, settings?.motionOn ?: animationsEnabled(), ::closeOverlay) {
+            closeOverlay()
+            launchRoom(true, RoomActivity.ACCOUNT)
+        }, "对局战绩")
     }
 
     private fun showSettings() {
@@ -288,6 +296,7 @@ class RongxiaActivity : AppActivity() {
         }
         if (overlay != null) {
             UiSounds.play(window.decorView, UiCue.BACK)
+            if ((overlay as? HistoryView)?.back() == true) return
             return closeOverlay()
         }
         if (!resumed || switching || openingRoom) return
@@ -354,6 +363,15 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun pollBack(): Boolean = current.get()?.pendingBack?.getAndSet(false) == true
 
         @JvmStatic fun showLobby() = withActivity { it.displayLobby() }
+
+        @JvmStatic fun recordOffline(payload: String) {
+            val context = current.get()?.applicationContext ?: return
+            RoomApi.worker.execute {
+                runCatching { OfflineHistory(context).save(payload) }.onFailure {
+                    Log.w("Rongxia", "Offline history unavailable", it)
+                }
+            }
+        }
 
         @JvmStatic fun hideLobby() = withActivity {
             it.switching = false

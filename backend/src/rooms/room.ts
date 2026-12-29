@@ -9,19 +9,22 @@ export type Room = {
   revision?: number;
   code: string;
   seats: Seat[];
-  game: (GameState & { quick?: true }) | null;
+  game: (GameState & { quick?: true; participants?: Pick<Seat, 'userId' | 'username'>[] }) | null;
   pending?: Record<string, Result> | null;
 };
 export const human = (user: User): Seat => ({ userId: user.id, username: user.username, ready: true });
 const computer = (): Seat => ({ userId: null, username: null, ready: true });
 // Private online games have no waiting phase. Store the mode with the deal
 // so that a restart or a reconnect cannot turn it into a public friend room.
-const quickDeal = (now: number) => ({ ...newGame([false, true, true], now), quick: true as const });
+const quickDeal = (now: number, user: User) => ({
+  ...newGame([false, true, true], now), quick: true as const,
+  participants: [human(user), computer(), computer()].map(({ userId, username }) => ({ userId, username })),
+});
 
 export function newRoom(id: string, code: string, user: User, quick: boolean, now: number): Room {
   const seats = [human(user)];
   if (quick) seats.push(computer(), computer());
-  return { id, code, seats, game: quick ? quickDeal(now) : null };
+  return { id, code, seats, game: quick ? quickDeal(now, user) : null };
 }
 
 const canStart = (room: Room) =>
@@ -139,7 +142,7 @@ export function change(room: Room, user: User, action: string, body: unknown, no
     if (pending) return clearResult(room, user.id);
     if (room.game?.phase !== 'settled') fail('GAME_IN_PROGRESS');
     if (room.game.quick) {
-      room.game = quickDeal(now);
+      room.game = quickDeal(now, user);
       return;
     }
     rememberResults(room, seat, room.game, now);
@@ -168,7 +171,8 @@ export function change(room: Room, user: User, action: string, body: unknown, no
     }
     case 'start':
       if (!canStart(room)) fail('NOT_READY');
-      room.game = newGame(seats.map(s => s.userId === null), now);
+      room.game = { ...newGame(seats.map(s => s.userId === null), now),
+        participants: seats.map(({ userId, username }) => ({ userId, username })) };
       return;
     default:
       fail('UNKNOWN_ACTION', 404);

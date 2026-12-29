@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Post, Query, UseGuards } from '@nestjs/common';
 import { AuthGuard, CurrentUser, type User } from '../auth/auth.guard';
 import { RoomsService } from './rooms.service';
 
@@ -22,6 +22,11 @@ export class RoomsController {
   @Get('current')
   current(@CurrentUser() user: User) {
     return this.rooms.read(user);
+  }
+
+  @Get('history')
+  history(@CurrentUser() user: User, @Query('mode') mode?: string, @Query('before') before?: string) {
+    return this.rooms.history(user, mode, before);
   }
 
   @Get(':code')
