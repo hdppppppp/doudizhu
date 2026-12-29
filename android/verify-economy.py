@@ -174,11 +174,23 @@ try:
     assert sum(e['kind']=='daily' for e in entries)==1
     assert sum(e['kind']=='normal' for e in entries)==1
     assert sum(e['kind']=='forfeit' for e in entries)==2
+    before_friend=call('/v1/wallet')['balance']
+    friend=call('/v1/rooms',{})
+    for _ in range(2):
+        call('/v1/rooms/'+friend['roomId']+'/add-bot',{})
+    call('/v1/rooms/'+friend['roomId']+'/start',{})
+    press('回大厅')
+    device.lobby_tap('金豆余额')
+    find('我的金豆')
+    assert call('/v1/wallet')['balance']==before_friend
+    assert call('/v1/wallet')['reserved']==0
+    device.screen('10-wallet-during-friend-game')
+    call('/v1/rooms/'+friend['roomId']+'/leave',{})
     report={'account':username,'firstGame':first['game']['gameId'],'settledGame':second['game']['gameId'],
         'settlementDelta':settlement['delta'],'wallet':call('/v1/wallet'),'checks':[
         'initial grant','daily supply','disabled unaffordable tier','reserve before dealing',
         'temporary leave','cold restore','cancel forfeit','confirmed forfeit','normal settlement',
-        'single rematch reservation','ledger events']}
+        'single rematch reservation','ledger events','wallet during friend game']}
     (args.output/'result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     device.save_events('economy')
     print('Coin device checks passed for',username,flush=True)
