@@ -13,7 +13,7 @@ import { PlayFlare } from './Flare';
 import { TableArt } from './TableArt';
 import type { Marks } from './TableArt';
 import { Classic } from './Classic';
-import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, myTurn, playedKitty, player } from './Live';
+import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, myTurn, playedKitty, player, tableMusic } from './Live';
 import type { Play, Reply, TableView, LiveEvent } from './Live';
 import { LiveHud } from './LiveHud';
 import type { Control } from './LiveHud';
@@ -215,6 +215,10 @@ export class Table extends Component {
 
     private musicUrgent(urgent: boolean) {
         if (isAndroid()) native.reflection.callStaticMethod(activity, 'musicUrgent', '(Z)V', urgent);
+    }
+
+    private musicScene(scene: string) {
+        if (isAndroid()) native.reflection.callStaticMethod(activity, 'musicScene', '(Ljava/lang/String;)V', scene);
     }
 
     private sound(name: Sound) {
@@ -815,8 +819,7 @@ export class Table extends Component {
         }
         if (change.deal === undefined) return;
         const g = table.game;
-        this.musicUrgent((g.phase === 'play' || g.phase === 'settled') &&
-            g.counts.some(count => count > 0 && count <= 2));
+        this.musicScene(tableMusic(table));
         const first = change.deal || (change.previous?.phase === 'bid' && g.phase !== 'bid');
         this.renderGame(table, first, change.event ?? null);
         this.hud.tick(this.live.seconds(now));

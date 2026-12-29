@@ -35,6 +35,8 @@ internal class GameSettings(private val context: Context, motion: Boolean,
     private val scroll = ScrollView(context).apply {
         isFillViewport = true
         isVerticalScrollBarEnabled = true
+        isScrollbarFadingEnabled = false
+        scrollBarStyle = View.SCROLLBARS_INSIDE_INSET
         isHorizontalScrollBarEnabled = false
         overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
         isSoundEffectsEnabled = false
@@ -42,6 +44,7 @@ internal class GameSettings(private val context: Context, motion: Boolean,
     private val contents = FrameLayout(context).apply { isClickable = true }
     private var selected = "sound"
     private val language: Tile
+    private val scrollHint: TextView
 
     init {
         panel.apply {
@@ -53,9 +56,15 @@ internal class GameSettings(private val context: Context, motion: Boolean,
             }
             art(R.drawable.room_panel, 252, 49, 776, 626).isClickable = true
             art(R.drawable.room_settings, 496, 78, 288, 88, "游戏设置")
-            place(scroll, 446, 174, 548, 362)
+            // The panel image has transparent margins outside its visible frame.
+            place(scroll, 480, 198, 456, 330)
             action("完成", 458, 553, 364, 86, 34) { dismiss() }.contentDescription = "完成"
         }
+        scrollHint = panel.label("", 480, 532, 456, 20, 18, panel.muted).apply {
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        scroll.setOnScrollChangeListener { _, _, _, _, _ -> updateScrollHint() }
+        scroll.viewTreeObserver.addOnGlobalLayoutListener { updateScrollHint() }
         scroll.addView(contents, FrameLayout.LayoutParams(-1, -2))
         fun group(key: String, label: String): LinearLayout {
             val column = LinearLayout(context).apply {
@@ -65,7 +74,7 @@ internal class GameSettings(private val context: Context, motion: Boolean,
             }
             groups[key] = column
             contents.addView(column, FrameLayout.LayoutParams(-1, -2))
-            tabs[key] = panel.linkButton(label, 286, 186 + tabs.size * 86, 140, 72, 27) { select(key) }.apply {
+            tabs[key] = panel.linkButton(label, 332, 206 + tabs.size * 86, 128, 72, 27) { select(key) }.apply {
                 contentDescription = label + "设置"
             }
             return column
@@ -88,7 +97,7 @@ internal class GameSettings(private val context: Context, motion: Boolean,
         toggle(sound, "music", "音乐", "大厅与牌桌配乐")
         toggle(sound, "sound", "音效", "按钮与牌桌声音")
         toggle(sound, "voice", "配音", "报牌与余牌提醒")
-        language = tile("配音语言", "", text("›", 26f, panel.link, true), languages)
+        language = tile("配音语言", "", text("›", 26f, panel.link, true).apply { gravity = Gravity.CENTER }, languages)
         sound.addView(language.view, itemLayout())
         val experience = group("experience", "体验")
         toggle(experience, "motion", "动效", "按钮与牌桌动画")
@@ -156,7 +165,22 @@ internal class GameSettings(private val context: Context, motion: Boolean,
                     if (active) 0xff145ca4.toInt() else 0xffbfdef4.toInt(), 14f), null)
         }
         scroll.contentDescription = if (key == "sound") "声音选项" else "体验选项"
-        scroll.post { scroll.scrollTo(0, offsets[key] ?: 0) }
+        scroll.post {
+            scroll.scrollTo(0, offsets[key] ?: 0)
+            updateScrollHint()
+        }
+    }
+
+    private fun updateScrollHint() {
+        val up = scroll.canScrollVertically(-1)
+        val down = scroll.canScrollVertically(1)
+        val hint = when {
+            up && down -> "↑ 上下滑动查看更多 ↓"
+            down -> "向下滑动查看更多 ↓"
+            up -> "↑ 向上滑动查看"
+            else -> ""
+        }
+        if (scrollHint.text.toString() != hint) scrollHint.text = hint
     }
 
     fun updateLanguage(pack: VoicePack, available: Boolean) {

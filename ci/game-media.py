@@ -237,7 +237,8 @@ def packed_audio(media):
 def packed_music(media):
     index = json.loads((media / "music.json").read_text("utf-8"))
     names = {"lobby": ("B001", "MusicEx_Welcome.mp3"), "table": ("B002", "MusicEx_Normal.mp3"),
-             "urgent": ("B003", "MusicEx_Normal2.mp3")}
+             "urgent": ("B003", "MusicEx_Normal2.mp3"), "win": ("B004", "MusicEx_Win.mp3"),
+             "lose": ("B005", "MusicEx_Lose.mp3")}
     require(index["version"] == 1 and index["origin"] == "supplied-local"
             and set(index["tracks"]) == set(names), "Unexpected music index")
     with ZipFile(media / "music.zip") as bundle:
@@ -247,6 +248,7 @@ def packed_music(media):
         for scene, (row, filename) in names.items():
             entry = index["tracks"][scene]
             require(entry["file"] == filename and entry["row"] == row
+                    and entry["loop"] == (scene not in ("win", "lose"))
                     and 500 <= entry["durationMs"] <= 600000, "Wrong music mapping or duration")
             require(1000 < bundle.getinfo(filename).file_size == entry["bytes"] < 15000000,
                     "Unexpected music size")

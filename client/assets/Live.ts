@@ -22,6 +22,11 @@ export type TableView = {
 };
 export type Reply = { action: Action, table?: TableView, error?: string, done?: boolean, resync?: boolean };
 
+export function tableMusic({ game, mySeat }: TableView): 'table' | 'urgent' | 'win' | 'lose' {
+    if (game.phase === 'settled') return game.scores[mySeat] > 0 ? 'win' : 'lose';
+    return game.phase === 'play' && game.counts.some(count => count > 0 && count <= 2) ? 'urgent' : 'table';
+}
+
 export const factors = [1, 2, 4];
 export const factorName: Record<number, string> = { 1: '不加倍', 2: '加倍', 4: '超级加倍' };
 

@@ -380,6 +380,10 @@ class RongxiaActivity : AppActivity() {
             BackgroundMusic.urgency(urgent)
         }
 
+        @JvmStatic fun musicScene(scene: String) = withActivity {
+            BackgroundMusic.table(scene)
+        }
+
         @JvmStatic fun emptyTap() = withActivity {
             if (it.resumed && it.overlay == null && it.voicePicker == null &&
                 it.cover.visibility != View.VISIBLE) it.taps.tableSound()

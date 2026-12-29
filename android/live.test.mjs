@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { LiveSession, bidName, decisionVoice, liveError, liveTip, myTurn, playedKitty, player } from '../client/assets/Live.ts';
+import { LiveSession, bidName, decisionVoice, liveError, liveTip, myTurn, playedKitty, player, tableMusic } from '../client/assets/Live.ts';
 
 const target = { seat: 0, cards: ['3D'], type: 'single' };
 const played = {
@@ -32,6 +32,26 @@ function session(overrides) {
   live.accept(table(overrides), 100);
   return live;
 }
+
+test('settlement music follows each seat score including the winning farmer partner', () => {
+  const farmersWin = table({ phase: 'settled', winner: 2, landlord: 0, scores: [-8, 4, 4], counts: [2, 3, 0] });
+  assert.equal(tableMusic(farmersWin), 'win');
+  assert.equal(tableMusic({ ...farmersWin, mySeat: 0 }), 'lose');
+  assert.equal(tableMusic({ ...farmersWin, mySeat: 2 }), 'win');
+  const landlordWins = table({ phase: 'settled', winner: 0, scores: [8, -4, -4], counts: [0, 1, 2] });
+  assert.equal(tableMusic(landlordWins), 'lose');
+  assert.equal(tableMusic({ ...landlordWins, mySeat: 0 }), 'win');
+  assert.equal(tableMusic(table({ phase: 'settled', scores: [0, 0, 0] })), 'lose');
+});
+
+test('only active play uses urgent music and a fresh deal restores the normal track', () => {
+  assert.equal(tableMusic(table()), 'urgent');
+  assert.equal(tableMusic(table({ counts: [3, 1, 9] })), 'urgent');
+  assert.equal(tableMusic(table({ counts: [0, 5, 9] })), 'table');
+  assert.equal(tableMusic(table({ counts: [3, 5, 9] })), 'table');
+  assert.equal(tableMusic(table({ phase: 'bid' })), 'table');
+  assert.equal(tableMusic(table({ phase: 'double' })), 'table');
+});
 
 test('WS snapshots keep command acknowledgements separate and replace frequent polling with a watchdog', () => {
   const live = new LiveSession(true);

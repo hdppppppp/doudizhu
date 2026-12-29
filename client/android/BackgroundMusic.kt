@@ -12,7 +12,7 @@ import android.os.SystemClock
 import android.util.Log
 import org.json.JSONObject
 
-/** One streamed loop for both native activities. All access is on the main thread. */
+/** One player for scene loops and one-shot settlement music, shared by both activities. */
 @Suppress("DEPRECATION")
 internal object BackgroundMusic {
     private val main = Handler(Looper.getMainLooper())
@@ -24,13 +24,14 @@ internal object BackgroundMusic {
     private val tracks = mutableMapOf<String, String>()
     private var player: MediaPlayer? = null
     private var ready = false
+    private var completed = false
     private var active = false
     private var focused = false
     private var blocked = false
     private var focusDuck = false
     private var speechUntil = 0L
     private var selected = "lobby"
-    private var urgent = false
+    private var tableScene = "table"
     private var loaded: String? = null
     var enabled = true
         private set
@@ -65,7 +66,8 @@ internal object BackgroundMusic {
         try {
             val index = app!!.assets.open("rongxia/music/index.json").bufferedReader().use { JSONObject(it.readText()) }
             val expected = mapOf("lobby" to "MusicEx_Welcome.mp3",
-                "table" to "MusicEx_Normal.mp3", "urgent" to "MusicEx_Normal2.mp3")
+                "table" to "MusicEx_Normal.mp3", "urgent" to "MusicEx_Normal2.mp3",
+                "win" to "MusicEx_Win.mp3", "lose" to "MusicEx_Lose.mp3")
             for ((scene, name) in expected) {
                 val file = index.getString(scene)
                 require(file == name)
@@ -98,7 +100,7 @@ internal object BackgroundMusic {
     }
 
     fun scene(table: Boolean) {
-        val next = if (!table) "lobby" else if (urgent) "urgent" else "table"
+        val next = if (table) tableScene else "lobby"
         if (selected == next) return
         selected = next
         releasePlayer()
@@ -106,7 +108,12 @@ internal object BackgroundMusic {
     }
 
     fun urgency(value: Boolean) {
-        urgent = value
+        table(if (value) "urgent" else "table")
+    }
+
+    fun table(value: String) {
+        if (value !in setOf("table", "urgent", "win", "lose")) return
+        tableScene = value
         if (selected != "lobby") scene(true)
     }
 
@@ -133,7 +140,7 @@ internal object BackgroundMusic {
     }
 
     private fun update() {
-        if (!active || !enabled || blocked || selected !in tracks) return
+        if (!active || !enabled || blocked || completed || selected !in tracks) return
         if (!focused) {
             val result = if (Build.VERSION.SDK_INT >= 26) audio?.requestAudioFocus(request!!)
                 else audio?.requestAudioFocus(listener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
@@ -147,12 +154,19 @@ internal object BackgroundMusic {
             loaded = selected
             try {
                 fresh.setAudioAttributes(attributes)
-                fresh.isLooping = true
+                fresh.isLooping = selected != "win" && selected != "lose"
                 fresh.setVolume(0f, 0f)
                 fresh.setOnPreparedListener {
                     if (player === it) {
                         ready = true
                         update()
+                    }
+                }
+                fresh.setOnCompletionListener {
+                    if (player === it) {
+                        completed = true
+                        Log.i("Rongxia", "Music completed $loaded")
+                        abandonFocus()
                     }
                 }
                 fresh.setOnErrorListener { failed, what, extra ->
@@ -202,6 +216,7 @@ internal object BackgroundMusic {
 
     private fun releasePlayer() {
         ready = false
+        completed = false
         player?.release()
         player = null
         loaded = null
