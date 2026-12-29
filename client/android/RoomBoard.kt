@@ -128,6 +128,7 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
             includeFontPadding = false
             isSingleLine = true
             stateListAnimator = null
+            UiMotion.bind(this)
             isSoundEffectsEnabled = false
             setOnClickListener {
                 UiSounds.play(it, cue)

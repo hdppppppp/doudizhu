@@ -361,8 +361,8 @@ export class Table extends Component {
 
     private press(node: Node, down: boolean) {
         const from = node.scale.x;
-        this.clock.play(node, down ? .095 : .135, t => {
-            const k = mix(from, down && !this.clock.reduced ? .955 : 1, out(t));
+        this.clock.play(node, down ? .1 : .14, t => {
+            const k = mix(from, down && !this.clock.reduced ? .965 : 1, out(t));
             node.setScale(k, k, 1);
         });
     }

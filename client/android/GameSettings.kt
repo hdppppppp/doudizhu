@@ -116,12 +116,22 @@ internal class GameSettings(context: Context, motion: Boolean,
         rows.forEachIndexed { index, row ->
             val enabled = index != 2 || allowed
             val value = values[index]
+            val changed = row.control.contentDescription != null && row.control.isActivated != (enabled && value)
             row.control.isEnabled = enabled
             row.control.isActivated = enabled && value
             row.control.contentDescription = if (!enabled) "系统已关闭动效"
                 else row.label + (if (value) "，开" else "，关")
             row.state.visibility = if (enabled) View.VISIBLE else View.INVISIBLE
             row.state.setImageResource(if (value) R.drawable.room_switch_on else R.drawable.room_switch_off)
+            row.state.animate().cancel()
+            if (changed && motion && allowed) {
+                row.state.scaleX = .965f
+                row.state.scaleY = .965f
+                row.state.animate().scaleX(1f).scaleY(1f).setDuration(140L).start()
+            } else {
+                row.state.scaleX = 1f
+                row.state.scaleY = 1f
+            }
         }
     }
 

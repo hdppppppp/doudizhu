@@ -1,8 +1,5 @@
 package com.cocos.game
 
-import android.animation.AnimatorSet
-import android.animation.ObjectAnimator
-import android.animation.StateListAnimator
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
@@ -14,7 +11,6 @@ import android.text.TextUtils
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -30,7 +26,6 @@ internal class LobbyView(
     onSettings: () -> Unit
 ) : FrameLayout(context) {
     private val arrange = mutableListOf<(Float, Int, Int) -> Unit>()
-    private val buttons = mutableListOf<FrameLayout>()
     private val sky = ImageView(context).apply {
         setImageResource(R.drawable.lobby_sky)
         scaleType = ImageView.ScaleType.CENTER_CROP
@@ -40,7 +35,6 @@ internal class LobbyView(
     private val account: FrameLayout
     private val username: TextView
     private val accountAction: TextView
-    private var animated = false
     private var sideInset = 0
     private var topInset = 0
     private var bottomInset = 0
@@ -112,17 +106,6 @@ internal class LobbyView(
         account.contentDescription = if (name == null) "登录或注册" else "$name，管理账号"
     }
 
-    fun motion(motionOn: Boolean) {
-        if (animated != motionOn) {
-            animated = motionOn
-            buttons.forEach {
-                it.stateListAnimator = if (animated) pressAnimator(it) else null
-                it.scaleX = 1f
-                it.scaleY = 1f
-            }
-        }
-    }
-
     private fun mode(name: String, res: Int, x: Int, y: Int,
                      w: Int, h: Int, action: () -> Unit) {
         val shadow = View(context).apply { background = round(0x5525477d, 15f) }
@@ -143,20 +126,9 @@ internal class LobbyView(
                 action()
             }
         }
-        buttons.add(view)
+        UiMotion.bind(view)
         place(this, view, x, y, w, h)
         return view
-    }
-
-    private fun pressAnimator(view: View) = StateListAnimator().apply {
-        fun change(scale: Float, ms: Long) = AnimatorSet().apply {
-            playTogether(ObjectAnimator.ofFloat(view, View.SCALE_X, scale),
-                ObjectAnimator.ofFloat(view, View.SCALE_Y, scale))
-            duration = ms
-            interpolator = DecelerateInterpolator()
-        }
-        addState(intArrayOf(android.R.attr.state_pressed), change(.965f, 80L))
-        addState(intArrayOf(), change(1f, 140L))
     }
 
     private fun round(color: Int, radius: Float = 100f) = GradientDrawable().apply {

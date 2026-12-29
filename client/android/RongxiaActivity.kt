@@ -135,7 +135,7 @@ class RongxiaActivity : AppActivity() {
 
     private fun applySettings() {
         val value = settings ?: return
-        lobby?.motion(value.motionOn)
+        UiMotion.sync(value.motionOn)
         sheet?.update(value.voiceOn, value.soundOn, value.motionOn, value.allowed)
         sheet?.updateLanguage(voicePacks.selected, voicePacks.languages.size > 1)
         voicePicker?.update(voicePacks.selected, value.voiceOn)
