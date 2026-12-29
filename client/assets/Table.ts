@@ -213,6 +213,10 @@ export class Table extends Component {
         input.off(Input.EventType.TOUCH_CANCEL, this.cancel, this);
     }
 
+    private musicUrgent(urgent: boolean) {
+        if (isAndroid()) native.reflection.callStaticMethod(activity, 'musicUrgent', '(Z)V', urgent);
+    }
+
     private sound(name: Sound) {
         const enabled = name.startsWith('vo_') ? this.voiceOn : !this.muted;
         if (isAndroid() && (enabled || name.startsWith('stop'))) {
@@ -457,6 +461,7 @@ export class Table extends Component {
             this.select(new Set(), this.tip());
             return;
         }
+        this.musicUrgent(false);
         this.fx.clear();
         this.clock.clear();
         this.flare.clear();
@@ -616,6 +621,7 @@ export class Table extends Component {
         const ids = Array.from(this.selected).sort((a, b) => a - b);
         const rest = this.hand.filter((_, i) => !this.selected.has(i));
         const remaining = rest.length;
+        this.musicUrgent(remaining > 0 && remaining <= 2);
         const pattern = animation(type);
         const hit = impact(pattern, ids.length);
         const heavy = pattern === 'bomb' || pattern === 'rocket';
@@ -809,6 +815,8 @@ export class Table extends Component {
         }
         if (change.deal === undefined) return;
         const g = table.game;
+        this.musicUrgent((g.phase === 'play' || g.phase === 'settled') &&
+            g.counts.some(count => count > 0 && count <= 2));
         const first = change.deal || (change.previous?.phase === 'bid' && g.phase !== 'bid');
         this.renderGame(table, first, change.event ?? null);
         this.hud.tick(this.live.seconds(now));

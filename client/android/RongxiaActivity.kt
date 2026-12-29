@@ -52,6 +52,7 @@ class RongxiaActivity : AppActivity() {
         current = WeakReference(this)
         super.onCreate(savedInstanceState)
         UiSounds.prepare(this)
+        BackgroundMusic.prepare(this)
         window.drawGameToEdges()
         if (Build.VERSION.SDK_INT >= 31) splashScreen.setOnExitAnimationListener { it.remove() }
         if (Build.VERSION.SDK_INT >= 33) installBackCallback()
@@ -106,12 +107,15 @@ class RongxiaActivity : AppActivity() {
             applySettings()
         }
         sounds?.resume()
+        BackgroundMusic.scene(cover.visibility != View.VISIBLE)
+        BackgroundMusic.resume(this)
     }
 
     override fun onPause() {
         resumed = false
         if (::taps.isInitialized) taps.clear()
         sounds?.pause()
+        BackgroundMusic.pause()
         super.onPause()
     }
 
@@ -140,6 +144,7 @@ class RongxiaActivity : AppActivity() {
             cover.addView(it, FrameLayout.LayoutParams(-1, -1))
         }
         cover.visibility = View.VISIBLE
+        BackgroundMusic.scene(false)
         view.refresh()
         applySettings()
         Log.i("Rongxia", "Native lobby ready")
@@ -165,7 +170,12 @@ class RongxiaActivity : AppActivity() {
         if (!canOpen()) return
         val prefs = settings ?: return
         val controls = GameSettings(this, prefs.motionOn, { key ->
-            if (resumed && sheet != null) pendingLobby.add(key)
+            if (resumed && sheet != null) {
+                if (key == "music") {
+                    BackgroundMusic.setEnabled(!BackgroundMusic.enabled)
+                    applySettings()
+                } else pendingLobby.add(key)
+            }
         }, ::showVoicePicker, ::closeOverlay)
         sheet = controls
         applySettings()
@@ -341,6 +351,7 @@ class RongxiaActivity : AppActivity() {
             it.switching = false
             it.cover.visibility = View.GONE
             it.tableSettings.visibility = View.VISIBLE
+            BackgroundMusic.scene(true)
             Log.i("Rongxia", "Native lobby hidden")
         }
 
@@ -356,6 +367,10 @@ class RongxiaActivity : AppActivity() {
         }
 
         @JvmStatic fun speechMs(name: String): Int = current.get()?.sounds?.speechMs(name) ?: 0
+
+        @JvmStatic fun musicUrgent(urgent: Boolean) = withActivity {
+            BackgroundMusic.urgency(urgent)
+        }
 
         @JvmStatic fun emptyTap() = withActivity {
             if (it.resumed && it.overlay == null && it.voicePicker == null &&

@@ -159,6 +159,8 @@ class RoomActivity : Activity() {
     override fun onResume() {
         super.onResume()
         active = true
+        BackgroundMusic.scene(false)
+        BackgroundMusic.resume(this)
         RoomApi.watch(this) { latest, error, _ -> main.post {
             if (!active || isDestroyed || isFinishing || busy || room?.mine == null) return@post
             if (error != null) {
@@ -182,6 +184,7 @@ class RoomActivity : Activity() {
 
     override fun onPause() {
         active = false
+        BackgroundMusic.pause()
         RoomApi.unwatch(this)
         if (::taps.isInitialized) taps.clear()
         form?.conceal()

@@ -173,6 +173,7 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
         if (duration > 0) {
             speech = stream
             speechUntil = now + duration
+            BackgroundMusic.duckSpeech(duration)
         } else {
             effects[slot] = stream
             slot = (slot + 1) % effects.size

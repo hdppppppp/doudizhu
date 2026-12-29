@@ -20,7 +20,7 @@ SFX = {
     "quad": "S004", "run": "S005", "chain": "S006", "plane": "S007",
     "blast": "S008", "rocketBlast": "S010", "invalid": "S127",
 }
-# No entries for background music, greetings, chat lines or unused game modes.
+# Supplied background music uses a separate manifest and streamed playback.
 COMBOS = {
     "triplesingle": "sandaiyi", "triplepair": "sandaiyidui", "straight": "shunzi", "pairs": "liandui",
     "plane": "feiji", "planesingles": "feiji", "planepairs": "feiji",
@@ -225,12 +225,38 @@ def packed_audio(media):
     effects = {key + ".mp3": row["sha256"] for key, row in index["effects"].items()}
     for filename, data in verified(media / "sfx.zip", effects):
         yield "sfx/" + filename, data
+    yield from packed_music(media)
     # Keep the paths and durations in the APK. Source paths and checksums stay at build time.
     runtime = {"packs": [{
         "id": pack["id"], "language": pack["language"], "gender": pack["gender"], "label": pack["label"],
         "clips": {key: clip[:2] for key, clip in pack["clips"].items()},
     } for pack in packs.values()]}
     yield "voice/index.json", json.dumps(runtime, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def packed_music(media):
+    index = json.loads((media / "music.json").read_text("utf-8"))
+    names = {"lobby": ("B001", "MusicEx_Welcome.mp3"), "table": ("B002", "MusicEx_Normal.mp3"),
+             "urgent": ("B003", "MusicEx_Normal2.mp3")}
+    require(index["version"] == 1 and index["origin"] == "supplied-local"
+            and set(index["tracks"]) == set(names), "Unexpected music index")
+    with ZipFile(media / "music.zip") as bundle:
+        expected = {item[1] for item in names.values()}
+        require(len(bundle.infolist()) == len(expected) and set(bundle.namelist()) == expected,
+                "Unexpected music archive")
+        for scene, (row, filename) in names.items():
+            entry = index["tracks"][scene]
+            require(entry["file"] == filename and entry["row"] == row
+                    and 500 <= entry["durationMs"] <= 600000, "Wrong music mapping or duration")
+            require(1000 < bundle.getinfo(filename).file_size == entry["bytes"] < 15000000,
+                    "Unexpected music size")
+            data = bundle.read(filename)
+            require(data.startswith(b"ID3") or (data[0] == 255 and data[1] & 224 == 224),
+                    "Invalid music recording")
+            require(sha256(data).hexdigest() == entry["sha256"], "Music digest mismatch")
+            yield "music/" + filename, data
+    yield "music/index.json", json.dumps({key: track["file"] for key, track in index["tracks"].items()},
+                                         separators=(",", ":")).encode("utf-8")
 
 
 def check_jokers(deck):
@@ -309,7 +335,8 @@ def configure(output):
 
 def check_apk(path, media):
     with ZipFile(path) as apk:
-        actual = {p for p in apk.namelist() if p.startswith(("assets/rongxia/voice/", "assets/rongxia/sfx/"))}
+        actual = {p for p in apk.namelist() if p.startswith(("assets/rongxia/voice/", "assets/rongxia/sfx/",
+                                                           "assets/rongxia/music/"))}
         for name, data in packed_audio(media):
             entry = "assets/rongxia/" + name
             require(apk.read(entry) == data, f"Asset mismatch in APK: {entry}")
