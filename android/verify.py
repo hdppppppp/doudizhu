@@ -305,7 +305,7 @@ def wait_for_audio():
     count = wait_for(r"SFX loaded (\d+)$", regex=True).group(1)
     if count == "74" and not args.media:
         return
-    assert count == "19", "Expected 19 table effects, got " + count
+    assert count == "23", "Expected 23 table effects, got " + count
     return wait_for(r"Voice loaded ([a-z0-9_]+) (?:62|69)$", 24, regex=True).group(1)
 
 
