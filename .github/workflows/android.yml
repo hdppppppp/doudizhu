@@ -4,6 +4,8 @@ on:
   push:
     branches: [main, experiment/cocos-android]
     paths: ['.github/workflows/android.yml', 'android/check-package.py', 'client/**', 'ci/**', 'backend/src/game/**']
+  pull_request:
+    paths: ['.github/workflows/android.yml', 'android/**', 'client/**', 'ci/**', 'backend/src/game/**']
   workflow_dispatch:
     inputs:
       variant:
