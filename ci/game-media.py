@@ -282,7 +282,7 @@ def check_jokers(deck):
 
 
 def packed_art(media):
-    sizes = {"deck.rgba": 1024 * 512 * 4, "lobby_sky.webp": 800_000, "Terrace.jpg": 1_000_000,
+    sizes = {"deck.rgba": 1024 * 512 * 4, "table.rgba": 1024 * 1024 * 4, "lobby_sky.webp": 800_000, "Terrace.jpg": 1_000_000,
              "Flare.png": 1_000_000, "Burst.png": 2_500_000}
     expected = json.loads((media / "art.json").read_text("utf-8"))["entries"]
     require(set(expected) == set(sizes), "Unexpected texture list")
@@ -296,6 +296,8 @@ def packed_art(media):
             if info.filename == "deck.rgba":
                 require(len(data) == sizes["deck.rgba"], "Unexpected deck dimensions")
                 check_jokers(data)
+            if info.filename == "table.rgba":
+                require(len(data) == sizes['table.rgba'], 'Unexpected table sprite dimensions')
             yield info.filename, data
 
 
@@ -315,14 +317,14 @@ def install(output, media):
     for name, data in packed_art(media):
         if name == "lobby_sky.webp":
             path = native / name
-        elif name == "deck.rgba":
+        elif name.endswith(".rgba"):
             path = target / name
         else:
             uuid = json.loads((ROOT / "client/assets" / (name + ".meta")).read_text("utf-8"))["uuid"]
             path = build / "assets/main/native" / uuid[:2] / (uuid + Path(name).suffix)
             require(path.is_file(), f"Missing Cocos texture for {name}")
         path.write_bytes(data)
-    print(f"Installed and verified {count} game audio entries and five textures")
+    print(f"Installed and verified {count} game audio entries and six textures")
 
 
 def configure(output):
@@ -350,8 +352,8 @@ def check_apk(path, media):
         digests = {sha256(apk.read(p)).hexdigest() for p in apk.namelist()
                    if p.endswith((".webp", ".jpg", ".png", ".rgba"))}
         for name, data in packed_art(media):
-            if name == "deck.rgba":
-                require(apk.read("assets/rongxia/deck.rgba") == data, "Wrong active card atlas")
+            if name.endswith(".rgba"):
+                require(apk.read("assets/rongxia/" + name) == data, "Wrong active atlas: " + name)
             require(sha256(data).hexdigest() in digests, f"Missing prebuilt texture: {name}")
     print("Verified packaged language selection, recordings, button sounds and textures")
 

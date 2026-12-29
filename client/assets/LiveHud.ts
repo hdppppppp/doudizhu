@@ -5,6 +5,7 @@ import type { LiveAction, TableView } from './Live';
 
 const cream = '#F1F7FF', gold = '#FFCE67', mint = '#9DEBD1';
 export type Draw = {
+    image?: (key: string, x: number, y: number, w: number, h: number) => Node | undefined,
     text: (str: string, x: number, y: number, size: number, ink: string) => Label,
     box: (x: number, y: number, w: number, h: number, r: number, fill: string, edge: string) => Node,
     button: (x: number, y: number, width: number, title: string, fill: string, edge: string, color: string,
@@ -19,6 +20,8 @@ export class LiveHud {
     private timer: Label;
     private timerFrame: Node;
     private role: Label;
+    private landlordHat?: Node;
+    private farmerHat?: Node;
     private selfName: Label;
     private back: Label;
     private leave: Label;
@@ -31,6 +34,7 @@ export class LiveHud {
     private recorderButton: Label;
     private recorderOpacity: UIOpacity;
     private recorderHelp: Label;
+    private recorderIcon?: Node;
     private recorderFrame: Node;
     private recorderCells: { rank: Label, count: Label }[];
     private recorderOpen = true;
@@ -44,6 +48,8 @@ export class LiveHud {
     private quick = false;
     private coin = false;
     private wallet: Label;
+    private walletHasIcon = false;
+    private multiplierHasIcon = false;
     private walletDetails: Node;
     private walletInfo: Label[];
     private leaveUntil = 0;
@@ -53,13 +59,15 @@ export class LiveHud {
     constructor(root: Node, draw: Draw, run: (action: Control, value?: number) => void) {
         this.root = root;
         root.active = false;
-        this.recorderButton = draw.button(104, 44, 160, '记牌器', '#19564D', '#9EC1A8', cream, () => {
+        this.recorderIcon = draw.image?.('recorder', 66, 42, 68, 68);
+        this.recorderButton = draw.button(104, 44, 160, '记牌器', this.recorderIcon ? 'none' : '#19564D', '#9EC1A8', cream, () => {
             if (this.table?.game.props?.recorderActive) {
                 this.recorderOpen = !this.recorderOpen;
                 this.showRecorder(this.table);
             } else if (this.table?.game.props?.recorder) run('use-prop');
         });
-        this.recorderButton.fontSize = 23;
+        this.recorderButton.fontSize = this.recorderIcon ? 20 : 23;
+        if (this.recorderIcon) this.recorderButton.node.setPosition(38, 0, 0);
         this.recorderOpacity = this.recorderButton.node.parent!.addComponent(UIOpacity);
         this.recorderHelp = draw.text('', 104, 92, 16, '#C7DCF6');
         this.recorderFrame = draw.box(500, 44, 616, 72, 10, '#E7F1FD', '#FFFFFF');
@@ -80,20 +88,42 @@ export class LiveHud {
         this.leave.fontSize = 23;
         this.room = draw.text('', 640, 148, 21, '#BBD3F0');
         this.summary = draw.text('', 640, 264, 28, gold);
-        this.timerFrame = draw.box(640, actionY, 64, 64, 32, '#FFD36A', '#FFF3B9');
-        this.timer = draw.text('', 640, actionY, 33, '#743805');
+        const clock = draw.image?.('clock', 640, actionY - 3, 88, 88);
+        this.timerFrame = clock ?? draw.box(640, actionY, 64, 64, 32, '#FFD36A', '#FFF3B9');
+        this.timer = draw.text('', 640, actionY + (clock ? 6 : 0), 33, '#743805');
 
-        draw.box(640, 696, 1280, 48, 0, '#163461', '#163461');
-        draw.box(62, 692, 48, 48, 24, '#315C92', '#96BBE7');
-        draw.text('我', 62, 692, 24, cream);
-        draw.box(158, 692, 108, 34, 12, '#FFD375', '#FFF0AA');
-        this.role = draw.text('', 158, 692, 18, '#743805');
-        this.selfName = draw.text('', 304, 692, 21, cream);
-        this.wallet = draw.button(528, 692, 240, '', '#123633', '#84ACD5', gold, () => {
+        draw.box(640, 696, 1280, 48, 0, '#163461', '#163461').addComponent(UIOpacity).opacity = 208;
+        draw.image?.('footer', 640, 694, 1280, 52);
+        const self = draw.image?.('avatarSelf', 62, 690, 50, 50);
+        if (self) draw.image?.('avatarFrame', 62, 690, 52, 52);
+        else {
+            draw.box(62, 692, 48, 48, 24, '#315C92', '#96BBE7');
+            draw.text('我', 62, 692, 24, cream);
+        }
+        this.landlordHat = draw.image?.('landlordHat', 114, 690, 34, 30);
+        this.farmerHat = draw.image?.('farmerHat', 114, 690, 31, 34);
+        this.role = draw.text('', 166, 692, 18, gold);
+        this.selfName = draw.text('', 302, 692, 21, cream);
+        const bean = draw.image?.('bean', 438, 690, 34, 34);
+        this.walletHasIcon = !!bean;
+        this.wallet = draw.button(528, 692, 240, '', bean ? 'none' : '#123633', '#84ACD5', gold, () => {
             if (this.coin) this.walletDetails.active = !this.walletDetails.active;
         });
+        if (bean) {
+            bean.parent = this.wallet.node.parent;
+            bean.setPosition(-90, 0, 0);
+            const backing = draw.image?.('walletBg', 528, 692, 240, 38);
+            if (backing) {
+                backing.parent = this.wallet.node.parent;
+                backing.setPosition(0, 0, 0);
+                backing.setSiblingIndex(0);
+            }
+            this.wallet.node.setPosition(12, 0, 0);
+        }
         this.wallet.fontSize = 22;
-        this.score = draw.text('', 966, 692, 22, gold);
+        const multiplier = draw.image?.('multiplier', 882, 692, 34, 34);
+        this.multiplierHasIcon = !!multiplier;
+        this.score = draw.text('', 974, 692, 22, gold);
         this.walletDetails = new Node('WalletDetails');
         this.walletDetails.layer = root.layer;
         this.walletDetails.parent = root;
@@ -151,7 +181,7 @@ export class LiveHud {
         this.room.string = roomName + '    ' + (economy ? '底注 ' + economy.baseCoins : '底分 ' + (g.highBid || 1));
         this.selfName.string = Array.from(table.seats[table.mySeat]?.username || '玩家').slice(0, 7).join('');
         this.wallet.node.parent!.active = !!economy;
-        this.wallet.string = '金豆 ' + amount(table.wallet?.balance ?? economy?.settlement?.balanceAfter ?? 0);
+        this.wallet.string = (this.walletHasIcon ? '' : '金豆 ') + amount(table.wallet?.balance ?? economy?.settlement?.balanceAfter ?? 0);
         if (!economy) this.walletDetails.active = false;
         this.walletInfo[0].string = '可用金豆  ' + amount(table.wallet?.available ?? 0);
         this.walletInfo[1].string = '本局锁定  ' + amount(economy?.lockedAmount ?? 0);
@@ -159,10 +189,12 @@ export class LiveHud {
         this.back.string = classic || (this.quick && settled) ? '大厅' : '暂离';
         this.leave.node.parent!.active = !(classic || this.quick) || !settled;
         this.next.string = classic || economy ? '再来一局' : this.quick ? '返回大厅选场' : '返回好友房';
-        this.score.string = '倍数  ' + amount(economy?.effectiveMultiplier ?? g.multiplier) +
+        this.score.string = (this.multiplierHasIcon ? '' : '倍数  ') + amount(economy?.effectiveMultiplier ?? g.multiplier) +
             (economy && g.multiplier >= economy.multiplierCap ? ' · 封顶' : '');
         this.timer.node.active = this.timerFrame.active = !settled;
         this.role.string = bidding ? '身份待定' : g.landlord === table.mySeat ? '地主' : '农民';
+        if (this.landlordHat) this.landlordHat.active = !bidding && g.landlord === table.mySeat;
+        if (this.farmerHat) this.farmerHat.active = !bidding && g.landlord !== table.mySeat;
         this.status.string = bidding ? '底牌 · 待揭晓' : '本局底牌';
         this.summary.string = bidding && g.finalRob ? '最后一次抢地主' :
             bidding && g.deal > 1 ? '重新发牌 · 第 ' + g.deal + ' 轮' : '';
@@ -192,9 +224,11 @@ export class LiveHud {
         const available = !!props && g.phase !== 'settled';
         const visible = available && props!.recorderActive && this.recorderOpen;
         this.recorderButton.node.parent!.active = available;
+        if (this.recorderIcon) this.recorderIcon.active = available;
         this.recorderOpacity.opacity = props && (props.recorderActive || props.recorder > 0) ? 255 : 105;
         this.recorderButton.string = props?.recorderActive ? '记牌器 ' + (this.recorderOpen ? '‹' : '›') :
             '记牌器 ×' + (props?.recorder ?? 0);
+        if (this.recorderIcon) this.recorderButton.string = props?.recorderActive ? this.recorderOpen ? '收起' : '展开' : '×' + (props?.recorder ?? 0);
         this.recorderHelp.node.active = available && !props!.recorderActive;
         this.recorderHelp.string = props?.recorder ? '点击启用 · 本局有效' : '本局次数已用完';
         this.recorderFrame.active = visible;

@@ -1,0 +1,22 @@
+{
+  "settlementBg": ["P03904", 1020, 437],
+  "winTitle": ["S06833", 280, 154],
+  "loseTitle": ["S06835", 280, 154],
+  "winGlow": ["S07640", 260, 146],
+  "loseGlow": ["S07647", 220, 146],
+  "clock": ["P00172", 110, 110],
+  "recorder": ["S06759", 64, 64],
+  "bean": ["S06746", 64, 64],
+  "multiplier": ["S06889", 48, 48],
+  "landlordTag": ["S06676", 42, 76],
+  "landlordHat": ["S06232", 55, 46],
+  "farmerHat": ["S07036", 55, 59],
+  "avatarLeft": ["S06960", 120, 120, "avatar"],
+  "avatarRight": ["S06964", 120, 120, "avatar"],
+  "avatarSelf": ["P00035", 120, 120, "avatar"],
+  "avatarFrame": ["P00034", 120, 120],
+  "turnFrame": ["P03396", 120, 120],
+  "footer": ["S06890", 8, 57],
+  "walletBg": ["S06681", 364, 44],
+  "capped": ["S06813", 47, 29]
+}

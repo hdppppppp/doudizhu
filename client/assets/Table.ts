@@ -65,6 +65,7 @@ export class Table extends Component {
     private rightName!: Label;
     private leftRemaining!: Label;
     private rightRemaining!: Label;
+    private seatArt: { turn?: Node, landlord?: Node, farmer?: Node }[] = [];
     private handLayer!: Node;
     private flightLayer!: Node;
     private remainingLayer!: Node;
@@ -124,8 +125,17 @@ export class Table extends Component {
 
         this.board = this.layer(this.stage, 'Board', 0, 0, 1280, 720);
         this.board.active = false;
-        this.art?.draw(this.board, 'left', -544, 130, 108, 108);
-        this.art?.draw(this.board, 'right', 544, 130, 108, 108);
+        [96, 1184].forEach((x, side) => {
+            if (!this.picture(this.board, side ? 'avatarRight' : 'avatarLeft', x, 230, 108, 108)) {
+                this.art?.draw(this.board, side ? 'right' : 'left', x - center, 130, 108, 108);
+            }
+            this.picture(this.board, 'avatarFrame', x, 230, 112, 112);
+            this.seatArt.push({
+                turn: this.picture(this.board, 'turnFrame', x, 230, 118, 118),
+                landlord: this.picture(this.board, 'landlordTag', side ? 1136 : 144, 184, 30, 54),
+                farmer: this.picture(this.board, 'farmerHat', side ? 1136 : 144, 184, 30, 34),
+            });
+        });
         this.kittyPanel = this.box(this.board, kitty.x, kitty.y, kitty.panelWidth, kitty.panelHeight, 10, '#E7F1FD', '#FFFFFF');
         this.practice = this.layer(this.board, 'Practice', 0, 0, 1280, 720);
         this.button(124, 51, 154, '‹ 大厅', '#123633', '#D5B47C', cream, () => this.returnToLobby());
@@ -144,10 +154,17 @@ export class Table extends Component {
         this.opponentCount = this.text(this.board, '', 96, 344, 19, '#C6EAD1');
         this.rightName = this.text(this.board, '白团', 1184, 310, 23, cream);
         this.otherCount = this.text(this.board, '电脑', 1184, 344, 19, '#C6EAD1');
-        this.box(this.board, 176, 252, 48, 64, 9, '#172F60', '#84ACD5');
-        this.box(this.board, 1104, 252, 48, 64, 9, '#172F60', '#84ACD5');
+        [176, 1104].forEach(x => {
+            if (!this.picture(this.board, 'back', x, 252, 48, 64))
+                this.box(this.board, x, 252, 48, 64, 9, '#172F60', '#84ACD5');
+        });
         this.leftRemaining = this.text(this.board, '', 176, 252, 34, cream);
         this.rightRemaining = this.text(this.board, '', 1104, 252, 34, cream);
+        [this.leftRemaining, this.rightRemaining].forEach(label => {
+            label.outlineWidth = 3;
+            label.outlineColor = tint('#173464');
+            label.enableOutline = true;
+        });
 
         const captions = this.layer(this.board, 'Captions', 0, 0, 1280, 720);
         this.captions = captions.addComponent(UIOpacity);
@@ -165,6 +182,7 @@ export class Table extends Component {
         this.action = this.button(863, actionY, 218, '出牌', '#FFCE5B', '#FFF3A7', '#733413', () => this.play());
         const live = this.layer(this.board, 'Online', 0, 0, 1280, 720);
         this.hud = new LiveHud(live, {
+            image: (...args) => this.picture(live, ...args),
             text: (...args) => this.text(live, ...args),
             box: (...args) => this.box(live, ...args),
             button: (...args) => this.button(...args, live),
@@ -188,6 +206,7 @@ export class Table extends Component {
         this.count.node.setSiblingIndex(this.board.children.length - 1);
         const result = this.layer(this.board, 'Settlement', 0, 0, 1280, 720);
         this.settlement = new TableSettlement(result, {
+            image: (...args) => this.picture(result, ...args),
             text: (...args) => this.text(result, ...args),
             box: (...args) => this.box(result, ...args),
             button: (...args) => this.button(...args, result),
@@ -356,6 +375,11 @@ export class Table extends Component {
         return label;
     }
 
+    private picture(parent: Node, key: string, x: number, y: number, w: number, h: number) {
+        if (!this.art?.has(key)) return undefined;
+        return this.art.draw(parent, key, x - center, 360 - y, w, h);
+    }
+
     private box(parent: Node, x: number, y: number, w: number, h: number, radius: number, fill: string, edge: string) {
         const box = this.layer(parent, 'Panel', x - 640, 360 - y, w, h);
         this.paint(box.addComponent(Graphics), w, h, radius, fill, edge);
@@ -389,7 +413,9 @@ export class Table extends Component {
         const cue = title === '‹ 大厅' || title === '暂离' || title.startsWith('返回') || title.startsWith('离开')
             ? 'uiBack' : 'uiClick';
         this.buttons.push({ x, y, width, run, node, cue });
-        if (this.art) {
+        if (fill === 'none') {
+            // Artwork and the label share this button's existing hit target.
+        } else if (this.art) {
             const style = fill === '#FFCE5B' ? 'gold' : fill === '#9DEBD1' ? 'hint' : 'cool';
             this.art.draw(node, style, 0, 0, width + 7, height + 8);
             color = style === 'gold' ? '#6F3004' : style === 'hint' ? '#123E78' : '#FFFFFF';
@@ -775,6 +801,7 @@ export class Table extends Component {
         this.count.node.setPosition(244 - center, 360 - 690, 0);
         this.count.fontSize = 20;
         this.leftRemaining.string = this.rightRemaining.string = '';
+        this.seatArt.forEach(parts => Object.values(parts).forEach(node => { if (node) node.active = false; }));
         this.leftName.string = '阿橘';
         this.rightName.string = '白团';
         this.leftName.color = this.rightName.color = tint(cream);
@@ -1014,9 +1041,14 @@ export class Table extends Component {
         other((mine + 2) % 3, this.leftName, this.opponentCount);
         other((mine + 1) % 3, this.rightName, this.otherCount);
         [this.leftRemaining, this.rightRemaining].forEach((label, side) => {
-            const count = g.counts[(mine + (side === 0 ? 2 : 1)) % 3];
+            const seat = (mine + (side === 0 ? 2 : 1)) % 3;
+            const count = g.counts[seat];
             label.string = String(count);
             label.color = tint(count <= 2 ? gold : cream);
+            const art = this.seatArt[side];
+            if (art.turn) art.turn.active = !this.won && (g.phase === 'double' ? g.doubles?.[seat] === null : g.turn === seat);
+            if (art.landlord) art.landlord.active = g.phase !== 'bid' && g.landlord === seat;
+            if (art.farmer) art.farmer.active = g.phase !== 'bid' && g.landlord !== seat;
         });
         const last = [...g.events].reverse().find(event => event.action !== 'use-prop');
         this.previous.color = tint(g.target?.seat === mine ? gold : cream);

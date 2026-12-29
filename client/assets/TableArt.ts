@@ -2,6 +2,7 @@ import { native, Node, Rect, Size, Sprite, SpriteFrame, Texture2D, UITransform }
 import { handFace, trickFace } from './CardLayout';
 import type { Face, Mark } from './CardLayout';
 import { mix } from './Motion';
+import { skinFrames, skinSize } from './TableSkin';
 
 // A local skin can supply one tightly packed RGBA8 texture. The app never
 // fetches art at runtime. The built-in vector table remains fully usable.
@@ -18,6 +19,7 @@ function position(node: Node, start: Mark, end: Mark, t: number) {
 
 export class TableArt {
     private texture = new Texture2D();
+    private skin?: Texture2D;
     private frames = new Map<string, SpriteFrame>();
 
     static load(): TableArt | undefined {
@@ -28,6 +30,7 @@ export class TableArt {
             if (!bytes || bytes.byteLength !== width * height * 4) throw new Error('Unexpected deck size');
             art = new TableArt();
             art.loadFrames(new Uint8Array(bytes));
+            art.loadSkin();
             return art;
         } catch (error) {
             art?.destroy();
@@ -63,6 +66,27 @@ export class TableArt {
         tile('gold', 704, 368, 316, 104);
         console.log('[Rongxia] deck loaded ' + this.frames.size);
     }
+
+    private loadSkin() {
+        const source = 'rongxia/table.rgba';
+        if (!native.fileUtils.isFileExist(source)) return;
+        const bytes = native.fileUtils.getDataFromFile(source);
+        if (!bytes || bytes.byteLength !== skinSize * skinSize * 4) {
+            console.warn('[Rongxia] table skin unavailable');
+            return;
+        }
+        this.skin = new Texture2D();
+        this.skin.reset({ width: skinSize, height: skinSize, format: Texture2D.PixelFormat.RGBA8888 });
+        this.skin.uploadData(new Uint8Array(bytes));
+        for (const [key, [x, y, w, h]] of Object.entries(skinFrames)) {
+            const frame = new SpriteFrame();
+            frame.reset({ texture: this.skin, rect: new Rect(x, y, w, h), originalSize: new Size(w, h) }, true);
+            this.frames.set(key, frame);
+        }
+        console.log('[Rongxia] table skin loaded ' + Object.keys(skinFrames).length);
+    }
+
+    has(key: string) { return this.frames.has(key); }
 
     draw(parent: Node, key: string, x: number, y: number, w: number, h: number) {
         const node = new Node(key);
@@ -113,5 +137,6 @@ export class TableArt {
         for (const frame of this.frames.values()) frame.destroy();
         this.frames.clear();
         this.texture.destroy();
+        this.skin?.destroy();
     }
 }

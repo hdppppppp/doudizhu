@@ -49,15 +49,19 @@ class DrawNode {
   constructor(parent) { this.parent = parent; }
   addComponent(Type) { const component = new Type(); this.components.push(component); return component; }
   setPosition() {}
+  setSiblingIndex() {}
 }
 
-function screen(Renderer = LiveHud) {
-  const root = new DrawNode(), labels = [], buttons = [], boxes = [], calls = [];
+function screen(Renderer = LiveHud, withArt = false) {
+  const root = new DrawNode(), labels = [], buttons = [], boxes = [], calls = [], images = [];
   function text(string, x, y, size, color, parent = root) {
     const label = { string, x, y, size, color, node: new DrawNode(parent) };
     labels.push(label); return label;
   }
   const draw = { text,
+    image: withArt ? (key, x, y, width, height) => {
+      const node = new DrawNode(root); images.push({ key, x, y, width, height, node }); return node;
+    } : undefined,
     box(x, y, width, height) { const node = new DrawNode(root); boxes.push({ x, y, width, height, node }); return node; },
     button(x, y, width, title, fill, edge, color, run) {
       const label = text(title, x, y, 27, color, new DrawNode(root));
@@ -65,8 +69,50 @@ function screen(Renderer = LiveHud) {
     },
   };
   const hud = new Renderer(root, draw, (...args) => calls.push(args));
-  return { hud, root, labels, boxes, buttons, calls };
+  return { hud, root, labels, boxes, buttons, calls, images };
 }
+
+test('table artwork preserves recorder consumption and follows the current identity and wallet', () => {
+  const { hud, images, labels, buttons, calls } = screen(LiveHud, true);
+  const landlord = images.find(i => i.key === 'landlordHat').node;
+  const farmer = images.find(i => i.key === 'farmerHat').node;
+  hud.show(table({ phase: 'bid', landlord: null }), true);
+  assert.equal(landlord.active, false);
+  assert.equal(farmer.active, false);
+  hud.show({ ...table(), economy: { name: '休闲场', baseCoins: 10, effectiveMultiplier: 8, multiplierCap: 64 },
+    wallet: { balance: 12000, available: 10720 } }, false);
+  assert.equal(landlord.active, true);
+  assert.equal(farmer.active, false);
+  assert.ok(labels.some(l => l.string === '12,000'));
+  assert.ok(labels.some(l => l.string === '8'));
+  buttons.find(b => b.title === '记牌器').run();
+  assert.deepEqual(calls, [['use-prop']]);
+  hud.show(table({ landlord: 1, phase: 'settled' }), false);
+  assert.equal(landlord.active, false);
+  assert.equal(farmer.active, true);
+  assert.equal(images.find(i => i.key === 'recorder').node.active, false);
+  assert.equal(images.find(i => i.key === 'clock').node.active, false);
+});
+
+test('settlement artwork switches victory, defeat and capped role badges without stale images', () => {
+  const { hud, images } = screen(TableSettlement, true);
+  const image = key => images.find(i => i.key === key).node;
+  const won = table({ phase: 'settled', scores: [128, -64, -64], multiplier: 64, winner: 0 });
+  hud.show({ ...won, economy: { name: '休闲场', baseCoins: 10, effectiveMultiplier: 64, multiplierCap: 64,
+    settlement: { delta: 1280, balanceAfter: 13280 } } }, false);
+  assert.equal(image('winTitle').active, true);
+  assert.equal(image('loseTitle').active, false);
+  assert.equal(image('landlordHat').active, true);
+  assert.equal(image('farmerHat').active, false);
+  assert.ok(images.filter(i => i.key === 'capped').every(i => i.node.active));
+  hud.show(table({ phase: 'settled', scores: [-8, 4, 4], landlord: 1 }), true);
+  assert.equal(image('winTitle').active, false);
+  assert.equal(image('winGlow').active, false);
+  assert.equal(image('loseTitle').active, true);
+  assert.equal(image('landlordHat').active, false);
+  assert.equal(image('farmerHat').active, true);
+  assert.ok(images.filter(i => i.key === 'capped').every(i => !i.node.active));
+});
 
 test('recorder commands are allowed off turn, locked while sending and blocked when unavailable or settled', () => {
   const live = new LiveSession();

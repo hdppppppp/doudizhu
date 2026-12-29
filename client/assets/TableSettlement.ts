@@ -9,12 +9,17 @@ const ink = '#27466E', muted = '#52749A';
 export class TableSettlement {
     readonly root: Node;
     private title: Label;
+    private winTitle?: Node;
+    private loseTitle?: Node;
+    private winGlow?: Node;
+    private loseGlow?: Node;
     private subtitle: Label;
     private changeTitle: Label;
     private change: Label;
     private balance: Label;
     private columns: Label[];
     private rows: Label[][];
+    private rowRoles: { landlord?: Node, farmer?: Node, capped?: Node }[];
     private note: Label;
     private next: Label;
     private gameId = '';
@@ -22,9 +27,14 @@ export class TableSettlement {
 
     constructor(root: Node, draw: Draw, run: (action: Control) => void) {
         this.root = root;
-        draw.box(640, 360, 1440, 820, 0, '#10274E', '#10274E').addComponent(UIOpacity).opacity = 224;
+        if (!draw.image?.('settlementBg', 640, 360, 1680, 720))
+            draw.box(640, 360, 1440, 820, 0, '#10274E', '#10274E').addComponent(UIOpacity).opacity = 224;
+        this.winGlow = draw.image?.('winGlow', 640, 94, 420, 222);
+        this.loseGlow = draw.image?.('loseGlow', 640, 94, 360, 222);
+        this.winTitle = draw.image?.('winTitle', 640, 72, 224, 124);
+        this.loseTitle = draw.image?.('loseTitle', 640, 72, 224, 124);
         this.title = draw.text('', 640, 78, 64, '#FFDD80');
-        this.subtitle = draw.text('', 640, 137, 21, '#CDE3FF');
+        this.subtitle = draw.text('', 640, 153, 21, '#FFFFFF');
         draw.box(640, 366, 1056, 384, 20, '#E9F3FF', '#FFFFFF');
         this.changeTitle = draw.text('', 278, 218, 22, muted);
         this.change = draw.text('', 640, 216, 42, '#C0561C');
@@ -32,7 +42,17 @@ export class TableSettlement {
         this.columns = ['玩家 / 身份', '底分', '倍数', '本局得分'].map((text, i) =>
             draw.text(text, [336, 568, 756, 984][i], 280, 21, muted));
         draw.box(640, 344, 1008, 64, 12, '#C5DFFA', '#C5DFFA');
-        this.rows = [344, 416, 488].map(y => [336, 568, 756, 984].map(x => draw.text('', x, y, 25, ink)));
+        this.rowRoles = [];
+        this.rows = [344, 416, 488].map((y, i) => {
+            const avatar = draw.image?.(['avatarSelf', 'avatarLeft', 'avatarRight'][i], 200, y, 48, 48);
+            if (avatar) draw.image?.('avatarFrame', 200, y, 50, 50);
+            this.rowRoles.push({
+                landlord: draw.image?.('landlordHat', 470, y, 32, 27),
+                farmer: draw.image?.('farmerHat', 470, y, 28, 32),
+                capped: draw.image?.('capped', 835, y, 38, 24),
+            });
+            return [336, 568, 756, 984].map(x => draw.text('', x, y, 25, ink));
+        });
         this.note = draw.text('', 640, 535, 17, muted);
         draw.button(112, 44, 168, '返回大厅', '#19564D', '#9EC1A8', '#F1F7FF', () => run('temp'));
         draw.button(472, 622, 264, '查看牌桌', '#19564D', '#9EC1A8', '#F1F7FF', () => {
@@ -54,6 +74,11 @@ export class TableSettlement {
         if (g.phase !== 'settled') return;
         const delta = economy?.settlement?.delta ?? g.scores[table.mySeat];
         const won = delta > 0;
+        if (this.winTitle) this.winTitle.active = won;
+        if (this.loseTitle) this.loseTitle.active = delta < 0;
+        if (this.winGlow) this.winGlow.active = won;
+        if (this.loseGlow) this.loseGlow.active = delta < 0;
+        this.title.node.active = !(won ? this.winTitle : delta < 0 ? this.loseTitle : undefined);
         this.title.string = won ? '胜 利' : delta < 0 ? '本局失利' : '本局结束';
         this.title.color = new Color().fromHEX(won ? '#FFDD80' : '#BDE2FF');
         const spring = g.spring === 'spring' ? ' · 春天' : g.spring === 'reverse' ? ' · 反春' : '';
@@ -70,10 +95,15 @@ export class TableSettlement {
         settlementRows(table).forEach((row, i) => {
             const self = row.seat === table.mySeat;
             const labels = this.rows[i];
+            const art = this.rowRoles[i];
+            if (art.landlord) art.landlord.active = row.landlord;
+            if (art.farmer) art.farmer.active = !row.landlord;
+            const capped = !!economy && g.multiplier >= economy.multiplierCap;
+            if (art.capped) art.capped.active = capped;
             labels[0].string = player(table, row.seat) + ' · ' + (row.landlord ? '地主' : '农民');
-            labels[0].fontSize = 23;
+            labels[0].fontSize = labels[0].string.length > 9 ? 20 : 23;
             labels[1].string = amount(row.base);
-            labels[2].string = amount(row.multiplier) + (economy && g.multiplier >= economy.multiplierCap ? ' 封顶' : '');
+            labels[2].string = amount(row.multiplier) + (capped && !art.capped ? ' 封顶' : '');
             labels[2].fontSize = labels[2].string.length > 9 ? 20 : 25;
             labels[3].string = amount(row.delta, true);
             labels[3].fontSize = labels[3].string.length > 11 ? 20 : 28;
