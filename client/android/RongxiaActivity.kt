@@ -20,6 +20,7 @@ import android.widget.ImageView
 import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
+import com.cocos.lib.EngineAudioFocus
 import io.github.hdppppppp.doudizhu.R
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -51,6 +52,7 @@ class RongxiaActivity : AppActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         current = WeakReference(this)
         super.onCreate(savedInstanceState)
+        EngineAudioFocus.release(this)
         UiSounds.prepare(this)
         BackgroundMusic.prepare(this)
         window.drawGameToEdges()
@@ -100,6 +102,7 @@ class RongxiaActivity : AppActivity() {
 
     override fun onResume() {
         super.onResume()
+        EngineAudioFocus.release(this)
         resumed = true
         openingRoom = false
         if (cover.visibility == View.VISIBLE) {
@@ -117,6 +120,11 @@ class RongxiaActivity : AppActivity() {
         sounds?.pause()
         BackgroundMusic.pause()
         super.onPause()
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) EngineAudioFocus.release(this)
     }
 
     override fun onDestroy() {

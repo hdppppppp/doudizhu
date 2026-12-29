@@ -3,27 +3,45 @@ package com.cocos.game
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
+import android.text.TextUtils
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.View
 import android.view.accessibility.AccessibilityNodeInfo
 import android.widget.Button
+import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import io.github.hdppppppp.doudizhu.R
+import kotlin.math.roundToInt
 
-/** The lobby and table share the music, game preferences and voice language row. */
-internal class GameSettings(context: Context, motion: Boolean,
+/** Fixed dialog chrome; each category owns a scrollable, naturally measured list. */
+internal class GameSettings(private val context: Context, motion: Boolean,
                             change: (String) -> Unit, languages: () -> Unit, dismiss: () -> Unit) {
     val panel = RoomBoard(context, motion)
-    private data class Row(val label: String, val control: Button, val state: ImageView)
+    private data class Tile(val view: FrameLayout, val control: Button, val detail: TextView)
+    private data class Row(val key: String, val label: String, val help: String,
+                           val tile: Tile, val state: ImageView)
     private val rows = mutableListOf<Row>()
-    private val unavailable: TextView
-    private val language: TextView
-    private val languageButton: Button
+    private val groups = linkedMapOf<String, LinearLayout>()
+    private val tabs = linkedMapOf<String, Button>()
+    private val offsets = mutableMapOf<String, Int>()
+    private val scroll = ScrollView(context).apply {
+        isFillViewport = true
+        isVerticalScrollBarEnabled = true
+        isHorizontalScrollBarEnabled = false
+        overScrollMode = View.OVER_SCROLL_IF_CONTENT_SCROLLS
+        isSoundEffectsEnabled = false
+    }
+    private val contents = FrameLayout(context).apply { isClickable = true }
+    private var selected = "sound"
+    private val language: Tile
 
     init {
         panel.apply {
@@ -33,98 +51,133 @@ internal class GameSettings(context: Context, motion: Boolean,
                 UiSounds.play(this, UiCue.BACK)
                 dismiss()
             }
-            art(R.drawable.room_panel, 312, 49, 656, 626).isClickable = true
+            art(R.drawable.room_panel, 252, 49, 776, 626).isClickable = true
             art(R.drawable.room_settings, 496, 78, 288, 88, "游戏设置")
-
-            fun row(y: Int, name: String, detail: String, key: String, graphic: Int,
-                    light: Int, dark: Int) {
-                place(View(context).apply {
-                    background = shape(0xffacd3ef.toInt(), radius = 15f)
-                }, 400, y + 4, 480, 68)
-                place(View(context).apply {
-                    background = shape(Color.WHITE, 0xffbfdef4.toInt(), 15f)
-                }, 400, y, 480, 68)
-                // The gold artwork has an ivory outline. Keep it on a saturated field.
-                place(View(context).apply {
-                    background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM,
-                        intArrayOf(light, dark)).apply { shape = GradientDrawable.OVAL }
-                }, 422, y + 6, 56, 56)
-                art(graphic, 427, y + 11, 46, 46)
-                label(name, 508, y + 3, 200, 31, 27, ink, true).apply {
-                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }
-                label(detail, 508, y + 35, 200, 27, 20, muted).apply {
-                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                    importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                }
-                val state = art(R.drawable.room_switch_on, 719, y + 5, 132, 58)
-                // One target covers the icon, both labels and the switch. Only update()
-                // changes the displayed value, after the game acknowledges the tap.
-                val control = linkButton("", 400, y, 480, 68, 25) {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                    change(key)
-                }.apply {
-                    background = RippleDrawable(ColorStateList.valueOf(0x402580dc),
-                        null, shape(Color.WHITE, radius = 15f))
-                    setAccessibilityDelegate(switchAccessibility)
-                }
-                rows.add(Row(name, control, state))
-            }
-            row(166, "配音", "报牌与余牌提醒", "voice", R.drawable.lobby_voice,
-                0xff4793ed.toInt(), 0xff2052ae.toInt())
-            place(View(context).apply {
-                background = shape(0xffe9f4fc.toInt(), 0xffbfdef4.toInt(), 15f)
-            }, 400, 242, 480, 68)
-            label("配音语言", 428, 245, 188, 31, 26, ink, true).apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            label("切换语言和声线", 428, 277, 188, 27, 20, muted).apply {
-                gravity = Gravity.START or Gravity.CENTER_VERTICAL
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            language = label("", 625, 253, 229, 46, 23, link, true).apply {
-                background = shape(0xffd5eafa.toInt(), radius = 24f)
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            }
-            languageButton = linkButton("", 400, 242, 480, 68, 24, languages).apply {
-                background = RippleDrawable(ColorStateList.valueOf(0x402580dc),
-                    null, shape(Color.WHITE, radius = 15f))
-            }
-            row(318, "音乐", "大厅与牌桌配乐", "music", R.drawable.lobby_sound,
-                0xffe3a747.toInt(), 0xffa5631d.toInt())
-            row(394, "音效", "按钮与牌桌声音", "sound", R.drawable.lobby_sound,
-                0xff20afbd.toInt(), 0xff08658b.toInt())
-            row(470, "动效", "按钮与牌桌动画", "motion", R.drawable.lobby_motion,
-                0xff9678ee.toInt(), 0xff5344ad.toInt())
-            unavailable = label("系统已关闭", 701, 470, 166, 68, 24, muted, true).apply {
-                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-                visibility = View.INVISIBLE
-            }
+            place(scroll, 446, 174, 548, 362)
             action("完成", 458, 553, 364, 86, 34) { dismiss() }.contentDescription = "完成"
         }
+        scroll.addView(contents, ScrollView.LayoutParams(-1, -2))
+        fun group(key: String, label: String): LinearLayout {
+            val column = LinearLayout(context).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(2), dp(2), dp(5), dp(2))
+                isClickable = true
+            }
+            groups[key] = column
+            contents.addView(column, FrameLayout.LayoutParams(-1, -2))
+            tabs[key] = panel.linkButton(label, 286, 186 + tabs.size * 86, 140, 72, 27) { select(key) }.apply {
+                contentDescription = label + "设置"
+            }
+            return column
+        }
+        fun toggle(column: LinearLayout, key: String, title: String, help: String) {
+            val state = ImageView(context).apply {
+                setImageResource(R.drawable.room_switch_on)
+                scaleType = ImageView.ScaleType.FIT_CENTER
+                importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+            }
+            val tile = tile(title, help, state) {
+                panel.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                change(key)
+            }
+            tile.control.accessibilityDelegate = switchAccessibility
+            rows.add(Row(key, title, help, tile, state))
+            column.addView(tile.view, itemLayout())
+        }
+        val sound = group("sound", "声音")
+        toggle(sound, "music", "音乐", "大厅与牌桌配乐")
+        toggle(sound, "sound", "音效", "按钮与牌桌声音")
+        toggle(sound, "voice", "配音", "报牌与余牌提醒")
+        language = tile("配音语言", "", text("›", 26f, panel.link, true), languages)
+        sound.addView(language.view, itemLayout())
+        val experience = group("experience", "体验")
+        toggle(experience, "motion", "动效", "按钮与牌桌动画")
+        select(selected)
+    }
+
+    private fun dp(value: Int) = (value * context.resources.displayMetrics.density).roundToInt()
+
+    private fun text(value: String, size: Float, color: Int, bold: Boolean = false) = TextView(context).apply {
+        text = value
+        textSize = size
+        setTextColor(color)
+        includeFontPadding = false
+        if (bold) setTypeface(Typeface.DEFAULT, Typeface.BOLD)
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+    }
+
+    private fun itemLayout() = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(6) }
+
+    private fun tile(title: String, help: String, trailing: View, action: () -> Unit): Tile {
+        val detail = text(help, 11f, panel.muted).apply {
+            maxLines = 2
+            ellipsize = TextUtils.TruncateAt.END
+        }
+        val view = FrameLayout(context).apply {
+            minimumHeight = dp(48)
+            background = panel.shape(Color.WHITE, 0xffbfdef4.toInt(), 12f)
+        }
+        val labels = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            addView(text(title, 15f, panel.ink, true))
+            addView(detail, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        }
+        view.addView(labels, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER_VERTICAL).apply {
+            leftMargin = dp(12); rightMargin = dp(82); topMargin = dp(7); bottomMargin = dp(7)
+        })
+        view.addView(trailing, FrameLayout.LayoutParams(dp(66), dp(29), Gravity.END or Gravity.CENTER_VERTICAL).apply {
+            rightMargin = dp(10)
+        })
+        val control = Button(context, null, 0).apply {
+            minWidth = 0
+            minHeight = 0
+            setPadding(0, 0, 0, 0)
+            stateListAnimator = null
+            isSoundEffectsEnabled = false
+            background = RippleDrawable(ColorStateList.valueOf(0x302580dc), null,
+                panel.shape(Color.WHITE, radius = 12f))
+            UiMotion.bind(this)
+            setOnClickListener { UiSounds.play(it, UiCue.CLICK); action() }
+        }
+        view.addView(control, FrameLayout.LayoutParams(-1, -1))
+        return Tile(view, control, detail)
+    }
+
+    private fun select(key: String) {
+        offsets[selected] = scroll.scrollY
+        selected = key
+        groups.forEach { (id, column) -> column.visibility = if (id == key) View.VISIBLE else View.GONE }
+        tabs.forEach { (id, tab) ->
+            val active = id == key
+            tab.isSelected = active
+            tab.setTextColor(if (active) Color.WHITE else panel.ink)
+            tab.background = RippleDrawable(ColorStateList.valueOf(0x402580dc),
+                panel.shape(if (active) 0xff2878c7.toInt() else 0xffe3f0fa.toInt(),
+                    if (active) 0xff145ca4.toInt() else 0xffbfdef4.toInt(), 14f), null)
+        }
+        scroll.contentDescription = if (key == "sound") "声音选项" else "体验选项"
+        scroll.post { scroll.scrollTo(0, offsets[key] ?: 0) }
     }
 
     fun updateLanguage(pack: VoicePack, available: Boolean) {
-        language.text = pack.label + " · " + pack.speaker + if (available) "  ›" else ""
-        languageButton.contentDescription = "配音语言，" + pack.label + "，" + pack.speaker
-        languageButton.isEnabled = available
+        language.detail.text = pack.label + " · " + pack.speaker
+        language.control.contentDescription = "配音语言，" + pack.label + "，" + pack.speaker
+        language.control.isEnabled = available
     }
 
     fun update(voice: Boolean, sound: Boolean, motion: Boolean, allowed: Boolean) {
-        val values = listOf(voice, BackgroundMusic.enabled, sound, motion)
-        unavailable.visibility = if (allowed) View.INVISIBLE else View.VISIBLE
-        rows.forEachIndexed { index, row ->
-            val enabled = index != 3 || allowed
-            val value = values[index]
-            val changed = row.control.contentDescription != null && row.control.isActivated != (enabled && value)
-            row.control.isEnabled = enabled
-            row.control.isActivated = enabled && value
-            row.control.contentDescription = if (!enabled) "系统已关闭动效"
-                else row.label + (if (value) "，开" else "，关")
-            row.state.visibility = if (enabled) View.VISIBLE else View.INVISIBLE
-            row.state.setImageResource(if (value) R.drawable.room_switch_on else R.drawable.room_switch_off)
+        val values = mapOf("voice" to voice, "music" to BackgroundMusic.enabled, "sound" to sound, "motion" to motion)
+        rows.forEach { row ->
+            val enabled = row.key != "motion" || allowed
+            val value = values.getValue(row.key)
+            val control = row.tile.control
+            val changed = control.contentDescription != null && control.isActivated != (enabled && value)
+            control.isEnabled = enabled
+            control.isActivated = enabled && value
+            control.contentDescription = if (!enabled) "系统已关闭动效" else row.label + if (value) "，开" else "，关"
+            row.tile.detail.text = if (enabled) row.help else "系统已关闭动画"
+            row.state.setImageResource(if (enabled && value) R.drawable.room_switch_on else R.drawable.room_switch_off)
+            row.state.alpha = if (enabled) 1f else .45f
             row.state.animate().cancel()
             if (changed && motion && allowed) {
                 row.state.scaleX = .965f

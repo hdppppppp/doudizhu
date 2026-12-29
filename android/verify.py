@@ -155,13 +155,24 @@ def lobby_controls():
 def lobby_tap(label):
     # Native controls adapt to cutouts independently from the Cocos board.
     deadline = time.monotonic() + 18
+    scrolls = 0
     while time.monotonic() < deadline:
-        candidates = [n for n in lobby_controls()
+        nodes = lobby_controls()
+        candidates = [n for n in nodes
                       if (n.get("content-desc") or n.get("text")) == label and n.get("clickable") == "true"
                       and n.get("enabled") == "true"]
         if len(candidates) == 1:
             tap_control(candidates[0])
             return
+        areas = [n for n in nodes if n.get("scrollable") == "true" and
+                 n.get("content-desc") in ("声音选项", "体验选项")]
+        if len(areas) == 1 and scrolls < 4:
+            x1, y1, x2, y2 = map(int, re.findall(r"\d+", areas[0].get("bounds")))
+            top, bottom = y1 + (y2-y1)//5, y2 - (y2-y1)//5
+            start, end = (bottom, top) if scrolls < 2 else (top, bottom)
+            foreground()
+            adb("shell", "input", "swipe", (x1+x2)//2, start, (x1+x2)//2, end, 300)
+            scrolls += 1
         time.sleep(.3)
     raise AssertionError("Missing lobby button " + label)
 
@@ -227,6 +238,8 @@ def save_events(label):
 def check_settings():
     """Use the same sheet on the lobby and on a drill. Start with default preferences."""
     def state(value=None):
+        if value is not None:
+            lobby_tap("声音设置")
         nodes = lobby_controls()
         labels = [n.get("content-desc") or "" for n in nodes]
         if value is None:
@@ -234,16 +247,23 @@ def check_settings():
                 label.startswith(("音效，", "配音，", "动效，", "音乐，")) for label in labels), labels
         else:
             assert {"完成", "游戏设置", "配音，" + value, "音效，" + value,
-                    "动效，" + value, "音乐，" + value} <= set(labels), labels
+                    "音乐，" + value} <= set(labels), labels
             assert "设置" not in labels and "玩法说明" not in labels, "Background buttons still accessible"
             switches = [n for n in nodes if n.get("class") == "android.widget.Switch"]
-            assert len(switches) == 4 and all(n.get("checkable") == "true" and
+            assert len(switches) == 3 and all(n.get("checkable") == "true" and
                 n.get("checked") == ("true" if value == "开" else "false") for n in switches)
+            lobby_tap("体验设置")
+            nodes = lobby_controls()
+            switches = [n for n in nodes if n.get("class") == "android.widget.Switch"]
+            assert len(switches) == 1 and switches[0].get("content-desc") == "动效，" + value
+            assert switches[0].get("checked") == ("true" if value == "开" else "false")
+            lobby_tap("声音设置")
     state()
     lobby_tap("设置")
     state("开")
     screen("00-settings")
     for option in ["配音", "音乐", "音效", "动效"]:
+        if option == "动效": lobby_tap("体验设置")
         lobby_tap(option + "，开")
     state("关")
     screen("00-settings-off")
@@ -261,6 +281,7 @@ def check_settings():
     state("关")
     screen("00-table-settings")
     for option in ["配音", "音乐", "音效", "动效"]:
+        if option == "动效": lobby_tap("体验设置")
         lobby_tap(option + "，关")
     state("开")
     foreground()
