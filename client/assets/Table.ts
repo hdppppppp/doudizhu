@@ -7,7 +7,7 @@ import { kitty, kittyFace, kittyX, remainingPositions, remainingTray, trickFace,
 import { smartSwipe } from './SmartSwipe';
 import { finishingHand, freeHand, names, practiceHint, practicePlay } from './Practice';
 import type { Combo } from './Practice';
-import { animation, callout, CountAlert, CuePlayer, dealSounds, playSounds } from './Effects';
+import { animation, callout, CountAlert, CuePlayer, dealSounds, playSounds, RoundSounds } from './Effects';
 import type { Animation, Sound } from './Effects';
 import { PlayFlare } from './Flare';
 import { TableArt } from './TableArt';
@@ -78,6 +78,8 @@ export class Table extends Component {
     private motionCheck = 0;
     private busy = false;
     private fx = new CuePlayer(name => this.sound(name));
+    private roundFx = new CuePlayer(name => this.sound(name));
+    private roundSounds = new RoundSounds();
     private previous!: Label;
     private opponentCount!: Label;
     private message!: Label;
@@ -188,12 +190,13 @@ export class Table extends Component {
     update(dt: number) {
         if (this.paused) return;
         this.fx.tick(dt);
+        this.roundFx.tick(dt);
         this.clock.tick(dt);
         if (isAndroid()) this.syncRoom(dt);
         if (this.classic) {
             const table = this.classic.tick(Math.min(dt, .25));
             if (table) this.present(table, this.classic.now);
-            this.hud.tick(this.live.seconds(this.classic.now));
+            this.tickHud(this.live.seconds(this.classic.now));
         }
         if (this.replayIn > 0) {
             this.replayIn -= dt;
@@ -208,6 +211,7 @@ export class Table extends Component {
         this.flare?.destroy();
         this.art?.destroy();
         this.fx.clear();
+        this.roundFx.clear();
         game.off(Game.EVENT_SHOW, this.resumeTable, this);
         game.off(Game.EVENT_HIDE, this.pauseTable, this);
         this.node.off(Node.EventType.SIZE_CHANGED, this.resize, this);
@@ -249,7 +253,7 @@ export class Table extends Component {
     private toggleSound() {
         this.muted = !this.muted;
         sys.localStorage.setItem(silentKey, this.muted ? '1' : '0');
-        if (this.muted) this.fx.mute(false);
+        if (this.muted) { this.fx.mute(false); this.roundFx.mute(false); }
         else if (this.board.active) this.sound('pick');
         this.publishSettings();
         console.log('[Rongxia] sound ' + !this.muted);
@@ -258,6 +262,8 @@ export class Table extends Component {
     private pauseTable() {
         this.paused = true;
         this.fx.clear();
+        this.roundFx.clear();
+        this.roundSounds.pause();
         this.hud.cancelLeave();
         this.replayIn = 0;
         this.cancelInput();
@@ -736,6 +742,8 @@ export class Table extends Component {
     }
 
     private startPractice(mode: string) {
+        this.roundFx.clear();
+        this.roundSounds.clear();
         this.remainingLayer.active = false;
         this.remainingKey = '';
         this.flightLayer.active = this.previous.node.active = true;
@@ -789,7 +797,7 @@ export class Table extends Component {
             return this.live.table ? this.choose('temp') : this.returnToLobby();
         }
         if (!this.live.table || this.classic) return;
-        this.hud.tick(this.live.seconds(now));
+        this.tickHud(this.live.seconds(now));
         if (this.live.shouldRefresh(now)) {
             this.live.refreshing = true;
             this.sendLive('refresh', '');
@@ -826,10 +834,18 @@ export class Table extends Component {
         }
         if (change.deal === undefined) return;
         const g = table.game;
+        const sounds = this.roundSounds.accept(table, change.recovered, this.clock.reduced);
+        if (change.deal) this.roundFx.clear();
         this.musicScene(tableMusic(table));
         const first = change.deal || (change.previous?.phase === 'bid' && g.phase !== 'bid');
         this.renderGame(table, first, change.event ?? null);
-        this.hud.tick(this.live.seconds(now));
+        if (sounds.length) this.roundFx.play(sounds, this.voiceOn, !this.muted);
+        if (sounds.some(cue => cue.name === 'score')) {
+            this.clock.play(this.message, .54, t => {
+                this.message.string = liveTip(table, Math.round(g.scores[table.mySeat] * out(t)));
+            }, .12);
+        }
+        this.tickHud(this.live.seconds(now));
         console.log('[Rongxia] ' + (this.classic ? 'classic ' : 'live ') + g.phase + ' v' + g.version +
             (myTurn(table) ? ' mine' : ' wait') + ' hint ' + g.hint.length +
             ' hand ' + g.hand.length + ' x' + g.multiplier + (g.finalRob ? ' finalRob' : '') +
@@ -847,6 +863,8 @@ export class Table extends Component {
         this.backPending = false;
         this.replayIn = 0;
         this.fx.clear();
+        this.roundFx.clear();
+        this.roundSounds.clear();
         this.clock.clear();
         this.flare.clear();
         this.hud.cancelLeave();
@@ -888,6 +906,11 @@ export class Table extends Component {
         const payload = this.live.command(action, data);
         if (!payload) return;
         this.sendLive(action, payload);
+    }
+
+    private tickHud(seconds: number) {
+        this.hud.tick(seconds);
+        if (this.live.table && this.roundSounds.countdown(this.live.table, seconds)) this.sound('alert');
     }
 
     private renderGame(table: TableView, first: boolean, event: LiveEvent | null) {
@@ -945,7 +968,6 @@ export class Table extends Component {
             this.deck = g.hand;
             this.dealHand();
             if (!first || g.events.length > 3) this.clock.finish();
-            else this.sound('deal');
             if (g.target) this.tablePlay(g.target, table, null);
         } else {
             if (event.action === 'play' || !g.target) this.removeTrick();

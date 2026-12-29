@@ -72,13 +72,13 @@ export function player(table: TableView, seat: number) {
     return name.length > 7 ? name.slice(0, 6).join('') + '…' : name.join('');
 }
 
-export function liveTip(table: TableView) {
+export function liveTip(table: TableView, displayedScore?: number) {
     const g = table.game;
     if (g.phase === 'settled') {
-        const score = g.scores[table.mySeat];
+        const score = displayedScore ?? g.scores[table.mySeat];
         const spring = g.spring === 'spring' ? '  ·  春天' : g.spring === 'reverse' ? '  ·  反春' : '';
         return (g.winner === g.landlord ? '地主胜' : '农民胜') + spring + '  ·  本局 ' +
-            (score > 0 ? '+' : '') + score + ' 分';
+            (g.scores[table.mySeat] > 0 ? '+' : '') + score + ' 分';
     }
     if (g.phase === 'double') {
         return myTurn(table) ? '请选择倍数，超时默认不加倍' : '等待其他玩家选择倍数';

@@ -1,4 +1,5 @@
 import type { Combo } from './Practice';
+import type { TableView } from './Live';
 
 export const landing = {
     single: 'single', pair: 'pair', triple: 'triple', tripleSingle: 'attached', triplePair: 'attached',
@@ -7,7 +8,8 @@ export const landing = {
 } as const;
 export type Voice = `vo_${string}`;
 export type Sound = typeof landing[Combo] | 'pick' | 'drop' | 'throw' | 'pass' | 'invalid'
-    | 'deal' | 'endgameDeal' | 'fuse' | 'rocket' | 'uiClick' | 'uiBack' | Voice | 'stop' | 'stopVoice' | 'stopEffects';
+    | 'deal' | 'endgameDeal' | 'landlord' | 'alert' | 'score' | 'flip'
+    | 'fuse' | 'rocket' | 'uiClick' | 'uiBack' | Voice | 'stop' | 'stopVoice' | 'stopEffects';
 export type Animation = 'straight' | 'pair' | 'bomb' | 'rocket' | 'basic';
 
 export function animation(type: Combo): Animation {
@@ -16,6 +18,52 @@ export function animation(type: Combo): Animation {
 }
 
 export type SoundCue = { at: number, name: Sound };
+
+/** Round transitions are separate from per-play speech, so neither cancels the other. */
+export class RoundSounds {
+    private previous?: Pick<TableView['game'], 'gameId' | 'deal' | 'version' | 'phase' | 'landlord'>;
+    private timerKey = '';
+    private timerLast?: number;
+    private timerWarned = false;
+
+    accept({ game: g, mySeat }: TableView, recovered = false, reduced = false): SoundCue[] {
+        const p = this.previous;
+        const deal = !p || p.gameId !== g.gameId || p.deal !== g.deal;
+        if (p && p.gameId === g.gameId && g.version <= p.version) { if (recovered) this.pause(); return []; }
+        this.previous = { gameId: g.gameId, deal: g.deal, version: g.version, phase: g.phase, landlord: g.landlord };
+        if (recovered) this.pause();
+        if (deal) return g.phase === 'bid' ? [{ at: 0, name: 'deal' }] : [];
+        if (recovered) return [];
+        if (p.phase === 'bid' && g.phase !== 'bid' && g.landlord !== null) {
+            return [{ at: 0, name: 'flip' }, { at: .42, name: 'landlord' }];
+        }
+        if (p.phase !== 'settled' && g.phase === 'settled' && g.scores[mySeat] > 0) {
+            return (reduced ? [0] : [.12, .30, .48]).map(at => ({ at, name: 'score' as const }));
+        }
+        return [];
+    }
+
+    countdown({ game: g, mySeat }: TableView, seconds: number) {
+        const mine = g.phase === 'double' ? g.doubles?.[mySeat] === null : g.turn === mySeat;
+        if (!mine || g.phase === 'settled') { this.timerLast = undefined; return false; }
+        const key = [g.gameId, g.deal, g.phase, g.turn, g.deadline].join(':');
+        if (key !== this.timerKey) {
+            this.timerKey = key;
+            this.timerLast = undefined;
+            this.timerWarned = false;
+        }
+        const before = this.timerLast;
+        this.timerLast = seconds;
+        if (!this.timerWarned && before !== undefined && before > 5 && seconds > 0 && seconds <= 5) {
+            this.timerWarned = true;
+            return true;
+        }
+        return false;
+    }
+
+    pause() { this.timerLast = undefined; }
+    clear() { this.previous = undefined; this.timerKey = ''; this.timerWarned = false; this.pause(); }
+}
 
 // Maintain one instance per seat per deal. Only a committed decrease can alert.
 // A replay, duplicate snapshot or jump from 3 to 0 never creates phantom calls.
@@ -63,6 +111,7 @@ export function alertTime(combo: Combo, hit: number) {
 export function playSounds(combo: Combo, card: string, hit: number, alert: 'one' | 'two' | null,
                            reduced: boolean, opponentsPass = false, speechSeconds = 0): SoundCue[] {
     const list: SoundCue[] = [{ at: 0, name: callout(combo, card) }];
+    if (alert) list.push({ at: 0, name: 'alert' });
     const heavy = combo === 'bomb' || combo === 'rocket';
     if (!reduced) {
         list.push({ at: 0, name: 'throw' });

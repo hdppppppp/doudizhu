@@ -13946,8 +13946,8 @@
       "sha256": "cfb45c68caacf621f073f4908b84c08599fd02d76aaf48671710c95f9a2ebeae"
     },
     "deal": {
-      "row": "S058",
-      "sha256": "f2ff43171132a690ac65ea0e6e7c5668015d6da573763b7c3490225767a06b18"
+      "row": "S001",
+      "sha256": "d847f38ac04ef0098189725ba57e94a1823b812a49431d1b050a422401c24088"
     },
     "endgameDeal": {
       "row": "S082",
@@ -13996,6 +13996,22 @@
     "invalid": {
       "row": "S127",
       "sha256": "3b9f4add5bdb7b4ebe1579bbe68a382510854c943a109577caf80e5b4af9b508"
+    },
+    "landlord": {
+      "row": "S003",
+      "sha256": "bc0b303937c2b885cf84f6baaee7bbfb984719f32cf92640fea2168f9107eb73"
+    },
+    "alert": {
+      "row": "S011",
+      "sha256": "c37a915cb0a0979ceb1a3e94306e229d671ab71d72aa547dc8464376a8af16c4"
+    },
+    "score": {
+      "row": "S015",
+      "sha256": "5bbe2562fd7d0092150b9a9e1853e270d8e42ceca2e6cd8abd6baed716e6c448"
+    },
+    "flip": {
+      "row": "S023",
+      "sha256": "bc6e8fc9b71ce0d22d8e461e6835414d92e93f92a450031950595a40ef23a91b"
     }
   }
 }
