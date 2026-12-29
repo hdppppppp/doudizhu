@@ -145,6 +145,50 @@ test('two service instances push HTTP/WS room changes and isolate all three priv
   assert.equal(invalid.error, 'NOT_SEATED');
 });
 
+test('props work across service instances, survive reconnect and consume once under simultaneous choices', async () => {
+  const peers = await Promise.all(players.slice(0, 3).map((p, i) => connect(i % 2, p)));
+  let room = await peers[0].room('create');
+  for (const peer of peers.slice(1)) room = await peer.room('join', room);
+  for (const peer of peers.slice(1)) room = await peer.room('ready', room);
+  room = await peers[0].room('start', room);
+  assert.ok(room.game && 'gameId' in room.game);
+  const use = { gameId: room.game.gameId, version: room.game.version, prop: 'recorder' };
+  room = await peers[1].room('use-prop', room, use);
+  assert.equal((await peers[1].request('use-prop', room, use)).error, 'STALE_GAME');
+  const views = await Promise.all(peers.map(peer => peer.pushed(room.revision)));
+  for (const [seat, own] of views.entries()) {
+    assert.ok(own.game && 'hand' in own.game);
+    assert.equal('hands' in own.game, false);
+    assert.equal('recorder' in own.game, seat === 1);
+    assert.equal(own.game.props!.recorder, seat === 1 ? 0 : 1);
+    assert.equal(own.game.props!.recorderActive, seat === 1);
+  }
+  const reconnected = new Peer(0, players[1]);
+  const restored = (await reconnected.next(frame => frame.type === 'ready')).room;
+  assert.ok(restored?.game && 'hand' in restored.game);
+  assert.deepEqual(restored.game.props, { recorder: 0, superDouble: 1, recorderActive: true });
+  assert.equal(restored.game.recorder!.reduce((sum, n) => sum + n), 37);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(room.game && 'gameId' in room.game);
+    const game = room.game;
+    room = await peers[game.turn].room('bid', room,
+      { gameId: game.gameId, version: game.version, bid: game.highBid ? 0 : 1 });
+  }
+  assert.ok(room.game && 'gameId' in room.game && room.game.phase === 'double');
+  const decision = { gameId: room.game.gameId, version: room.game.version };
+  await Promise.all(peers.map((peer, seat) => peer.room('double', room, { ...decision, factor: seat === 1 ? 4 : 1 })));
+  const current = await peers[1].room('refresh');
+  assert.ok(current.game && 'gameId' in current.game);
+  assert.equal(current.game.phase, 'play');
+  assert.equal(current.game.multiplier, 4);
+  assert.deepEqual(current.game.props, { recorder: 0, superDouble: 0, recorderActive: true });
+  assert.equal((await peers[1].request('double', current, { ...decision, factor: 4 })).error, 'STALE_GAME');
+  const same = await peers[1].room('refresh');
+  assert.ok(same.game && 'gameId' in same.game);
+  assert.equal(same.game.props!.superDouble, 0);
+  assert.equal(same.game.multiplier, 4);
+});
+
 test('server deadline advances a table and pushes the move while clients send nothing', async () => {
   const peer = await connect(0, players[0]);
   const room = await peer.room('quick');

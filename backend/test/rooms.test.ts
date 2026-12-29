@@ -151,6 +151,28 @@ test('online solo requires login, creates two private bots atomically and resume
   assert.equal((await read(friend)).mySeat, 1);
 });
 
+test('HTTP prop usage persists through a service restart and the next game resets trial allowances', async () => {
+  let room = await quick(owner);
+  const use = { gameId: game(room).gameId, version: game(room).version, prop: 'recorder' };
+  room = await act(owner, room, 'use-prop', use);
+  assert.deepEqual(game(room).props, { recorder: 0, superDouble: 1, recorderActive: true });
+  await reject(act(owner, room, 'use-prop', use), 409, 'STALE_GAME');
+  const active = game(room);
+  await reject(act(owner, room, 'use-prop', { ...use, version: active.version }), 409, 'PROP_ALREADY_USED');
+  await app.close();
+  await start();
+  const restored = game(await read(owner));
+  assert.deepEqual(restored.props, active.props);
+  assert.deepEqual(restored.recorder, active.recorder);
+  await app.get(DatabaseService).query(
+    "UPDATE rooms SET game = jsonb_set(game, '{deadline}', '1'::jsonb) WHERE id = $1", [room.roomId]);
+  const result = game(await read(owner));
+  assert.equal(result.phase, 'settled');
+  const next = game(await act(owner, room, 'next', { gameId: result.gameId, version: result.version }));
+  assert.deepEqual(next.props, { recorder: 1, superDouble: 1, recorderActive: false });
+  assert.equal('recorder' in next, false);
+});
+
 test('room permissions, idempotent joins, lineup changes, owner transfer and stale previews', async () => {
   await reject(create(), 401, 'LOGIN_REQUIRED');
   const room = await create(owner);

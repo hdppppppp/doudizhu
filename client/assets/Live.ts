@@ -1,11 +1,12 @@
 import type { Combo } from './Practice';
 
-export type LiveAction = 'bid' | 'double' | 'play' | 'pass' | 'next' | 'leave';
+export type LiveAction = 'bid' | 'double' | 'play' | 'pass' | 'use-prop' | 'next' | 'leave';
 type Action = LiveAction | 'refresh' | 'enter' | 'snapshot' | 'connection';
 export type Play = { seat: number, cards: string[], type: Combo };
 export type LiveEvent = {
-    version: number, deal: number, seat: number, action: 'bid' | 'double' | 'play' | 'pass',
+    version: number, deal: number, seat: number, action: 'bid' | 'double' | 'play' | 'pass' | 'use-prop',
     remaining: number, auto: boolean, at: number, bid?: number, rob?: boolean, factor?: number, type?: Combo, cards?: string[],
+    prop?: 'recorder' | 'superDouble',
 };
 export type OnlineGame = {
     gameId: string, rulesVersion?: number, version: number, turn: number, phase: 'bid' | 'double' | 'play' | 'settled',
@@ -16,6 +17,8 @@ export type OnlineGame = {
     remainingHands?: string[][],
     serverTime: number, deadline: number, multiplier: number, winner: number | null,
     spring: 'spring' | 'reverse' | null, scores: number[], events: LiveEvent[],
+    props?: { recorder: number, superDouble: number, recorderActive: boolean },
+    recorder?: number[],
 };
 export type TableView = {
     code: string, quick?: boolean, mySeat: number, seats: { computer: boolean, username: string | null }[],
@@ -101,6 +104,9 @@ export function liveError(code: string) {
         CANNOT_BEAT: '请出同牌型更大的牌，或用炸弹', CANNOT_PASS: '轮到你领出，不能不出',
         CARDS_NOT_OWNED: '手牌有变化，正在同步', INVALID_CARDS: '请重新选牌',
         TURN_EXPIRED: '本轮超时，正在同步', GAME_OVER: '这局已结束，正在同步',
+        INVALID_PROP: '请选择当前可用的道具', PROP_EMPTY: '本局该道具的次数已用完',
+        PROP_ALREADY_USED: '记牌器已启用，本局无需再次使用',
+        PROP_UNAVAILABLE: '这局暂不支持道具，请在新对局中使用',
         NETWORK_ERROR: '连接中断，正在自动重连…',
         INTERNAL_ERROR: '服务暂时不可用，正在自动重连…',
         DATABASE_UNAVAILABLE: '服务暂时不可用，正在自动重连…',
@@ -153,7 +159,8 @@ export class LiveSession {
             // A rejected turn invalidates both its selected cards and the
             // target used for swipe assistance. Request a snapshot immediately.
             this.offline = this.offline || retryLater ||
-                ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER', 'ALREADY_DOUBLED'].includes(reply.error);
+                ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER', 'ALREADY_DOUBLED',
+                    'PROP_EMPTY', 'PROP_ALREADY_USED'].includes(reply.error);
             this.nextRefresh = now + (retryLater ? this.retryDelay : 0);
             if (retryLater) this.retryDelay = Math.min(8000, this.retryDelay * 2);
         }
@@ -198,14 +205,18 @@ export class LiveSession {
             (this.table.game.phase !== 'settled' || this.offline);
     }
 
-    command(action: LiveAction, data: { bid?: number, factor?: number, cards?: string[] } = {}) {
+    command(action: LiveAction, data: { bid?: number, factor?: number, cards?: string[], prop?: 'recorder' } = {}) {
         if (!this.table || !this.canInteract()) return null;
         const g = this.table.game;
         if (action === 'next' && g.phase !== 'settled') return null;
-        if (action !== 'next' && action !== 'leave') {
+        if (action === 'use-prop') {
+            if (g.phase === 'settled' || data.prop !== 'recorder' || !g.props ||
+                g.props.recorderActive || g.props.recorder < 1) return null;
+        } else if (action !== 'next' && action !== 'leave') {
             if (!myTurn(this.table) || (action === 'bid') !== (g.phase === 'bid') ||
                 (action === 'double') !== (g.phase === 'double')) return null;
             if (action === 'double' && !factors.includes(data.factor!)) return null;
+            if (action === 'double' && data.factor === 4 && g.props && g.props.superDouble < 1) return null;
             if (action === 'bid' && data.bid !== 0 && (usesCallAndRob(g) ? data.bid !== 1 :
                 !Number.isInteger(data.bid) || !(data.bid! > g.highBid && data.bid! <= 3))) return null;
             if (action === 'pass' && !g.target) return null;
