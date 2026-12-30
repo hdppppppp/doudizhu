@@ -81,8 +81,8 @@ internal class LobbyView(
         balance = button("金豆余额", 275, 0, 186, 106) { onMode(RoomActivity.WALLET) }
         place(balance, View(context).apply {
             background = round(0xc7133967.toInt()).apply { setStroke(2, 0x778dc1eb) }
-        }, 19, 25, 166, 56)
-        art(balance, R.drawable.shop_bean, 5, 27, 52, 52)
+        }, 5, 25, 180, 56)
+        art(balance, R.drawable.shop_bean, 14, 34, 38, 38)
         beans = label(balance, "", 57, 24, 116, 58, 26, fitWidth = true)
         beans.setTextColor(0xffffedaf.toInt())
         syncStatus = label(balance, "未同步", 57, 81, 116, 24, 18)
