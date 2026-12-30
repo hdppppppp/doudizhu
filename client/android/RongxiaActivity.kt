@@ -165,7 +165,10 @@ class RongxiaActivity : AppActivity() {
         val entering = cover.visibility != View.VISIBLE || cover.alpha < 1f
         switching = entering
         sounds?.play("stop")
-        closeOverlay(immediate = true)
+        // Playback borrows the table surface, keeping the original history page
+        // and its cursor attached until the user explicitly dismisses it.
+        val restoreHistory = (overlay as? HistoryView)?.finishPlayback() == true
+        if (!restoreHistory) closeOverlay(immediate = true)
         tableSettings.visibility = View.GONE
         val view = lobby ?: LobbyView(this, ::chooseMode, ::showRules, ::showSettings, ::showHistory).also {
             lobby = it
@@ -198,7 +201,10 @@ class RongxiaActivity : AppActivity() {
 
     private fun showHistory() {
         if (!canOpen() || cover.visibility != View.VISIBLE) return
-        showOverlay(HistoryView(this, settings?.motionOn ?: animationsEnabled(), ::closeOverlay) {
+        showOverlay(HistoryView(this, settings?.motionOn ?: animationsEnabled(), ::closeOverlay, { command ->
+            if (command.startsWith("replay:")) switching = true
+            pendingLobby.add(command)
+        }) {
             closeOverlay(immediate = true)
             launchRoom(true, RoomActivity.ACCOUNT)
         }, "对局战绩")
@@ -332,6 +338,7 @@ class RongxiaActivity : AppActivity() {
             return closeVoicePicker()
         }
         if (overlay != null) {
+            if (closingOverlay) return
             UiSounds.play(window.decorView, UiCue.BACK)
             if ((overlay as? HistoryView)?.back() == true) return
             return closeOverlay()
@@ -400,6 +407,17 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun pollBack(): Boolean = current.get()?.pendingBack?.getAndSet(false) == true
 
         @JvmStatic fun showLobby() = withActivity { it.displayLobby() }
+
+        // The first notification comes after Cocos has drawn the opening deal.
+        @JvmStatic fun replayState(step: Int, last: Int, playing: Boolean, speed: Int) = withActivity { owner ->
+            val history = owner.overlay as? HistoryView ?: return@withActivity
+            if (!history.showPlayback(step, last, playing, speed)) return@withActivity
+            if (owner.cover.visibility == View.VISIBLE) {
+                owner.cover.visibility = View.GONE
+                owner.switching = false
+                BackgroundMusic.scene(true)
+            }
+        }
 
         @JvmStatic fun tableLoading(message: String) = withActivity {
             if (message.isEmpty() || !it.resumed || it.cover.visibility == View.VISIBLE && !it.switching) it.loading.hide()

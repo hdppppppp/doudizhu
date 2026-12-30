@@ -13,6 +13,7 @@ import { PlayFlare } from './Flare';
 import { TableArt } from './TableArt';
 import type { Marks } from './TableArt';
 import { Classic } from './Classic';
+import { Replay } from './Replay';
 import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, myTurn, playedKitty, player, revealedHands, settlementHands, tableMusic } from './Live';
 import type { Play, Reply, TableView, LiveEvent } from './Live';
 import { LiveHud } from './LiveHud';
@@ -58,6 +59,7 @@ export class Table extends Component {
     private live = new LiveSession(true);
     private classic?: Classic;
     private pendingClassic?: Classic;
+    private playback?: Replay;
     private savedOffline = '';
     private paused = false;
     private backPending = false;
@@ -236,6 +238,20 @@ export class Table extends Component {
 
     update(dt: number) {
         if (this.paused) return;
+        if (this.playback) {
+            if (isAndroid()) this.syncRoom(dt);
+            const replay = this.playback;
+            if (!replay?.playing) return;
+            const elapsed = Math.min(dt, .25) * replay.speed;
+            this.fx.tick(elapsed);
+            this.roundFx.tick(elapsed);
+            this.clock.tick(elapsed);
+            if (replay.tick(elapsed)) {
+                if (replay.playing) this.drawReplay(true);
+                this.replayStatus();
+            }
+            return;
+        }
         this.fx.tick(dt);
         this.roundFx.tick(dt);
         this.clock.tick(dt);
@@ -308,6 +324,12 @@ export class Table extends Component {
 
     private pauseTable() {
         this.paused = true;
+        if (this.playback) {
+            this.playback.playing = false;
+            this.sound('stop');
+            this.replayStatus();
+            return;
+        }
         this.fx.clear();
         this.roundFx.clear();
         this.roundSounds.pause();
@@ -322,7 +344,7 @@ export class Table extends Component {
         this.paused = false;
         this.syncMotion();
         this.pollIn = 0;
-        if (this.classic || !this.live.resume()) return;
+        if (this.playback || this.classic || !this.live.resume()) return;
         this.tableLoading('恢复牌局');
     }
 
@@ -632,7 +654,7 @@ export class Table extends Component {
             return card;
         });
         const hand = this.hand, p = pose();
-        const table = this.live.table;
+        const table = this.playback?.current.table ?? this.live.table;
         const sides = mode === 'deal' && table?.game.phase === 'bid';
         const pickupSide = mode === 'pickup' && table && table.game.landlord !== null && table.game.landlord !== table.mySeat
             ? table.game.landlord === (table.mySeat + 2) % 3 ? 0 : 1 : -1;
@@ -673,7 +695,7 @@ export class Table extends Component {
                         node.angle = 0;
                     } else {
                         const index = additions.indexOf(card);
-                        const kittyIndex = this.live.table?.game.kitty.indexOf(node.name) ?? index;
+                        const kittyIndex = table?.game.kitty.indexOf(node.name) ?? index;
                         pickupCard(p, index, kittyX(Math.max(0, kittyIndex)), targetX, kitty.y, elapsed);
                         node.setPosition(p.x - center, 360 - p.y, 0);
                         node.setScale(p.scale, p.scale, 1);
@@ -899,6 +921,7 @@ export class Table extends Component {
     }
 
     private hideLobby() {
+        if (this.playback) return this.replayStatus();
         if (this.board.active) native.reflection.callStaticMethod(activity, 'hideLobby', '()V');
     }
 
@@ -950,7 +973,68 @@ export class Table extends Component {
         if (!this.board.active) this.revealTable();
     }
 
+    private startReplay(payload: string) {
+        try {
+            this.playback = new Replay(JSON.parse(payload));
+            this.cancelInput();
+            this.roundSounds.clear();
+            this.settlement.root.active = this.remainingLayer.active = false;
+            this.previous.node.active = this.flightLayer.active = true;
+            this.drawReplay(true);
+            this.revealTable();
+        } catch {
+            // Invalid/unsupported archives return to the same history detail.
+            this.returnToLobby();
+        }
+    }
+
+    private replayStatus() {
+        const replay = this.playback!;
+        if (isAndroid()) native.reflection.callStaticMethod(activity, 'replayState', '(IIZI)V',
+            replay.index, replay.last, replay.playing, replay.speed);
+    }
+
+    private controlReplay(command: string) {
+        const replay = this.playback!;
+        if (command === 'exit') return this.returnToLobby();
+        if (command === 'pause') {
+            replay.playing = false;
+            this.sound('stop');
+        } else if (command === 'play') {
+            if (replay.index === replay.last) {
+                replay.seek(0);
+                this.roundSounds.clear();
+                this.drawReplay(true);
+            }
+            replay.playing = true;
+        } else if (command === 'speed') {
+            replay.speed = replay.speed === 4 ? 1 : replay.speed * 2;
+        } else {
+            const index = command === 'prev' ? replay.index - 1 : command === 'next' ? replay.index + 1 : Number(command);
+            if (!Number.isInteger(index)) return;
+            replay.seek(index);
+            this.fx.clear();
+            this.roundFx.clear();
+            this.roundSounds.clear();
+            this.drawReplay(false);
+        }
+        this.replayStatus();
+    }
+
+    private drawReplay(animate: boolean) {
+        const replay = this.playback!;
+        const { table, event, redealt } = replay.current;
+        const pickup = event?.action === 'bid' && table.game.landlord !== null;
+        const motion = !animate ? 'restore' : redealt ? 'deal' : pickup ? 'pickup' : 'restore';
+        const sounds = this.roundSounds.accept(table, !animate, this.clock.reduced);
+        if (animate && sounds.length) this.roundFx.play(sounds, this.voiceOn, !this.muted);
+        this.musicScene(tableMusic(table));
+        this.renderGame(table, !animate || redealt || pickup,
+            animate && event && event.action !== 'takeover' && !redealt ? event : null, motion);
+    }
+
     private sendLive(action: string, payload: string) {
+        if (this.playback) return;
         const labels: Record<string, string> = { next: '准备下一局', leave: '离开牌局', bid: '确认叫抢',
             double: '确认倍数', play: '出牌', pass: '不出', reveal: '明牌', 'use-prop': '使用记牌器' };
         if (action !== 'refresh') this.tableLoading(labels[action] ?? '更新牌局');
@@ -975,6 +1059,13 @@ export class Table extends Component {
             return;
         }
         if (now >= this.motionCheck) this.syncMotion(true);
+        if (this.playback) {
+            // A replay does not drain the live socket, refresh a seat or issue commands.
+            this.pollIn = .025;
+            const command = native.reflection.callStaticMethod(activity, 'pollLobby', '()Ljava/lang/String;');
+            if (command && command.startsWith('watch:')) this.controlReplay(command.slice(6));
+            return;
+        }
         this.pollIn = this.live.table && !this.classic ? .06 : .08;
         if (!this.classic) {
             const reply = native.reflection.callStaticMethod(bridge, 'poll', '()Ljava/lang/String;');
@@ -986,7 +1077,8 @@ export class Table extends Component {
         else if (mode === 'sound') this.toggleSound();
         else if (mode === 'motion') this.toggleMotion();
         if (!this.board.active) {
-            if (mode === 'classic') this.startClassic();
+            if (mode && mode.startsWith('replay:')) this.startReplay(mode.slice(7));
+            else if (mode === 'classic') this.startClassic();
             else if (mode === 'practice' || mode === 'endgame' || mode === 'free') this.startPractice(mode);
             return;
         }
@@ -1049,6 +1141,7 @@ export class Table extends Component {
                 players: table.seats.map((seat, i) => ({ computer: i !== table.mySeat, username: seat.username })),
                 landlord: g.landlord, winner: g.winner, scores: g.scores,
                 multiplier: g.multiplier, baseScore: g.highBid, bombs: g.bombs ?? 0, spring: g.spring,
+                replay: this.classic.completedReplay(),
             };
             native.reflection.callStaticMethod(activity, 'recordOffline', '(Ljava/lang/String;)V', JSON.stringify(record));
             this.savedOffline = g.gameId;
@@ -1083,7 +1176,8 @@ export class Table extends Component {
 
     private returnToLobby(openRoom = false) {
         if (!isAndroid()) return this.startPractice('practice');
-        if (this.live.table && !this.classic) native.reflection.callStaticMethod(bridge, 'detach', '()V');
+        if (!this.playback && this.live.table && !this.classic) native.reflection.callStaticMethod(bridge, 'detach', '()V');
+        this.playback = undefined;
         this.classic = undefined;
         this.live = new LiveSession(true);
         this.dealing = false;
@@ -1114,6 +1208,7 @@ export class Table extends Component {
     }
 
     private choose(action: Control, value?: number) {
+        if (this.playback) return;
         const table = this.live.table;
         if (!table || !this.live.canInteract(action === 'temp')) return;
         if (action === 'result') return this.settlement.show(table, !!this.classic, true);
@@ -1166,14 +1261,14 @@ export class Table extends Component {
         this.count.node.setPosition(752 - center, 360 - 692, 0);
         this.count.fontSize = 18;
         this.leads.forEach(lead => lead.active = false);
-        this.hud.show(table, !!this.classic);
+        this.hud.show(table, this.playback?.local ?? !!this.classic, !!this.playback);
         this.showKitty(g.phase === 'bid' ? [] : g.kitty, playedKitty(g));
         this.replayIn = 0;
         this.busy = false;
         this.won = g.phase === 'settled';
         this.captions.opacity = 255;
         this.message.node.setPosition(0, 0, 0);
-        this.message.string = liveTip(table);
+        this.message.string = this.playback?.caption ?? liveTip(table);
         this.message.color = tint(this.won ? gold : cream);
         this.guide.string = table.quick ?
             this.won ? '本局已结算，可以再来一局' : '暂离后可从大厅继续对局' :
@@ -1212,7 +1307,7 @@ export class Table extends Component {
         });
         const last = [...g.events].reverse().find(event => event.action !== 'use-prop' && event.action !== 'reveal');
         this.previous.color = tint(g.target?.seat === mine ? gold : cream);
-        this.previous.string = g.phase === 'play' && last?.action === 'pass' ? player(table, last.seat) + '不出' : '';
+        this.previous.string = !this.playback && g.phase === 'play' && last?.action === 'pass' ? player(table, last.seat) + '不出' : '';
 
         if ((first || !event) && !keepDeal) {
             // Reconstruct a single server snapshot on a new deal or missed moves.
@@ -1251,13 +1346,13 @@ export class Table extends Component {
         this.count.string = this.selected.size ? '已选 ' + this.selected.size + ' / ' + this.deck.length + ' 张' :
             '剩余 ' + g.hand.length + ' 张';
         this.count.color = tint(g.hand.length <= 2 ? gold : cream);
-        this.showRemaining(table);
+        if (!this.playback) this.showRemaining(table);
         this.showRevealed(table);
-        this.settlement.show(table, !!this.classic);
+        if (!this.playback) this.settlement.show(table, !!this.classic);
     }
 
     private showRevealed(table: TableView) {
-        const hands = revealedHands(table);
+        const hands = revealedHands(table, !!this.playback);
         this.revealedLayer.active = hands.length > 0;
         this.previous.node.setPosition(0, 360 - (hands.length ? 338 : 198), 0);
         if (!hands.length) { this.revealedKey = ''; return; }
@@ -1342,7 +1437,7 @@ export class Table extends Component {
             if (t < 1) this.flare.render(pattern, seconds, poses, sourceX, !own);
             else this.flare.clear();
         });
-        if (own && !event.auto) native.reflection.callStaticMethod(activity, 'confirmPlay', '()V');
+        if (!this.playback && own && !event.auto) native.reflection.callStaticMethod(activity, 'confirmPlay', '()V');
     }
 
     private select(next: Set<number>, message: string, wave = false) {
@@ -1386,7 +1481,7 @@ export class Table extends Component {
 
     private down(e: EventTouch) {
         this.emptyTouch = undefined;
-        if (!this.board.active || this.stroke || this.pending || this.replayIn > 0) return;
+        if (this.playback || !this.board.active || this.stroke || this.pending || this.replayIn > 0) return;
         const { x, y } = this.point(e);
         const button = this.hit(x, y);
         if (button) {

@@ -3,6 +3,7 @@ package com.cocos.game
 import android.content.Context
 import org.json.JSONObject
 import java.io.IOException
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.Executors
@@ -54,6 +55,8 @@ internal object RoomApi {
         private set
     private lateinit var store: SessionStore
     private var token: String? = null
+    private var accountId: String? = null
+    private var historyCache: HistoryCache? = null
     private var streamEpoch = -1L
     private var streamSequence = -1L
     private val observers = LinkedHashMap<Any, (WaitingRoom?, String?, Boolean) -> Unit>()
@@ -107,7 +110,9 @@ internal object RoomApi {
     }
 
     private fun call(path: String, method: String = "POST", body: JSONObject? = null,
-                     bearer: String? = token): JSONObject {
+                     bearer: String? = token, cached: Boolean = false): JSONObject {
+        val account = accountId
+        val entry = if (cached && account != null) historyCache?.read(API_BASE, account, path) else null
         val connection = URL(API_BASE + path).openConnection() as HttpURLConnection
         try {
             connection.requestMethod = method
@@ -116,6 +121,7 @@ internal object RoomApi {
             connection.readTimeout = 4000
             connection.useCaches = false
             connection.setRequestProperty("X-Rongxia-Economy", "1")
+            if (entry != null) connection.setRequestProperty("If-None-Match", entry.tag)
             if (path != "auth/login" && path != "auth/register") {
                 val session = bearer ?: throw RoomError("LOGIN_REQUIRED")
                 connection.setRequestProperty("Authorization", "Bearer $session")
@@ -128,17 +134,28 @@ internal object RoomApi {
                 connection.outputStream.use { it.write(data) }
             }
             val status = connection.responseCode
+            if (status == HttpURLConnection.HTTP_NOT_MODIFIED) {
+                return JSONObject(entry?.body ?: throw IOException("Missing cached response"))
+            }
             if (status == 401) {
                 if (path == "auth/login" || path == "auth/register") throw RoomError("INVALID_CREDENTIALS")
                 forget()
                 throw RoomError("LOGIN_REQUIRED")
             }
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
-            val json = JSONObject(stream?.bufferedReader()?.use { it.readText() } ?: throw IOException("Empty response"))
+            val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: throw IOException("Empty response")
+            val json = JSONObject(raw)
             if (status !in 200..299) throw RoomError(json.getString("error"))
+            if (cached && account != null) connection.getHeaderField("ETag")?.takeIf {
+                // Older servers send an unrelated Express validator; skip caching that response.
+                it.removePrefix("W/").matches(Regex("\"[a-f0-9]{64}\""))
+            }?.let { tag ->
+                if (tag.removePrefix("W/") != HistoryCache.tag(raw)) throw IOException("History hash mismatch")
+                historyCache?.save(API_BASE, account, path, HistoryCache.Entry(tag, raw))
+            }
             return json
         } catch (e: IOException) {
-            if (e !is RoomError) walletSynced = false
+            if (!cached && e !is RoomError) walletSynced = false
             throw e
         } finally {
             connection.disconnect()
@@ -146,13 +163,16 @@ internal object RoomApi {
     }
 
     fun restore(context: Context, quick: Boolean = false): WaitingRoom? {
+        if (historyCache == null) historyCache = HistoryCache(File(context.cacheDir, "cloud-history"))
         if (!::store.isInitialized) {
             store = SessionStore(context)
             token = store.read()
             remembered = token != null
         }
         if (token == null) return null
-        username = call("auth/me", "GET").getJSONObject("user").getString("username")
+        val user = call("auth/me", "GET").getJSONObject("user")
+        username = user.getString("username")
+        accountId = user.getString("id")
         RoomSocket.configure(token)
         refreshWallet(true)
         return findRoom(quick)
@@ -163,6 +183,7 @@ internal object RoomApi {
         val response = call("auth/$action", body = credentials)
         val session = response.getString("token")
         username = response.getJSONObject("user").getString("username")
+        accountId = response.getJSONObject("user").getString("id")
         token = session
         remembered = store.save(session)
         RoomSocket.configure(token)
@@ -182,12 +203,18 @@ internal object RoomApi {
     fun history(mode: String, before: String?): JSONObject {
         require(mode == "quick" || mode == "friends")
         require(before == null || before.matches(Regex("[1-9][0-9]{0,18}")))
-        return call("rooms/history?mode=$mode" + (before?.let { "&before=$it" } ?: ""), "GET")
+        return call("rooms/history?mode=$mode" + (before?.let { "&before=$it" } ?: ""), "GET", cached = true)
+    }
+
+    fun replay(gameId: String): JSONObject {
+        require(gameId.matches(Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")))
+        return call("rooms/history/$gameId/replay", "GET", cached = true)
     }
 
     private fun forget() {
         RoomSocket.configure(null)
         token = null
+        accountId = null
         username = null
         current = null
         wallet = null
