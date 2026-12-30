@@ -238,6 +238,10 @@ internal object RoomApi {
             .put("quantity", quantity).put("requestId", requestId)))
     }
 
+    fun equipFrame(productId: String?) {
+        acceptWallet(call("wallet/avatar-frame", body = JSONObject().put("productId", productId ?: JSONObject.NULL)))
+    }
+
     fun startOfflineRecorder(gameId: String): String {
         if (username == null) return "none"
         val response = call("wallet/recorder/start", body = JSONObject().put("requestId", gameId))

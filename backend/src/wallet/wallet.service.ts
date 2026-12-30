@@ -4,9 +4,11 @@ import type { PoolClient } from 'pg';
 import type { User } from '../auth/auth.guard';
 import { DatabaseService } from '../database/database.service';
 import { coinDay, coinDeltas, coinMultiplier, openEconomy, requestBody, requestId, TIERS, walletError, type CoinGame, type Economy, type Settlement, type TierId } from './economy';
-import { RECORDER_DAY, RECORDER_PRODUCTS, recorderPurchase, recorderSource, type RecorderSource } from './recorder';
+import { RECORDER_DAY, recorderSource, type RecorderSource } from './recorder';
+import { FRAME_PRODUCTS, RECORDER_PRODUCTS, shopPurchase } from './shop';
 
-type Wallet = { balance: string; reserved: string; version: string; recorder_rounds: string; recorder_expires_at: string };
+type Wallet = { balance: string; reserved: string; version: string; recorder_rounds: string; recorder_expires_at: string;
+  owned_frames: string[]; equipped_frame: string | null };
 const MAX = Number.MAX_SAFE_INTEGER;
 
 @Injectable()
@@ -65,6 +67,12 @@ export class WalletService implements OnModuleInit {
         );
         INSERT INTO schema_migrations(version) VALUES ('004-recorder-shop');
       `);
+      if (!(await client.query("SELECT 1 FROM schema_migrations WHERE version='005-avatar-frames'")).rowCount) await client.query(`
+        ALTER TABLE wallets ADD COLUMN owned_frames text[] NOT NULL DEFAULT '{}',
+          ADD COLUMN equipped_frame text,
+          ADD CONSTRAINT equipped_frame_owned CHECK (equipped_frame IS NULL OR equipped_frame = ANY(owned_frames));
+        INSERT INTO schema_migrations(version) VALUES ('005-avatar-frames');
+      `);
     });
   }
 
@@ -122,18 +130,20 @@ export class WalletService implements OnModuleInit {
     return { currency: 'bean', balance, reserved, available: balance-reserved, version: Number(row.version),
       serverTime: now, day, dailyAvailable: !daily, dailyAmount: 2000, reliefUsed, reliefLimit: 2,
       reliefAvailable: balance < 2000 && !active && reliefUsed < 2, reliefTarget: 3000, activeGame: active, tiers: Object.values(TIERS),
+      avatarFrames: { products: FRAME_PRODUCTS, owned: row.owned_frames, equipped: row.equipped_frame },
       recorder: { rounds: Number(row.recorder_rounds), expiresAt: Number(row.recorder_expires_at),
         dayActive: Number(row.recorder_expires_at) > now }, products: RECORDER_PRODUCTS };
   }
 
   purchase(user: User, body: unknown) {
-    const { product, quantity, cost } = recorderPurchase(body);
+    const { product, quantity, cost } = shopPurchase(body);
     return this.db.withTransaction(async client => {
       await this.requestLock(client,user.id,body);
       const row = await this.lock(client,user.id);
       const fingerprint = 'purchase:' + product.id + ':' + quantity;
       const replay = await this.replay(client,user.id,body,fingerprint);
       if (replay) return replay.result;
+      if (product.unit === 'frame' && row.owned_frames.includes(product.id)) walletError('FRAME_ALREADY_OWNED');
       if (Number(row.balance)-Number(row.reserved) < cost) walletError('INSUFFICIENT_BEANS');
       const now = Date.now();
       const rounds = Number(row.recorder_rounds) + (product.unit === 'round' ? quantity : 0);
@@ -142,10 +152,30 @@ export class WalletService implements OnModuleInit {
       if (!Number.isSafeInteger(rounds) || !Number.isSafeInteger(expiresAt) || expiresAt > 8640000000000000) walletError('INVENTORY_LIMIT');
       await this.event(client,user.id,'purchase:' + user.id + ':' + requestId(body),'purchase',-cost,0,'system:shop',
         { productId: product.id, quantity, unitPrice: product.price });
-      await client.query('UPDATE wallets SET recorder_rounds=$2,recorder_expires_at=$3 WHERE user_id=$1',[user.id,rounds,expiresAt]);
+      if (product.unit === 'frame') {
+        await client.query('UPDATE wallets SET owned_frames=array_append(owned_frames,$2),equipped_frame=$2 WHERE user_id=$1',
+          [user.id, product.id]);
+      } else {
+        await client.query('UPDATE wallets SET recorder_rounds=$2,recorder_expires_at=$3 WHERE user_id=$1',[user.id,rounds,expiresAt]);
+      }
       const result = await this.snapshot(client,user.id,now);
       await this.remember(client,user.id,body,fingerprint,result);
       return result;
+    });
+  }
+
+  equipFrame(user: User, body: unknown) {
+    const input = requestBody(body);
+    const id = input.productId;
+    if (Object.keys(input).length !== 1 || (id !== null && typeof id !== 'string')) walletError('BAD_REQUEST',400);
+    return this.db.withTransaction(async client => {
+      const wallet = await this.lock(client,user.id);
+      if (id !== null && !wallet.owned_frames.includes(id)) walletError('FRAME_NOT_OWNED');
+      if (wallet.equipped_frame !== id) {
+        await client.query('UPDATE wallets SET equipped_frame=$2,version=version+1 WHERE user_id=$1',[user.id,id]);
+        await client.query("SELECT pg_notify('rongxia_live', $1)", ['wallet:' + user.id]);
+      }
+      return this.snapshot(client,user.id);
     });
   }
 

@@ -71,6 +71,59 @@ test('shop authenticates, sells individual units and bulk quantities at server-o
   assert.equal(sums[0].sum,'0');
 });
 
+test('permanent frames are account-owned, auto-equipped, switchable for free and separate from recorders', async () => {
+  const p = await player(), other = await player();
+  const equip = (productId: string | null) => http('wallet/avatar-frame',p,{productId});
+  const initial = await purchase(p,3);
+  assert.deepEqual(initial.avatarFrames.products.map((x:Json) => [x.id,x.price]),
+    [['frame-lotus',1200],['frame-neon',1800],['frame-bunny',2000]]);
+  assert.deepEqual(initial.avatarFrames.owned,[]);
+  assert.equal(initial.avatarFrames.equipped,null);
+  await reject(http('wallet/avatar-frame',undefined,{productId:null}),'LOGIN_REQUIRED');
+  await reject(equip('frame-lotus'),'FRAME_NOT_OWNED');
+  await reject(http('wallet/avatar-frame',p,{}),'BAD_REQUEST');
+  await reject(http('wallet/avatar-frame',p,{productId:null,userId:other.user.id}),'BAD_REQUEST');
+  await reject(purchase(p,2,'frame-lotus'),'INVALID_SHOP_PURCHASE');
+  const first = await purchase(p,1,'frame-lotus');
+  assert.equal(first.balance,initial.balance-1200);
+  assert.deepEqual(first.recorder,initial.recorder);
+  assert.deepEqual(first.avatarFrames.owned,['frame-lotus']);
+  assert.equal(first.avatarFrames.equipped,'frame-lotus');
+  const second = await purchase(p,1,'frame-neon');
+  assert.equal(second.avatarFrames.equipped,'frame-neon');
+  const changed = await equip('frame-lotus');
+  assert.equal(changed.avatarFrames.equipped,'frame-lotus');
+  assert.equal(changed.version,second.version+1);
+  assert.deepEqual((await http('wallet',p)).avatarFrames,changed.avatarFrames);
+  assert.equal((await equip('frame-lotus')).version,changed.version);
+  const removed = await equip(null);
+  assert.equal(removed.avatarFrames.equipped,null);
+  assert.deepEqual(removed.avatarFrames.owned,['frame-lotus','frame-neon']);
+  assert.equal(removed.balance,second.balance);
+  assert.deepEqual((await http('wallet',other)).avatarFrames,initial.avatarFrames);
+});
+
+test('racing purchases, retries and reserved beans cannot double-charge a frame or bypass its price', async () => {
+  const p = await player(), id = randomUUID();
+  await db().query('UPDATE wallets SET reserved=8001 WHERE user_id=$1',[p.user.id]);
+  await reject(purchase(p,1,'frame-bunny',id),'INSUFFICIENT_BEANS');
+  await db().query('UPDATE wallets SET reserved=8000 WHERE user_id=$1',[p.user.id]);
+  const first = await Promise.all([purchase(p,1,'frame-bunny',id),purchase(p,1,'frame-bunny',id)]);
+  assert.deepEqual(first[0],first[1]);
+  assert.equal(first[0].available,0);
+  await reject(purchase(p,1,'frame-bunny'),'FRAME_ALREADY_OWNED');
+  await reject(purchase(p,1,'recorder-round',id),'REQUEST_CONFLICT');
+  await db().query('UPDATE wallets SET reserved=0 WHERE user_id=$1',[p.user.id]);
+  const race = await Promise.allSettled([purchase(p,1,'frame-lotus'),purchase(p,1,'frame-lotus')]);
+  assert.equal(race.filter(x => x.status === 'fulfilled').length,1);
+  assert.equal((race.find(x => x.status === 'rejected') as PromiseRejectedResult).reason.message,'FRAME_ALREADY_OWNED');
+  const wallet = await http('wallet',p);
+  assert.equal(wallet.balance,6800);
+  assert.deepEqual(wallet.avatarFrames.owned,['frame-bunny','frame-lotus']);
+  const entries = (await http('wallet/entries',p)).items.filter((x:Json) => x.kind === 'purchase');
+  assert.deepEqual(entries.map((x:Json) => x.delta).sort((a:number,b:number) => a-b),[-2000,-1200]);
+});
+
 test('forged price, inventory, owner, time, invalid quantities and unknown products cannot mutate balances',async () => {
   const p = await player(), victim = await player();
   for (const quantity of [0,-1,1.5,1000,'1',null,9007199254740992]) {

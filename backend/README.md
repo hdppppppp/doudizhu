@@ -113,10 +113,11 @@ npm start
 
 新局的 `game.props` 仅包含本席的 `{recorder:0,superDouble:1,recorderActive,recorderSource}`。服务端在新牌局保存的同一事务内检查账号库存，先用 `day`（有效期严格大于服务端开局时间），再用 `round` 并扣 1 局，没有则为 `none` 且不启用。电脑不使用账号权益。使用状态随牌局持久化，天数在局中到期不撤销或补扣；重发牌、刷新与重连不重扣，下一局重新检查。启用后 `recorder` 为 15 个数字，顺序是大王、小王、2、A、K、Q、J、10 至 3。计算只读取本席手牌及本轮公开出牌；叫牌阶段将未分配底牌计入外部余牌。其他席的手牌和道具库存不会返回。收起记牌器仅是客户端显示操作。
 
-### 记牌器商城
+### 商城
 
-- `GET /v1/wallet` 和激活响应增加 `products`（服务端商品目录）及 `recorder: {rounds,expiresAt,dayActive}`，时间单位为 Unix 毫秒。局数不过期。
-- `POST /v1/wallet/purchases` 只接受 `{requestId,productId,quantity}`。商品为 `recorder-round`（50 金豆 / 局）和 `recorder-day`（1,000 金豆 / 24 小时），数量为 1–999 的整数。按天购买从 `max(服务端当前时间,原到期时间)` 续加，批量价格等于单价乘数量。额外字段、未知商品、非整数、超限数量均拒绝；客户端不能传价格、余额、库存、用户或时间。
+- `GET /v1/wallet` 和激活响应保留 `products`（旧客户端使用的记牌器目录）及 `recorder: {rounds,expiresAt,dayActive}`。时间单位为 Unix 毫秒。局数不过期。新增 `avatarFrames: {products,owned,equipped}`，包含头像框目录、已拥有的商品 ID 列表和当前佩戴的 ID 或 `null`。迁移 `005-avatar-frames` 在钱包中保存归属和佩戴状态。
+- `POST /v1/wallet/purchases` 只接受 `{requestId,productId,quantity}`。记牌器 `recorder-round`（50 金豆 / 局）和 `recorder-day`（1,000 金豆 / 24 小时）可购买 1–999 份。按天购买从 `max(服务端当前时间,原到期时间)` 续加，批量价格等于单价乘数量。额外字段、未知商品、非整数、超限数量均拒绝。
+- 永久头像框 `frame-lotus`、`frame-neon`、`frame-bunny` 走同一购买接口，数量只能为 1。购买后自动佩戴。重复购买返回 `FRAME_ALREADY_OWNED`。调用 `POST /v1/wallet/avatar-frame`，传 `{productId}` 免费切换或传 `{productId:null}` 卸下。未拥有时返回 `FRAME_NOT_OWNED`。切换只更新钱包版本并推送，不写金豆流水。商城每日赠豆复用 `POST /v1/wallet/claims/daily`。
 - 购买在同一事务锁定钱包、检查可用余额、记双边流水并入库；不花费锁定金豆。请求编号按账号跨动作唯一，相同商品数量的重试返回原结果，改参数重用编号返回 `REQUEST_CONFLICT`。错误包括 `INVALID_SHOP_PURCHASE`、`INSUFFICIENT_BEANS`、`INVENTORY_LIMIT`。流水类型为 `purchase`，记录商品、数量、单价。
 - `POST /v1/wallet/recorder/start` 只接受 `{requestId}`，供单机开局确认权益。服务端仅使用鉴权账号，给本地局号加 `offline:` 命名空间并幂等记录使用来源，不接受客户端库存、使用来源、他人账号或到期时间。响应为 `{source,wallet}`，与在线开局共享库存锁。此接口不创建金豆对局、不认可单机输赢；离线客户端本身不是可信裁判。
 - 迁移 `004-recorder-shop` 增加钱包库存字段和 `recorder_uses`，后者按账号和局号唯一。现有库存默认 0，已保存的旧局保留原状态。

@@ -24,7 +24,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     release = os.environ.get("ANDROID_VARIANT") == "release"
     required = ["RongxiaActivity", "RoomActivity", "LiveBridge", "RecorderBridge"]
     ordinary = ["LobbyView", "RoomApi", "SessionStore", "TableSounds", "AudioBankKt", "AccountForm",
-                "RoomBoard", "GameSettings", "RulesView", "VoicePacks", "VoicePicker", "UiSounds",
+                "RoomBoard", "ShopView", "GameSettings", "RulesView", "VoicePacks", "VoicePicker", "UiSounds",
                 "UiMotion", "UiLoading"]
     for name in required + ([] if release else ordinary):
         marker = ("com/cocos/game/" + name + ";").encode()
@@ -45,6 +45,9 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
         assert any(method in apk.read(p) for p in scripts), method
         assert any(method in apk.read(p) for p in classes), method
     illustrations = [p for p in apk.namelist() if p.startswith("res/") and p.endswith(".webp")]
+    for filename in json.loads(Path("ci/shop-art.json").read_text(encoding="utf8"))["entries"]:
+        asset = (Path("client/android/res/drawable-nodpi") / filename).read_bytes()
+        assert any(apk.read(p) == asset for p in illustrations), f"Missing shop art for {filename}"
     for mode in ("classic", "offline", "friends", "practice", "free", "endgame", "brand"):
         asset = Path(f"client/android/res/drawable-nodpi/lobby_{mode}.webp").read_bytes()
         assert any(apk.read(p) == asset for p in illustrations), f"Missing lobby art for {mode}"
