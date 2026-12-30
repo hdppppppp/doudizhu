@@ -70,7 +70,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
         }
     }
 
-    fun show(productId: String, quantity: String, pending: Boolean, onSelect: (String) -> Unit,
+    fun show(productId: String, quantity: String, pending: Boolean, opening: Boolean, onSelect: (String) -> Unit,
              onQuantity: (String) -> Unit, onBuy: (String, Int) -> Unit, onEquip: (String?) -> Unit,
              onDaily: () -> Unit, onRefresh: () -> Unit): TextView {
         page.art(R.drawable.shop_icon, 228, 21, 88, 61)
@@ -81,6 +81,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
         page.label("可用金豆  $balance", 782, 21, 278, 62, if (balance.length > 12) 18 else 25,
             0xffffebae.toInt(), true)
         page.linkButton("刷新", 1086, 20, 149, 64, 26, onRefresh).apply {
+            isEnabled = !opening
             background = page.shape(0xc51a477e.toInt(), 0x88ffffff.toInt(), 28f)
             setTextColor(white)
         }
@@ -94,6 +95,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
             tile(item, 66 + 240 * (index % 3), y, item == selected, pending) { onSelect(item.goods.id) }
         }
         val tip = when {
+            opening && (!synced || selected == null) -> ""
             pending -> "上次购买结果待确认，重试不会重复扣豆"
             !synced || selected == null -> "商城暂未同步，请刷新重试"
             selected.goods == Goods.DAILY -> "商城和「我的金豆」每天合计可领取一次"
@@ -101,7 +103,11 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
             else -> "已拥有的头像框可随时免费切换或卸下"
         }
         val note = page.label(tip, 66, 637, 1148, 46, 22, if (synced && !pending) page.muted else page.danger)
-        if (selected == null) {
+        if (opening && selected == null) {
+            if (items.isEmpty()) repeat(6) { i -> page.placeholder(66 + 240 * (i % 3), 132 + 258 * (i / 3), 220, 238) }
+            page.placeholder(879, 158, 250, 34)
+            page.placeholder(935, 205, 138, 138)
+        } else if (selected == null) {
             page.label("暂无商品信息", 815, 235, 378, 80, 31, page.muted, true)
             if (!pending) page.action("重新加载", 820, 333, 368, 82, 30, click = onRefresh)
         } else {
@@ -110,18 +116,21 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
             details(selected)
         }
         // Keep the exact pending order available even after an ownership push or a catalog change.
-        when {
-            pending -> {
-                page.label("本次购买  $quantity 份", 811, 466, 386, 56, 25, accent, true)
-                action("重试确认购买结果", true) { onBuy(productId, quantity.toInt()) }
+        fun controls() {
+            when {
+                pending -> {
+                    page.label("本次购买  $quantity 份", 811, 466, 386, 56, 25, accent, true)
+                    action("重试确认购买结果", true) { onBuy(productId, quantity.toInt()) }
+                }
+                selected == null -> if (opening) page.placeholder(818, 531, 372, 74)
+                selected.goods == Goods.DAILY -> action(if (daily) "免费领取" else "今日已领取", synced && daily, onDaily)
+                selected.owned -> action(if (selected.equipped) "卸下头像框" else "佩戴头像框", synced) {
+                    onEquip(if (selected.equipped) null else selected.goods.id)
+                }
+                else -> purchase(selected, quantity, onQuantity, onBuy)
             }
-            selected == null -> Unit
-            selected.goods == Goods.DAILY -> action(if (daily) "免费领取" else "今日已领取", synced && daily, onDaily)
-            selected.owned -> action(if (selected.equipped) "卸下头像框" else "佩戴头像框", synced) {
-                onEquip(if (selected.equipped) null else selected.goods.id)
-            }
-            else -> purchase(selected, quantity, onQuantity, onBuy)
         }
+        if (opening) page.preview(::controls) else controls()
         return note
     }
 

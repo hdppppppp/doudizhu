@@ -17,16 +17,17 @@ internal class HistoryView(
     private val send: (String) -> Unit, private val login: () -> Unit
 ) : FrameLayout(context) {
     private val board = RoomBoard(context, motion)
-    private val progress = UiLoading(context)
+    private val progress = PageLoading(board)
     private val modes = listOf("quick" to "经典斗地主", "friends" to "好友房", "offline" to "单机斗地主")
     private val dim = 0xaa07234c.toInt()
     private val win = 0xffad470a.toInt()
     private var mode = if (RoomApi.username == null) "offline" else "quick"
-    private val cursors = mutableListOf<String?>(null)
+    private var cursors = listOf<String?>(null)
     private var response: JSONObject? = null
     private var detail: JSONObject? = null
     private var error: String? = null
-    private var request = 0
+    @Volatile private var request = 0
+    private var loading = false
     private var replayLoading = false
     private var replayError: String? = null
     private var starting = false
@@ -43,7 +44,6 @@ internal class HistoryView(
             insets
         }
         addView(board, LayoutParams(-1, -1))
-        addView(progress, LayoutParams(-2, -2, Gravity.CENTER))
     }
 
     override fun onAttachedToWindow() {
@@ -52,7 +52,7 @@ internal class HistoryView(
     }
 
     override fun onDetachedFromWindow() {
-        request++
+        cancelDownload()
         super.onDetachedFromWindow()
     }
 
@@ -61,7 +61,10 @@ internal class HistoryView(
             send("watch:exit")
             return true
         }
-        if (detail == null) return false
+        if (detail == null) {
+            cancelDownload()
+            return false
+        }
         cancelDownload()
         detail = null
         draw()
@@ -71,22 +74,23 @@ internal class HistoryView(
     private fun cancelDownload() {
         request++
         progress.hide()
+        loading = false
         replayLoading = false
         replayError = null
     }
 
-    private fun load() {
+    private fun load(target: List<String?> = cursors) {
         cancelDownload()
         val ticket = request
         val selected = mode
-        val before = cursors.last()
-        progress.show("读取战绩")
+        val before = target.last()
+        loading = true
         error = null
         detail = null
-        response = null
         draw()
         val app = context.applicationContext
         RoomApi.worker.execute {
+            if (ticket != request) return@execute
             val result = runCatching {
                 if (selected == "offline") OfflineHistory(app).page(before)
                 else {
@@ -96,9 +100,14 @@ internal class HistoryView(
             }
             post {
                 if (!isAttachedToWindow || ticket != request) return@post
+                loading = false
                 progress.hide()
-                response = result.getOrNull()
                 error = result.exceptionOrNull()?.let { (it as? RoomError)?.reason ?: "NETWORK_ERROR" }
+                // Keep the current rows and cursor together until the requested page arrives.
+                if (result.isSuccess) {
+                    response = result.getOrThrow()
+                    cursors = target
+                } else if (error == "LOGIN_REQUIRED") response = null
                 draw()
             }
         }
@@ -106,15 +115,16 @@ internal class HistoryView(
 
     private fun openReplay(record: JSONObject) {
         if (starting || replayLoading || !record.optBoolean("replayAvailable")) return
-        val ticket = ++request
+        cancelDownload()
+        val ticket = request
         val local = mode == "offline"
         detail = record
         replayLoading = true
         replayError = null
-        progress.show("读取回放")
         draw()
         val app = context.applicationContext
         RoomApi.worker.execute {
+            if (ticket != request) return@execute
             val result = runCatching {
                 val id = record.getString("gameId")
                 val data = if (local) JSONObject().put("record", record).put("replay", OfflineHistory(app).replay(id))
@@ -209,8 +219,8 @@ internal class HistoryView(
                 if (!starting && (mode != key || detail != null)) {
                     if (mode == key) back() else {
                         mode = key
-                        cursors.clear()
-                        cursors.add(null)
+                        cursors = listOf(null)
+                        response = null
                         load()
                     }
                 }
@@ -225,7 +235,12 @@ internal class HistoryView(
         val owner = if (mode == "offline") "本机保存最近 200 局" else RoomApi.username?.let { "$it 的云端战绩" } ?: "云端战绩"
         label(owner, 74, 576, 245, 51, 22, 0xfffff2ba.toInt(), true)
         val item = detail
-        if (item != null) drawDetail(item) else if (error != null) {
+        if (item != null) drawDetail(item) else if (loading && response == null) {
+            repeat(5) { i -> placeholder(355, 217 + i * 73, 840, 66) }
+            val status = label("", 363, 135, 826, 73, 25, muted)
+            status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            progress.show(status, "正在读取战绩")
+        } else if (error != null && response == null) {
             val needsLogin = error == "LOGIN_REQUIRED"
             label(if (needsLogin) "登录后可查看云端战绩和回放" else "战绩暂时读取失败", 367, 260, 800, 75, 32, ink, true)
             action(if (needsLogin) "登录 / 注册" else "重新读取", 583, 376, 370, 90, 31) {
@@ -267,6 +282,7 @@ internal class HistoryView(
             label(date(item), 718, y, 178, 66, 23, muted)
             label("详情", 902, y, 100, 66, 24, link, true)
             linkButton("", 355, y, 655, 66, 24) {
+                cancelDownload()
                 detail = item
                 draw()
             }.contentDescription = "查看详情，$title"
@@ -276,9 +292,16 @@ internal class HistoryView(
         }
         val next = data.optString("next").takeUnless { data.isNull("next") || it.isEmpty() }
         if (next != null || cursors.size > 1) {
-            if (cursors.size > 1) action("上一页", 372, 586, 196, 70, 25, false) { cursors.removeAt(cursors.lastIndex); load() }
-            label("第 "+cursors.size+" 页", 582, 586, 390, 65, 25, muted)
-            if (next != null) action("下一页", 984, 586, 196, 70, 25, false) { cursors.add(next); load() }
+            if (cursors.size > 1) action("上一页", 372, 586, 196, 70, 25, false) {
+                if (!loading) load(cursors.dropLast(1))
+            }.isEnabled = !loading
+            val page = label(if (error == null) "第 ${cursors.size} 页" else "第 ${cursors.size} 页 · 翻页失败，请重试",
+                582, 586, 390, 65, 24, if (error == null) muted else danger)
+            page.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            if (loading) progress.show(page, "正在翻页")
+            if (next != null) action("下一页", 984, 586, 196, 70, 25, false) {
+                if (!loading) load(cursors + next)
+            }.isEnabled = !loading
         } else if ((0 until records.length()).any { !records.getJSONObject(it).optBoolean("replayAvailable") }) {
             label("未留存的对局仅可查看结算详情", 360, 585, 830, 65, 23, muted)
         }
@@ -340,9 +363,11 @@ internal class HistoryView(
             coins?.optString("reason") == "forfeit" -> "回放保留到认输离桌为止"
             else -> ""
         }
-        if (note.isNotEmpty()) label(note, 365, 521, 820, 43, 23, if (replayError != null) danger else muted)
+        val status = label(note, 365, 521, 820, 43, 23, if (replayError != null) danger else muted)
+        status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if (replayLoading) progress.show(status, "正在读取回放")
         action("返回战绩", if (available) 420 else 615, 567, 320, 85, 29, false, UiCue.BACK) { back() }
-        if (available) action(if (replayLoading) "读取中…" else "查看回放", 807, 567, 320, 85, 29) { openReplay(record) }
+        if (available) action("查看回放", 807, 567, 320, 85, 29) { openReplay(record) }
             .isEnabled = !replayLoading
     }
 }

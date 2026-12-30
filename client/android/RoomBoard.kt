@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 
 // Match the lobby's 1280 x 720 design space. This board sits inside a scroll
 // view. Opening the keyboard reduces the viewport, never the size of its inputs.
-internal class RoomBoard(context: Context, private val motion: Boolean) : FrameLayout(context) {
+internal class RoomBoard(context: Context, val motion: Boolean) : FrameLayout(context) {
     private val arrange = mutableListOf<(Float, Int, Int) -> Unit>()
     private var canvasHeight = 0
     val ink = 0xff213f6b.toInt()
@@ -101,6 +101,27 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
         art(R.drawable.room_panel, 594, 49, 656, 626)
         if (graphic != null) art(graphic, 778, 78, 288, 88, title)
         else label(title, 683, 89, 478, 77, 44, ink, true)
+    }
+
+    fun placeholder(x: Int, y: Int, w: Int, h: Int) {
+        place(View(context).apply {
+            background = shape(0x1a397fbd, radius = 10f)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, x, y, w, h)
+    }
+
+    // Keep the destination's artwork and text stable. Only controls added inside
+    // this block wait for confirmation, leaving navigation outside it usable.
+    fun preview(draw: () -> Unit) {
+        val first = childCount
+        draw()
+        for (i in first until childCount) {
+            val view = getChildAt(i)
+            if (view.isClickable || view.isFocusable) {
+                view.isEnabled = false
+                if (view is Button) view.alpha = minOf(view.alpha, .65f)
+            }
+        }
     }
 
     fun label(title: String, x: Int, y: Int, w: Int, h: Int, size: Int, color: Int = ink,
