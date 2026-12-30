@@ -1,0 +1,36 @@
+name: Publish signed Cocos hot update
+
+on:
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: Successful main-branch Cocos native Android RELEASE build run ID
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: rongxia-hotupdate-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22.17.0
+      - name: Verify artifacts, sign manifests, publish resources, then switch channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RX_BUILD_RUN_ID: ${{ inputs.build_run_id }}
+          RONGXIA_HOTUPDATE_PRIVATE_KEY: ${{ secrets.RONGXIA_HOTUPDATE_PRIVATE_KEY }}
+        run: node ci/hotupdate-release.mjs

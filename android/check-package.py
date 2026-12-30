@@ -23,10 +23,15 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     classes = [entry for entry in apk.namelist() if entry.endswith(".dex")]
     for name in ["RongxiaActivity", "LobbyView", "RoomActivity", "RoomApi", "LiveBridge", "SessionStore",
                  "TableSounds", "AudioBankKt", "AccountForm", "RoomBoard", "GameSettings", "RulesView",
-                 "VoicePacks", "VoicePicker", "UiSounds"]:
+                 "VoicePacks", "VoicePicker", "UiSounds", "HotUpdateCore", "HotUpdates"]:
         marker = ("com/cocos/game/" + name + ";").encode()
         assert any(marker in apk.read(path) for path in classes), name
     settings = json.loads(apk.read("assets/src/settings.json"))
+    update = json.loads(apk.read("assets/rongxia/hotupdate.json"))
+    assert update["enabled"] and update["finalized"] and len(update["compat"]) == 64
+    assert len(update["proxies"]) >= 2 and len(update["publicKey"]) >= 500
+    entry = apk.read("assets/main.js")
+    assert entry.index(b"RONGXIA_HOTUPDATE_BOOTSTRAP_V1") < entry.index(b"System.import")
     assert settings["launch"]["launchScene"] == "db://assets/Table.scene"
     assert settings["splashScreen"] == {"totalTime": 0}, "Unexpected engine splash screen"
     if os.environ.get("ANDROID_VARIANT") == "release":

@@ -23,3 +23,9 @@ jobs:
           node-version: 22.17.0
       - name: Test hand input, exercises and motion paths without an emulator
         run: node --experimental-strip-types --test android/*.test.mjs
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: 17
+          distribution: temurin
+      - name: Exercise the production updater on signed downloads, interruption and failed launches
+        run: node android/hotupdate-jvm.mjs

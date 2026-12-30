@@ -2,6 +2,7 @@ import { appendFileSync, copyFileSync, cpSync, mkdirSync, readdirSync, readFileS
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { installAudio } from './audio.mjs';
+import { installHotUpdate } from './hotupdate.mjs';
 
 // Only a public HTTPS endpoint may override the loopback development default.
 // Validate the original characters before URL normalization or Kotlin interpolation.
@@ -104,7 +105,7 @@ replace(build, 'android {', `kotlin {
     }
 }
 android {`);
-for (const file of readdirSync('client/android').filter(name => name.endsWith('.kt'))) {
+for (const file of readdirSync('client/android').filter(name => /\.(?:kt|java)$/.test(name))) {
   copyFileSync(join('client/android', file), join(app, 'src/com/cocos/game', file));
 }
 if (api) {
@@ -115,6 +116,7 @@ cpSync('client/android/res', join(app, 'res'), { recursive: true });
 mkdirSync(join(app, 'res/xml'), { recursive: true });
 copyFileSync('client/android/network_security_config.xml', join(app, 'res/xml/network_security_config.xml'));
 installAudio(app);
+installHotUpdate(root);
 const manifest = join(app, 'AndroidManifest.xml');
 replace(manifest, 'com.cocos.game.AppActivity', 'com.cocos.game.RongxiaActivity');
 replace(manifest, 'android:theme="@android:style/Theme.NoTitleBar.Fullscreen"',
