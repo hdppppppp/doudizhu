@@ -103,8 +103,8 @@ try:
     find('我的金豆')
     assert wait_wallet(lambda w:w['balance']==10000)['reserved']==0
     device.screen('01-wallet-welcome')
-    press(r'每日补给 \+2,000')
-    find('今日补给已领取')
+    press(r'每日赠豆 \+2,000')
+    find('今日已领取')
     assert wait_wallet(lambda w:w['balance']==12000)['reserved']==0
     device.screen('02-daily-supply')
     press('回大厅')
@@ -182,7 +182,7 @@ try:
     device.lobby_controls()
     device.lobby_tap('金豆余额')
     find('我的金豆')
-    press('刷新 / 最新')
+    press('刷新记录')
     device.screen('09-final-ledger')
     entries=call('/v1/wallet/entries')['items']
     assert sum(e['kind']=='welcome' for e in entries)==1

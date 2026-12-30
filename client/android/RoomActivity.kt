@@ -326,9 +326,9 @@ class RoomActivity : Activity() {
         val minimum = if (selectedTier == "casual") 2000 else 20000
         page.action(if (selectedTier == "casual") "开始休闲场" else "开始标准场", 420, 496, 440, 91, 32) { send("quick") }
             .apply { isEnabled = RoomApi.walletSynced && balance >= minimum; alpha = if (isEnabled) 1f else .5f }
-        page.linkButton("领取补给 / 明细", 94, 506, 300, 75, 25) { if (!busy) { entry = WALLET; showPage(); send("wallet") } }
+        page.linkButton("金豆福利与明细", 94, 506, 300, 75, 25) { if (!busy) { entry = WALLET; showPage(); send("wallet") } }
         page.linkButton("刷新余额", 913, 506, 274, 75, 25) { send("wallet") }
-        note = page.label(if (balance < minimum) "金豆不足，可领取补给或回大厅玩单机"
+        note = page.label(if (balance < minimum) "金豆不够啦，领些免费金豆再来玩吧"
             else "对手为电脑；认输按身份封顶扣豆，暂离保留牌局", 86, 592, 1108, 52, 23, page.muted, lines = 2)
     }
 
@@ -336,41 +336,68 @@ class RoomActivity : Activity() {
         beanPanel("我的金豆")
         val wallet = RoomApi.wallet ?: JSONObject()
         val synced = RoomApi.walletSynced
-        page.label(amount(wallet.optLong("balance")), 85, 215, 435, 82, 53, page.ink, true)
-        page.label("可用 " + amount(wallet.optLong("available")) + " · 锁定 " + amount(wallet.optLong("reserved")),
-            76, 306, 465, 49, 23, page.muted)
-        page.label(if (synced) "金豆用于经典局输赢" else "余额未同步，请刷新后操作", 86, 366, 445, 48, 23, page.muted)
+        page.place(View(this).apply { setBackgroundColor(0xffc7deef.toInt()) }, 557, 211, 2, 405)
+        page.label("当前余额", 96, 204, 430, 40, 25, page.muted)
+        page.label(if (synced) amount(wallet.optLong("balance")) else "—",
+            85, 249, 450, 82, 58, page.ink, true)
+        val reserved = wallet.optLong("reserved")
+        if (synced && reserved > 0) {
+            page.label("可用 " + amount(wallet.optLong("available")) + " · 对局占用 " + amount(reserved),
+                86, 331, 450, 40, 21, page.muted)
+        }
         val daily = wallet.optBoolean("dailyAvailable")
-        page.action(if (daily) "每日补给 +2,000" else "今日补给已领取", 96, 432, 430, 86, 28) { send("daily") }
+        page.action(if (daily || !synced) "每日赠豆 +2,000" else "今日已领取", 96, 382, 430, 86, 28) { send("daily") }
             .apply { isEnabled = synced && daily; alpha = if (isEnabled) 1f else .5f }
+        page.label(if (daily || !synced) "每天可领一次" else "明天再来领 2,000 金豆",
+            96, 470, 430, 33, 21, page.muted)
         val relief = wallet.optBoolean("reliefAvailable")
-        page.action("低余额补给 · 余" + (2-wallet.optInt("reliefUsed")) + "次", 96, 531, 430, 86, 27, false) { send("relief") }
+        val reliefRemaining = (2 - wallet.optInt("reliefUsed")).coerceIn(0, 2)
+        page.action("领取救济金豆", 96, 511, 430, 86, 28, false) { send("relief") }
             .apply { isEnabled = synced && relief; alpha = if (isEnabled) 1f else .5f }
-        page.label("金豆明细", 584, 201, 576, 49, 29, page.ink, true)
+        val reliefHint = when {
+            !synced -> "不足 2,000 时可补至 3,000"
+            reliefRemaining == 0 -> "今天已领完，明天再来"
+            wallet.optBoolean("activeGame") -> "请先完成当前对局，再来领取"
+            else -> "不足 2,000 时补至 3,000 · 今日剩余 $reliefRemaining 次"
+        }
+        page.label(reliefHint, 86, 600, 450, 47, 20, page.muted, lines = 2)
+        page.label("金豆明细", 596, 201, 390, 49, 29, page.ink, true)
+            .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
         val ledger = RoomApi.ledger
         val items = ledger?.optJSONArray("items")
-        val names = mapOf("welcome" to "首次金豆", "daily" to "每日补给", "relief" to "低余额补给",
-            "reserve" to "本局锁定", "normal" to "牌局结算", "forfeit" to "认输离桌", "void" to "对局作废")
-        if (items == null || items.length() == 0) page.label(if (items == null) "刷新以查看明细" else "暂无记录", 590, 294, 570, 65, 25, page.muted)
+        val names = mapOf("welcome" to "新手赠礼", "daily" to "每日赠豆", "relief" to "救济金豆",
+            "reserve" to "对局占用", "normal" to "牌局结算", "forfeit" to "认输扣除", "void" to "对局取消")
+        if (items == null || items.length() == 0) page.label(if (items == null) "收支记录暂未加载" else "还没有金豆收支记录",
+            590, 335, 570, 65, 25, page.muted)
         else for (i in 0 until minOf(6, items.length()-ledgerOffset)) {
             val item = items.getJSONObject(ledgerOffset+i)
             val delta = item.getLong("delta")
             val kind = item.getString("kind")
-            val value = if (kind == "reserve") "锁定 " + amount(item.getLong("reservedDelta"))
+            val value = if (kind == "reserve") amount(item.getLong("reservedDelta"))
                 else (if (delta > 0) "+" else "") + amount(delta)
-            val stamp = item.optString("at").take(16).replace('T', ' ')
-            page.label((names[kind] ?: kind) + "\n" + stamp + " UTC", 580, 265+i*42, 270, 41, 17, page.muted, lines = 2)
-            page.label(value, 852, 265+i*42, 310, 41, 24, if (delta >= 0) 0xff137554.toInt() else page.danger, true)
+            val y = 262 + i * 44
+            page.label(names[kind] ?: "金豆变动", 596, y, 300, 43, 24, page.ink)
+                .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+            val color = when {
+                delta > 0 -> 0xff137554.toInt()
+                delta < 0 -> page.danger
+                else -> page.muted
+            }
+            page.label(value, 913, y, 245, 43, 27, color, true)
+                .gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
+            page.place(View(this).apply { setBackgroundColor(0xffdbeaf5.toInt()) }, 596, y + 43, 562, 1)
         }
-        page.linkButton("刷新 / 最新", 578, 528, 275, 64, 25) { ledgerOffset = 0; send("wallet") }
+        page.linkButton("刷新记录", 578, 536, 275, 64, 25) { ledgerOffset = 0; send("wallet") }
         val hasMore = items != null && (ledgerOffset+6 < items.length() || !ledger!!.isNull("nextCursor"))
-        page.linkButton("更多记录", 874, 528, 275, 64, 25) {
+        page.linkButton("更早记录", 874, 536, 275, 64, 25) {
             if (items != null && ledgerOffset+6 < items.length()) { ledgerOffset += 6; showPage() }
             else ledger?.optString("nextCursor")?.takeIf { it.isNotEmpty() }?.let { send("entries", it) }
         }.apply { isEnabled = hasMore; alpha = if (hasMore) 1f else .4f }
-        note = page.label(if (wallet.optBoolean("activeGame")) "锁定金豆仍属于你，本局结束后释放"
-            else "低于2,000可补到3,000，每日两次；补给每天00:00（UTC+8）重置",
-            555, 600, 638, 44, 19, page.muted, lines = 2)
+        note = page.label(when {
+            !synced -> "余额暂时无法获取，请刷新重试"
+            reserved > 0 -> "对局占用的金豆将在本局结束后结算"
+            else -> ""
+        }, 578, 606, 596, 40, 21, page.muted, lines = 2)
     }
 
     private fun showEntrance(user: String) {
@@ -520,10 +547,10 @@ class RoomActivity : Activity() {
         "ALREADY_SEATED" -> "请先离开原房间"
         "NOT_SEATED" -> "你已离开这间房"
         "NOT_READY" -> "还有牌友没准备好"
-        "INSUFFICIENT_BEANS" -> "金豆不足，可领取补给或选择休闲场"
-        "DAILY_ALREADY_CLAIMED" -> "今天的每日补给已领取"
-        "RELIEF_NOT_ELIGIBLE" -> "需低于2,000金豆且没有未结算金豆局"
-        "RELIEF_EXHAUSTED" -> "今天两次低余额补给已用完，可回大厅玩单机"
+        "INSUFFICIENT_BEANS" -> "金豆不够啦，可领取免费金豆或选择休闲场"
+        "DAILY_ALREADY_CLAIMED" -> "今天的金豆已领取，明天再来吧"
+        "RELIEF_NOT_ELIGIBLE" -> "金豆不足 2,000 且没有进行中的牌局时，可以领取救济金豆"
+        "RELIEF_EXHAUSTED" -> "今天的救济金豆已领完，也可以回大厅玩单机"
         "CLIENT_UPDATE_REQUIRED" -> "本局需要更新客户端才能继续"
         "GAME_IN_PROGRESS" -> "这桌正在游戏中"
         "LOBBY_FULL" -> "房间暂时已满，请稍后重试"

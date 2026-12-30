@@ -125,9 +125,9 @@ internal class LobbyView(
                 if (RoomApi.walletSynced) "" else " · 未同步"
         } ?: "金豆 · 正在同步"
         supply.text = when {
-            wallet?.optBoolean("dailyAvailable") == true -> "每日补给 +2,000"
-            wallet?.optBoolean("reliefAvailable") == true -> "低余额补给可领取"
-            else -> "补给与金豆明细 ›"
+            wallet?.optBoolean("dailyAvailable") == true -> "每日赠豆 +2,000"
+            wallet?.optBoolean("reliefAvailable") == true -> "救济金豆可领取"
+            else -> "金豆福利与明细 ›"
         }
     }
 
