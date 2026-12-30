@@ -271,6 +271,18 @@ jobs:
           "$hash  $file" | Tee-Object -FilePath 'out/SHA256SUMS'
           "### $env:ABI cache hits" >> $env:GITHUB_STEP_SUMMARY
           "Export = ${{ steps.exported.outputs.cache-hit || 'false' }} | SDK = ${{ steps.sdk.outputs.cache-hit || 'skipped' }} | JS engine = ${{ steps.jsengine.outcome == 'skipped' && 'skipped' || steps.jsengine.outputs.cache-hit || 'false' }} | Gradle = ${{ steps.gradle.outputs.cache-hit || 'false' }} | transforms = ${{ steps.transforms.outputs.cache-hit || 'false' }} | tasks = ${{ steps.tasks.outputs.cache-hit || 'false' }} | native = ${{ steps.native.outputs.cache-hit || 'false' }}" >> $env:GITHUB_STEP_SUMMARY
+      - name: Preserve and verify the release R8 mapping
+        if: env.ANDROID_VARIANT == 'release'
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $mapping = @(Get-ChildItem table/build/android/proj/build -File -Filter mapping.txt -Recurse)
+          if ($mapping.Count -ne 1) { throw 'Expected exactly one R8 mapping' }
+          $text = Get-Content -Raw $mapping[0].FullName
+          if ($text -notmatch '(?m)^com\.cocos\.game\.LobbyView -> (?!com\.cocos\.game\.LobbyView:).+:') {
+            throw 'Business classes were not obfuscated'
+          }
+          New-Item -ItemType Directory out/r8 | Out-Null
+          Copy-Item (Join-Path $mapping[0].DirectoryName '*') out/r8
       - name: Save verified Android task outputs once
         if: matrix.abi == 'arm64-v8a' && steps.tasks.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

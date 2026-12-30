@@ -21,11 +21,18 @@ def audio_paths(apk):
 with zipfile.ZipFile(sys.argv[1]) as apk:
     assert apk.testzip() is None, "corrupt APK"
     classes = [entry for entry in apk.namelist() if entry.endswith(".dex")]
-    for name in ["RongxiaActivity", "LobbyView", "RoomActivity", "RoomApi", "LiveBridge", "SessionStore",
-                 "TableSounds", "AudioBankKt", "AccountForm", "RoomBoard", "GameSettings", "RulesView",
-                 "VoicePacks", "VoicePicker", "UiSounds", "UiMotion", "UiLoading"]:
+    release = os.environ.get("ANDROID_VARIANT") == "release"
+    required = ["RongxiaActivity", "RoomActivity", "LiveBridge", "RecorderBridge"]
+    ordinary = ["LobbyView", "RoomApi", "SessionStore", "TableSounds", "AudioBankKt", "AccountForm",
+                "RoomBoard", "GameSettings", "RulesView", "VoicePacks", "VoicePicker", "UiSounds",
+                "UiMotion", "UiLoading"]
+    for name in required + ([] if release else ordinary):
         marker = ("com/cocos/game/" + name + ";").encode()
         assert any(marker in apk.read(path) for path in classes), name
+    if release:
+        for name in ordinary:
+            marker = ("com/cocos/game/" + name + ";").encode()
+            assert all(marker not in apk.read(path) for path in classes), "Unoptimized class: " + name
     settings = json.loads(apk.read("assets/src/settings.json"))
     assert settings["launch"]["launchScene"] == "db://assets/Table.scene"
     assert settings["splashScreen"] == {"totalTime": 0}, "Unexpected engine splash screen"

@@ -10,6 +10,7 @@ import android.util.Log
 
 /** Preloaded offline PCM. All calls and load callbacks run on the main thread. */
 internal class TableSounds(private val context: Context, initial: VoicePack) {
+    private val effectAssets = mediaFiles(context, "sfx")
     private val pool = SoundPool.Builder()
         .setMaxStreams(6)
         .setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
@@ -46,18 +47,18 @@ internal class TableSounds(private val context: Context, initial: VoicePack) {
             }
         }
         for ((name, clip) in audioBank) if (!name.startsWith("vo_")) {
-            samples[name] = loadAsset("rongxia/sfx/$name.mp3").takeIf { it > 0 }
+            samples[name] = loadAsset(effectAssets[name]).takeIf { it > 0 }
                 ?: pool.load(context, clip.resource, 1)
         }
         for (name in listOf("rocketBlast", "endgameDeal", "landlord", "alert", "score", "flip")) {
-            loadAsset("rongxia/sfx/$name.mp3").takeIf { it > 0 }?.let { samples[name] = it }
+            loadAsset(effectAssets[name]).takeIf { it > 0 }?.let { samples[name] = it }
         }
         selectVoice(initial)
     }
 
     // Both compressed audio formats are stored as individual APK entries.
-    private fun loadAsset(path: String): Int = try {
-        context.assets.openFd(path).use { pool.load(it, 1) }
+    private fun loadAsset(path: String?): Int = try {
+        if (path == null) 0 else context.assets.openFd(path).use { pool.load(it, 1) }
     } catch (_: java.io.IOException) {
         0
     }

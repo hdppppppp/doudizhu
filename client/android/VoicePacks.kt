@@ -28,7 +28,9 @@ internal class VoicePacks(context: Context) {
                 add(VoicePack(id, pack.getString("language"), pack.getString("gender"), pack.getString("label"),
                     clips.keys().asSequence().associateWith { key ->
                         val clip = clips.getJSONArray(key)
-                        VoiceFile("rongxia/voice/$id/" + clip.getString(0), clip.getInt(1))
+                        val path = clip.getString(0)
+                        require(path.matches(mediaPath))
+                        VoiceFile(path, clip.getInt(1))
                     }))
             }
         }.also { require(it.isNotEmpty() && it.first().id == DEFAULT) }

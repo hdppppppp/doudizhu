@@ -192,7 +192,7 @@ def verified(path, expected):
             yield info.filename, data
 
 
-def packed_audio(media):
+def source_audio(media):
     index = json.loads((media / "index.json").read_text("utf-8"))
     packs = unique(index["packs"], lambda pack: pack["id"])
     require(index["version"] == 2 and 1 <= len(packs) <= 40 and next(iter(packs)) == MANDARIN,
@@ -233,6 +233,37 @@ def packed_audio(media):
         "clips": {key: clip[:2] for key, clip in pack["clips"].items()},
     } for pack in packs.values()]}
     yield "voice/index.json", json.dumps(runtime, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+
+
+def packed_audio(media):
+    # Runtime assets are addressed by content, never by the supplied filename.
+    # Identical clips across cues and languages share one APK entry. The source
+    # manifests and their provenance remain unchanged and are verified above.
+    entries = dict(source_audio(media))
+    paths = {name: 'media/' + sha256(data).hexdigest()[:24] + Path(name).suffix
+             for name, data in entries.items() if name.endswith(('.mp3', '.ogg'))}
+    emitted = {}
+    for name, data in entries.items():
+        if name in paths:
+            target = paths[name]
+            if target in emitted:
+                require(emitted[target] == data, 'Content-address collision')
+                continue
+            emitted[target] = data
+            yield target, data
+        elif name == 'voice/index.json':
+            index = json.loads(data)
+            for pack in index['packs']:
+                for clip in pack['clips'].values():
+                    clip[0] = 'rongxia/' + paths['voice/' + pack['id'] + '/' + clip[0]]
+            yield name, json.dumps(index, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        elif name == 'music/index.json':
+            index = {key: 'rongxia/' + paths['music/' + value] for key, value in json.loads(data).items()}
+            yield name, json.dumps(index, separators=(',', ':')).encode('utf-8')
+        else:
+            raise ValueError('Unexpected runtime audio entry: ' + name)
+    effects = {Path(name).stem: 'rongxia/' + path for name, path in paths.items() if name.startswith('sfx/')}
+    yield 'sfx/index.json', json.dumps(effects, separators=(',', ':')).encode('utf-8')
 
 
 def packed_music(media):
@@ -340,7 +371,7 @@ def configure(output):
 
 def check_apk(path, media):
     with ZipFile(path) as apk:
-        actual = {p for p in apk.namelist() if p.startswith(("assets/rongxia/voice/", "assets/rongxia/sfx/",
+        actual = {p for p in apk.namelist() if p.startswith(("assets/rongxia/media/", "assets/rongxia/voice/", "assets/rongxia/sfx/",
                                                            "assets/rongxia/music/"))}
         for name, data in packed_audio(media):
             entry = "assets/rongxia/" + name

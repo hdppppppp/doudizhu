@@ -10,7 +10,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
-import org.json.JSONObject
 
 /** One player for scene loops and one-shot settlement music, shared by both activities. */
 @Suppress("DEPRECATION")
@@ -64,15 +63,9 @@ internal object BackgroundMusic {
         audio = app!!.getSystemService(Context.AUDIO_SERVICE) as AudioManager
         enabled = app!!.getSharedPreferences("rongxia_music", Context.MODE_PRIVATE).getBoolean("enabled", true)
         try {
-            val index = app!!.assets.open("rongxia/music/index.json").bufferedReader().use { JSONObject(it.readText()) }
-            val expected = mapOf("lobby" to "MusicEx_Welcome.mp3",
-                "table" to "MusicEx_Normal.mp3", "urgent" to "MusicEx_Normal2.mp3",
-                "win" to "MusicEx_Win.mp3", "lose" to "MusicEx_Lose.mp3")
-            for ((scene, name) in expected) {
-                val file = index.getString(scene)
-                require(file == name)
-                tracks[scene] = file
-            }
+            val index = mediaFiles(app!!, "music")
+            require(index.keys == setOf("lobby", "table", "urgent", "win", "lose"))
+            tracks.putAll(index)
         } catch (error: Exception) {
             tracks.clear()
             Log.w("Rongxia", "Music index unavailable", error)
@@ -178,7 +171,7 @@ internal object BackgroundMusic {
                     }
                     true
                 }
-                app!!.assets.openFd("rongxia/music/" + tracks.getValue(selected)).use {
+                app!!.assets.openFd(tracks.getValue(selected)).use {
                     fresh.setDataSource(it.fileDescriptor, it.startOffset, it.length)
                 }
                 fresh.prepareAsync()

@@ -91,9 +91,13 @@ if (process.env.ANDROID_VARIANT === 'release') {
   replace(build, 'versionName "1.0"', 'versionName RX_VERSION_NAME');
   replace(build, /signingConfigs \{[\s\S]*?\n    \}\s*buildTypes \{/, 'buildTypes {');
   replace(build, /if \(project\.hasProperty\("RELEASE_STORE_FILE"\)\) \{\s*signingConfig signingConfigs.release\s*\}/, '');
-  // Java methods are called by their binary name from Cocos/JNI and TypeScript.
-  replace(build, 'minifyEnabled true', 'minifyEnabled false');
-  replace(build, 'shrinkResources true', 'shrinkResources false');
+  // Keep only the JNI/reflection surface; ordinary Kotlin and dependencies
+  // participate in R8 optimization, renaming and resource reachability analysis.
+  replace(build, "getDefaultProguardFile('proguard-android.txt')",
+    "getDefaultProguardFile('proguard-android-optimize.txt')");
+  copyFileSync('client/android/proguard-rules.pro', join(app, 'proguard-rules.pro'));
+  assert.match(readFileSync(build, 'utf8'), /minifyEnabled true/);
+  assert.match(readFileSync(build, 'utf8'), /shrinkResources true/);
   assert.doesNotMatch(readFileSync(build, 'utf8'), /signingConfig|RELEASE_STORE_FILE/);
 }
 replace(build, "apply plugin: 'com.android.application'", "$&\napply plugin: 'org.jetbrains.kotlin.android'");

@@ -36,9 +36,10 @@ internal object UiSounds {
         sound.setOnLoadCompleteListener { _, id, status ->
             if (status == 0) ready.add(id)
         }
+        val assets = mediaFiles(app, "sfx")
         for (cue in UiCue.entries) {
             val supplied = try {
-                app.assets.openFd("rongxia/sfx/${cue.key}.mp3").use { sound.load(it, 1) }
+                assets[cue.key]?.let { path -> app.assets.openFd(path).use { sound.load(it, 1) } } ?: 0
             } catch (_: java.io.IOException) {
                 0
             }

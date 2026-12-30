@@ -28,3 +28,5 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test hand input, exercises and motion paths without an emulator
         run: node --experimental-strip-types --test android/*.test.mjs
+      - name: Verify content-addressed audio and every runtime index reference
+        run: python ci/test-release-media.py
