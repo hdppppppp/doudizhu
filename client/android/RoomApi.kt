@@ -152,6 +152,13 @@ internal object RoomApi {
             remembered = token != null
         }
         if (token == null) return null
+        // The lobby already established this session. Still check for an active
+        // seat through the authenticated socket before offering another game.
+        if (username != null && walletSynced && wallet != null) {
+            RoomSocket.configure(token)
+            if (quick) refreshWallet()
+            return findRoom(quick)
+        }
         username = call("auth/me", "GET").getJSONObject("user").getString("username")
         RoomSocket.configure(token)
         refreshWallet(true)
@@ -209,7 +216,9 @@ internal object RoomApi {
     }
 
     fun acceptWallet(value: JSONObject) {
-        if (wallet == null || value.getLong("version") >= wallet!!.getLong("version")) wallet = value
+        val version = wallet?.getLong("version")
+        if (version == null || value.getLong("version") > version) ledger = null
+        if (version == null || value.getLong("version") >= version) wallet = value
         walletSynced = true
     }
 
@@ -222,7 +231,8 @@ internal object RoomApi {
 
     fun loadEntries(cursor: String? = null): JSONObject {
         val suffix = if (cursor == null) "" else "?cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")
-        return call("wallet/entries" + suffix, "GET").also { ledger = it }
+        // A later page must never be shown as page one on the next visit.
+        return call("wallet/entries" + suffix, "GET").also { if (cursor == null) ledger = it }
     }
 
     fun claim(kind: String) {

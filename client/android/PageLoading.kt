@@ -7,12 +7,14 @@ import android.text.SpannableString
 import android.text.Spanned
 import android.text.style.ReplacementSpan
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.animation.LinearInterpolator
 import android.widget.TextView
 import kotlin.math.roundToInt
 
 /** A request borrows the page's status line. It never covers a button or delays a result. */
-internal class PageLoading(private val board: RoomBoard) : View.OnAttachStateChangeListener {
+internal class PageLoading(private val board: RoomBoard) : View.OnAttachStateChangeListener,
+    ViewTreeObserver.OnWindowFocusChangeListener {
     private var line: TextView? = null
     private var original: CharSequence? = null
     private var color = 0
@@ -20,7 +22,7 @@ internal class PageLoading(private val board: RoomBoard) : View.OnAttachStateCha
     private var animator: ValueAnimator? = null
     private val reveal = Runnable {
         val view = line ?: return@Runnable
-        if (!view.isShown || view.windowVisibility != View.VISIBLE) return@Runnable
+        if (!view.isShown || !view.hasWindowFocus() || view.windowVisibility != View.VISIBLE) return@Runnable
         original = view.text
         color = view.currentTextColor
         val dots = Dots()
@@ -28,7 +30,7 @@ internal class PageLoading(private val board: RoomBoard) : View.OnAttachStateCha
         view.text = SpannableString(message + "…").apply {
             setSpan(dots, message.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        if (UiMotion.allowed()) {
+        if (board.motion && UiMotion.allowed()) {
             if (original.isNullOrEmpty()) {
                 view.alpha = 0f
                 view.animate().alpha(1f).setDuration(120L).start()
@@ -56,15 +58,20 @@ internal class PageLoading(private val board: RoomBoard) : View.OnAttachStateCha
     }
 
     override fun onViewAttachedToWindow(v: View) {
-        v.postDelayed(reveal, 260L)
+        v.viewTreeObserver.addOnWindowFocusChangeListener(this)
+        onWindowFocusChanged(v.hasWindowFocus())
     }
 
     override fun onViewDetachedFromWindow(v: View) = hide()
 
-    fun hide() {
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
         val view = line ?: return
+        restore(view)
+        if (hasFocus) view.postDelayed(reveal, 260L)
+    }
+
+    private fun restore(view: TextView) {
         view.removeCallbacks(reveal)
-        view.removeOnAttachStateChangeListener(this)
         animator?.cancel()
         animator = null
         original?.let {
@@ -74,6 +81,13 @@ internal class PageLoading(private val board: RoomBoard) : View.OnAttachStateCha
             view.setTextColor(color)
         }
         original = null
+    }
+
+    fun hide() {
+        val view = line ?: return
+        view.removeOnAttachStateChangeListener(this)
+        if (view.isAttachedToWindow) view.viewTreeObserver.removeOnWindowFocusChangeListener(this)
+        restore(view)
         line = null
     }
 

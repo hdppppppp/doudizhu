@@ -92,7 +92,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
         val selected = items.find { it.goods.id == productId } ?: if (pending) null else items.firstOrNull()
         items.forEachIndexed { index, item ->
             val y = if (items.size <= 3) 260 else 132 + 258 * (index / 3)
-            tile(item, 66 + 240 * (index % 3), y, item == selected, pending || opening) { onSelect(item.goods.id) }
+            tile(item, 66 + 240 * (index % 3), y, item == selected, pending) { onSelect(item.goods.id) }
         }
         val tip = when {
             opening -> ""
@@ -104,7 +104,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
         }
         val note = page.label(tip, 66, 637, 1148, 46, 22, if (synced && !pending) page.muted else page.danger)
         if (opening && selected == null) {
-            repeat(6) { i -> page.placeholder(66 + 240 * (i % 3), 132 + 258 * (i / 3), 220, 238) }
+            if (items.isEmpty()) repeat(6) { i -> page.placeholder(66 + 240 * (i % 3), 132 + 258 * (i / 3), 220, 238) }
             page.placeholder(879, 158, 250, 34)
             page.placeholder(935, 205, 138, 138)
         } else if (selected == null) {
@@ -117,7 +117,11 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
         }
         // Keep the exact pending order available even after an ownership push or a catalog change.
         when {
-            opening -> page.placeholder(818, 531, 372, 74)
+            opening -> {
+                if (selected == null || selected.goods == Goods.ROUND || selected.goods == Goods.DAY)
+                    page.placeholder(943, 464, 122, 60)
+                page.placeholder(818, 531, 372, 74)
+            }
             pending -> {
                 page.label("本次购买  $quantity 份", 811, 466, 386, 56, 25, accent, true)
                 action("重试确认购买结果", true) { onBuy(productId, quantity.toInt()) }

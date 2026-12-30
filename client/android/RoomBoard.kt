@@ -19,7 +19,7 @@ import kotlin.math.roundToInt
 
 // Match the lobby's 1280 x 720 design space. This board sits inside a scroll
 // view. Opening the keyboard reduces the viewport, never the size of its inputs.
-internal class RoomBoard(context: Context, private val motion: Boolean) : FrameLayout(context) {
+internal class RoomBoard(context: Context, val motion: Boolean) : FrameLayout(context) {
     private val arrange = mutableListOf<(Float, Int, Int) -> Unit>()
     private var canvasHeight = 0
     val ink = 0xff213f6b.toInt()
