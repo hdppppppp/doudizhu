@@ -6,7 +6,11 @@ import { Dealer } from './engine.ts';
 import { DealerStore } from './store.ts';
 import { check, DealerError, seat } from './types.ts';
 
-export function createDealerServer(dealer: Dealer, token: string) {
+export interface ServerExtensions {
+  routes?: Record<string, (body: unknown) => Promise<unknown>>;
+  health?: () => Promise<Record<string, unknown>>;
+}
+export function createDealerServer(dealer: Dealer, token: string, extensions: ServerExtensions = {}) {
   check(token.length >= 24, 'API_KEY_TOO_SHORT');
   const expected = Buffer.from('Bearer ' + token);
   return createServer(async (request, response) => {
@@ -15,14 +19,21 @@ export function createDealerServer(dealer: Dealer, token: string) {
       response.end(JSON.stringify(value));
     };
     if (request.method === 'GET' && request.url === '/healthz') {
-      send(200, { status: 'ready', ...dealer.store.health(), automaticDifficulty: dealer.automatic }); return;
+      try {
+        const extra = await extensions.health?.() ?? {};
+        send(extra.status === 'unavailable' ? 503 : 200, { status: 'ready', ...dealer.store.health(),
+          automaticDifficulty: dealer.automatic, ...extra });
+      } catch { send(503, { status: 'unavailable' }); }
+      return;
     }
     const received = Buffer.from(request.headers.authorization ?? '');
     if (received.length !== expected.length || !timingSafeEqual(received, expected)) { send(401, { error: 'UNAUTHORIZED' }); return; }
     try {
       check(request.method === 'POST', 'METHOD_NOT_ALLOWED', 405);
-      check(['/v1/deals', '/v1/policies', '/v1/results'].includes(request.url ?? ''), 'NOT_FOUND', 404);
-      const body = await readBody(request);
+      const extra = extensions.routes?.[request.url ?? ''];
+      check(['/v1/deals', '/v1/policies', '/v1/results'].includes(request.url ?? '') || extra, 'NOT_FOUND', 404);
+      const body = await readBody(request, extra ? 65536 : 8192);
+      if (extra) { send(200, await extra(body)); return; }
       const result = request.url === '/v1/deals' ? dealer.allocate(body) : request.url === '/v1/results' ? dealer.settle(body) : (() => {
         check(!!body && typeof body === 'object', 'INVALID_OBJECT');
         const input = body as Record<string, unknown>;
@@ -37,9 +48,9 @@ export function createDealerServer(dealer: Dealer, token: string) {
     }
   });
 }
-async function readBody(request: IncomingMessage): Promise<unknown> {
+async function readBody(request: IncomingMessage, limit = 8192): Promise<unknown> {
   check(request.headers['content-type']?.split(';')[0] === 'application/json', 'JSON_REQUIRED', 415);
-  if (Number(request.headers['content-length'] ?? 0) > 8192) {
+  if (Number(request.headers['content-length'] ?? 0) > limit) {
     request.resume();
     throw new DealerError('BODY_TOO_LARGE', 413);
   }
@@ -47,7 +58,7 @@ async function readBody(request: IncomingMessage): Promise<unknown> {
   let bytes = 0;
   for await (const chunk of request) {
     bytes += chunk.length;
-    check(bytes <= 8192, 'BODY_TOO_LARGE', 413);
+    check(bytes <= limit, 'BODY_TOO_LARGE', 413);
     chunks.push(chunk);
   }
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); }
