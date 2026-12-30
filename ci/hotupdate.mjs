@@ -64,8 +64,8 @@ export function installHotUpdate(project, repo = '.') {
   validateConfig(config);
   const variant = process.env.ANDROID_VARIANT || 'debug';
   assert.match(variant, /^(debug|release)$/);
-  const build = read(join(project, 'android.json'));
-  const abi = build.packages.android.appABIs[0];
+  // The pristine export cache intentionally excludes the temporary project config.
+  const abi = process.env.ABI || read(join(project, 'android.json')).packages.android.appABIs[0];
   assert.ok(['arm64-v8a', 'x86_64'].includes(abi));
   const data = join(project, 'build/android/data');
   const generated = {

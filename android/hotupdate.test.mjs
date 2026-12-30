@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import vm from 'node:vm';
 import test from 'node:test';
-import { allowedPath, digest, packHotUpdate, runtimeCompatibility, signCandidate } from '../ci/hotupdate.mjs';
+import { allowedPath, digest, installHotUpdate, packHotUpdate, runtimeCompatibility, signCandidate } from '../ci/hotupdate.mjs';
 
 const keys = generateKeyPairSync('rsa', { modulusLength: 3072 });
 const config = {
@@ -67,4 +67,21 @@ test('bootstrap selects verified resources before business modules and confirms 
   assert.equal(calls.includes('confirm'), false);
   events.get('draw')();
   assert.equal(calls.at(-1), 'confirm');
+});
+
+test('a cached export needs only its data and the workflow ABI, without the temporary project config', () => {
+  const root = mkdtempSync(join(tmpdir(), 'rongxia-cached-export-'));
+  const data = join(root, 'build/android/data');
+  mkdirSync(data, { recursive: true });
+  writeFileSync(join(data, 'main.js'), "System.import('cc').then(cc => { require('jsb-adapter/engine-adapter.js'); });");
+  const previous = process.env.ABI;
+  try {
+    process.env.ABI = 'x86_64';
+    const installed = installHotUpdate(root);
+    assert.equal(installed.abi, 'x86_64');
+    assert.ok(readFileSync(join(data, 'main.js'), 'utf8').startsWith('// RONGXIA_HOTUPDATE_BOOTSTRAP_V1'));
+  } finally {
+    if (previous === undefined) delete process.env.ABI;
+    else process.env.ABI = previous;
+  }
 });
