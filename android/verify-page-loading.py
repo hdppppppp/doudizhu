@@ -101,8 +101,13 @@ def record(page, output):
     visible = labels(nodes)
     if not any(name == ready and node.get('enabled') == 'true' for name, node in zip(visible, nodes)):
         raise AssertionError(f'{page}: destination control missing or disabled')
-    if page == 'history' and not {'关闭', '关闭战绩'}.intersection(visible):
-        raise AssertionError('History panel is missing')
+    if page == 'history':
+        if '关闭战绩' not in visible or not any(text.startswith(('查看详情，', '还没有已完成的对局')) for text in visible):
+            raise AssertionError('History did not display the results or its empty state')
+    if page == 'shop' and not any(text.startswith('单局记牌器，') for text in visible):
+        raise AssertionError('Shop did not display the catalog')
+    if page == 'wallet' and '第 1 页' not in visible:
+        raise AssertionError('Wallet did not open on page one')
     if any(text.startswith(('正在', '读取中')) for text in visible):
         raise AssertionError(f'{page}: loading indicator still visible')
     device.screen(page)
@@ -111,6 +116,40 @@ def record(page, output):
     time.sleep(.4)
     lobby()
     return inspect(page, output)
+
+
+def history_navigation():
+    lobby()
+    device.lobby_tap('战绩')
+    nodes = device.lobby_controls()
+    if '关闭战绩' not in labels(nodes):
+        raise AssertionError('Expected the history panel before switching tabs')
+    # These three tabs occupy the same positions in all history modes. Switch
+    # without waiting for network idle or tapping any underlying lobby items.
+    for mode in ('好友房', '经典斗地主', '单机斗地主'):
+        tab, = [n for n in nodes if n.get('text') == mode and n.get('clickable') == 'true']
+        x, y, right, bottom = map(int, re.findall(r'[0-9]+', tab.get('bounds')))
+        device.foreground()
+        device.adb('shell', 'input', 'tap', (x + right) // 2, (y + bottom) // 2)
+    nodes = device.lobby_controls()
+    if not any(n.get('text') == '单机斗地主' and n.get('selected') == 'true' for n in nodes):
+        raise AssertionError('A late response changed the selected tab')
+    if not any(text.startswith(('查看详情，', '还没有已完成的对局')) for text in labels(nodes)):
+        raise AssertionError('The local results did not settle')
+    if '下一页' in labels(nodes):
+        device.lobby_tap('下一页')
+        if '第 2 页' not in labels(device.lobby_controls()):
+            raise AssertionError('History did not reach the second page')
+        device.screen('history-page-two')
+        device.lobby_tap('上一页')
+        if '第 1 页' not in labels(device.lobby_controls()):
+            raise AssertionError('Previous page did not restore page one')
+        print('History pagination verified', flush=True)
+    else:
+        print('Only one local history page, skipping pagination', flush=True)
+    device.lobby_tap('关闭战绩')
+    lobby()
+    print('History tab switching and dismissal verified', flush=True)
 
 
 def main():
@@ -135,6 +174,8 @@ def main():
     for page in args.pages:
         count = record(page, device.out / (page + '.mp4'))
         print(page, count, 'frames checked, returned to lobby', flush=True)
+    if 'history' in args.pages:
+        history_navigation()
 
 
 if __name__ == '__main__':

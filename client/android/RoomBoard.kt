@@ -110,6 +110,20 @@ internal class RoomBoard(context: Context, val motion: Boolean) : FrameLayout(co
         }, x, y, w, h)
     }
 
+    // Keep the destination's artwork and text stable. Only controls added inside
+    // this block wait for confirmation, leaving navigation outside it usable.
+    fun preview(draw: () -> Unit) {
+        val first = childCount
+        draw()
+        for (i in first until childCount) {
+            val view = getChildAt(i)
+            if (view.isClickable || view.isFocusable) {
+                view.isEnabled = false
+                if (view is Button) view.alpha = minOf(view.alpha, .65f)
+            }
+        }
+    }
+
     fun label(title: String, x: Int, y: Int, w: Int, h: Int, size: Int, color: Int = ink,
               bold: Boolean = false, lines: Int = 1): TextView =
         place(TextView(context).apply {

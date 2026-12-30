@@ -51,6 +51,7 @@ class RoomActivity : Activity() {
     private var active = false
     private var busy = false
     private var reading = false
+    @Volatile private var closed = false
     private var polling = false
     private var recovering = false
     private var selectedTier = "casual"
@@ -105,9 +106,16 @@ class RoomActivity : Activity() {
 
     @Suppress("DEPRECATION")
     override fun finish() {
+        closed = true
         super.finish()
         val motion = intent.getBooleanExtra(MOTION, true) && UiMotion.allowed()
         overridePendingTransition(if (motion) R.anim.ui_hold else 0, if (motion) R.anim.ui_exit else 0)
+    }
+
+    override fun onDestroy() {
+        closed = true
+        loading.hide()
+        super.onDestroy()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -250,6 +258,7 @@ class RoomActivity : Activity() {
         page.back(backTitle) { finish() }
         val user = RoomApi.username
         val hasWallet = user != null && RoomApi.wallet != null
+        val current = RoomApi.current
         when {
             user == null && !RoomApi.remembered -> {
                 page.heading("账号登录", R.drawable.room_login)
@@ -262,25 +271,26 @@ class RoomActivity : Activity() {
                 showWallet(opening = true)
             }
             entry == SHOP -> showShop(opening = true)
-            entry == QUICK && RoomApi.current == null -> showClassic(opening = true)
+            entry == QUICK && current == null -> showClassic(opening = true)
+            user != null -> page.preview {
+                when {
+                    entry == ACCOUNT || entry == QUICK || current?.quick == true -> showAccount(user, current)
+                    current == null -> showEntrance(user)
+                    else -> showSeats(current)
+                }
+            }
             else -> {
                 if (entry == FRIENDS) page.heading("好友房", R.drawable.room_friends)
                 else page.heading(if (entry == QUICK) "经典斗地主" else "账号管理")
                 if (entry == FRIENDS) {
-                    if (user == null) page.placeholder(795, 211, 254, 32)
-                    else page.label("欢迎，$user", 676, 196, 492, 61, 31, page.ink, true)
+                    page.placeholder(795, 211, 254, 32)
                     page.placeholder(697, 273, 450, 86)
                     page.placeholder(700, 437, 224, 79)
                     page.placeholder(936, 431, 208, 85)
                     note = page.label("", 674, 523, 496, 48, 22, page.muted)
                 } else {
-                    if (user != null) {
-                        page.art(shopAvatar(RoomApi.wallet), 867, 186, 110, 110)
-                        page.label(user, 688, 303, 468, 50, 30, page.ink, true)
-                    } else {
-                        page.placeholder(867, 186, 110, 110)
-                        page.placeholder(795, 312, 254, 32)
-                    }
+                    page.placeholder(867, 186, 110, 110)
+                    page.placeholder(795, 312, 254, 32)
                     page.placeholder(697, 428, 450, 86)
                     note = page.label("", 675, 353, 494, 69, 22, page.muted)
                 }
@@ -340,7 +350,7 @@ class RoomActivity : Activity() {
             }
             entry == WALLET -> showWallet()
             entry == SHOP -> showShop(opening = busy && reading)
-            entry == QUICK && table == null -> showClassic()
+            entry == QUICK && table == null -> showClassic(opening = busy && reading)
             entry == ACCOUNT || entry == QUICK || table?.quick == true -> showAccount(user, table)
             table == null -> showEntrance(user)
             else -> showSeats(table)
@@ -433,7 +443,7 @@ class RoomActivity : Activity() {
             page.place(View(this).apply { background = if (chosen) page.shape(0xfffff1c8.toInt(), 0xffd99a25.toInt())
                 else page.shape(Color.WHITE, 0xffa2c6e8.toInt()) }, x, 252, 530, 224)
             page.linkButton(if (tier == "casual") "休闲场" else "标准场", x + 25, 263, 480, 61, 32) {
-                if (busy) return@linkButton
+                if (busy && !reading) return@linkButton
                 selectedTier = tier; startRequest = java.util.UUID.randomUUID().toString()
                 getSharedPreferences("bean_economy", MODE_PRIVATE).edit().putString("tier", tier).apply()
                 showPage()
@@ -447,7 +457,7 @@ class RoomActivity : Activity() {
             .apply { isEnabled = !opening && RoomApi.walletSynced && balance >= minimum; alpha = if (isEnabled) 1f else .5f }
         page.linkButton("金豆福利与明细", 94, 506, 300, 75, 25) { if (!busy) { entry = WALLET; openPage() } }
         page.linkButton("刷新余额", 913, 506, 274, 75, 25) { send("wallet") }
-        note = page.label(if (opening) "" else if (balance < minimum) "金豆不够啦，领些免费金豆再来玩吧"
+        note = page.label(if (opening && wallet == null) "" else if (balance < minimum) "金豆不够啦，领些免费金豆再来玩吧"
             else "倍数不限，最多赢或输自己的开局金豆。暂离后对局继续，超时自动出牌。", 86, 592, 1108, 52, 23, page.muted, lines = 2)
     }
 
@@ -712,8 +722,9 @@ class RoomActivity : Activity() {
         // actions in order and the newest foreground request owns the UI.
         if (action == "refresh") polling = true else busy = true
         val previous = room
+        val readOnly = action in setOf("restore", "wallet", "entries", "shop", "preview", "refresh")
         if (action != "refresh") {
-            reading = action in setOf("restore", "wallet", "entries", "shop", "preview")
+            reading = readOnly
             hideKeyboard()
             form?.loading(true)
             requestLabel = when (action) {
@@ -744,16 +755,20 @@ class RoomActivity : Activity() {
         }
         val app = applicationContext
         val quick = entry == QUICK
+        val walletPage = entry == WALLET
         val requestedTier = selectedTier
         val requestedStart = startRequest
         RoomApi.worker.execute {
+            // The shared worker also serves the next screen. Skip obsolete reads
+            // on a quick back tap, but never drop an order or a room mutation.
+            if (readOnly && closed) return@execute
             var entries: JSONObject? = null
             val result = runCatching {
                 when (action) {
-                    "restore" -> RoomApi.restore(app, quick).also { if (entry == WALLET && RoomApi.username != null) entries = RoomApi.loadEntries() }
-                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick).also { if (entry == WALLET) entries = RoomApi.loadEntries() }
+                    "restore" -> RoomApi.restore(app, quick).also { if (!closed && walletPage && RoomApi.username != null) entries = RoomApi.loadEntries() }
+                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick).also { if (!closed && walletPage) entries = RoomApi.loadEntries() }
                     "logout" -> RoomApi.logout()
-                    "wallet" -> { RoomApi.refreshWallet(); if (!quick) entries = RoomApi.loadEntries(); RoomApi.current }
+                    "wallet" -> { RoomApi.refreshWallet(); if (!closed && walletPage) entries = RoomApi.loadEntries(); RoomApi.current }
                     "shop" -> { RoomApi.refreshWallet(); RoomApi.current }
                     "equip" -> { RoomApi.equipFrame(code.takeIf { it.isNotEmpty() }); RoomApi.current }
                     "purchase" -> {
@@ -762,7 +777,7 @@ class RoomActivity : Activity() {
                         RoomApi.current
                     }
                     "entries" -> { entries = RoomApi.loadEntries(code); RoomApi.current }
-                    "daily", "relief" -> { RoomApi.claim(action); if (entry == WALLET) entries = RoomApi.loadEntries(); RoomApi.current }
+                    "daily", "relief" -> { RoomApi.claim(action); if (!closed && walletPage) entries = RoomApi.loadEntries(); RoomApi.current }
                     "quick" -> RoomApi.request(action, previous, body = JSONObject().put("economyVersion", 2)
                         .put("tierId", requestedTier).put("requestId", requestedStart))
                     else -> RoomApi.request(action, previous, code)

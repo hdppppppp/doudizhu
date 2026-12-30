@@ -95,7 +95,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
             tile(item, 66 + 240 * (index % 3), y, item == selected, pending) { onSelect(item.goods.id) }
         }
         val tip = when {
-            opening -> ""
+            opening && (!synced || selected == null) -> ""
             pending -> "上次购买结果待确认，重试不会重复扣豆"
             !synced || selected == null -> "商城暂未同步，请刷新重试"
             selected.goods == Goods.DAILY -> "商城和「我的金豆」每天合计可领取一次"
@@ -116,23 +116,21 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
             details(selected)
         }
         // Keep the exact pending order available even after an ownership push or a catalog change.
-        when {
-            opening -> {
-                if (selected == null || selected.goods == Goods.ROUND || selected.goods == Goods.DAY)
-                    page.placeholder(943, 464, 122, 60)
-                page.placeholder(818, 531, 372, 74)
+        fun controls() {
+            when {
+                pending -> {
+                    page.label("本次购买  $quantity 份", 811, 466, 386, 56, 25, accent, true)
+                    action("重试确认购买结果", true) { onBuy(productId, quantity.toInt()) }
+                }
+                selected == null -> if (opening) page.placeholder(818, 531, 372, 74)
+                selected.goods == Goods.DAILY -> action(if (daily) "免费领取" else "今日已领取", synced && daily, onDaily)
+                selected.owned -> action(if (selected.equipped) "卸下头像框" else "佩戴头像框", synced) {
+                    onEquip(if (selected.equipped) null else selected.goods.id)
+                }
+                else -> purchase(selected, quantity, onQuantity, onBuy)
             }
-            pending -> {
-                page.label("本次购买  $quantity 份", 811, 466, 386, 56, 25, accent, true)
-                action("重试确认购买结果", true) { onBuy(productId, quantity.toInt()) }
-            }
-            selected == null -> Unit
-            selected.goods == Goods.DAILY -> action(if (daily) "免费领取" else "今日已领取", synced && daily, onDaily)
-            selected.owned -> action(if (selected.equipped) "卸下头像框" else "佩戴头像框", synced) {
-                onEquip(if (selected.equipped) null else selected.goods.id)
-            }
-            else -> purchase(selected, quantity, onQuantity, onBuy)
         }
+        if (opening) page.preview(::controls) else controls()
         return note
     }
 

@@ -61,7 +61,10 @@ internal class HistoryView(
             send("watch:exit")
             return true
         }
-        if (detail == null) return false
+        if (detail == null) {
+            cancelDownload()
+            return false
+        }
         cancelDownload()
         detail = null
         draw()
