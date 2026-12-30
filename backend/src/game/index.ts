@@ -3,6 +3,7 @@ import { chooseBid, suggest } from './bot';
 import { beats, deck, identify, rankOf, sorted, type Combo, type Pattern } from './cards';
 import { chooseCall, chooseDouble, choosePlay } from './strategy';
 import { newProps, unseenCounts, type PropId, type SeatProps } from './props';
+import type { AiMatch } from '../ai/contracts';
 
 export class GameError extends Error {
   readonly code: string;
@@ -13,7 +14,7 @@ export class GameError extends Error {
   }
 }
 
-export type Action = 'bid' | 'double' | 'play' | 'pass' | 'use-prop';
+export type Action = 'bid' | 'double' | 'play' | 'pass' | 'use-prop' | 'reveal';
 export interface Payload {
   bid?: number;
   factor?: number;
@@ -68,6 +69,10 @@ export interface GameState {
   events: GameEvent[];
   // Absent on older saved games, which finish with their original rules.
   props?: SeatProps[];
+  revealed?: boolean[];
+  // Private server metadata, intentionally omitted by view().
+  externalBots?: true;
+  ai?: AiMatch;
 }
 
 function checkSeat(seat: number) {
@@ -86,6 +91,8 @@ function deal(game: GameState) {
   game.turn = randomInt(3);
   game.bids = [null, null, null];
   game.doubles = [null, null, null];
+  game.revealed?.fill(false);
+  game.multiplier = 1;
 }
 
 function turnDuration(game: GameState): number {
@@ -114,6 +121,7 @@ export function newGame(computers: boolean[], now: number): GameState {
     bids: [], highBid: 0, doubles: [], landlord: null, target: null, plays: [0, 0, 0],
     bombs: 0, multiplier: 1, spring: null, winner: null, scores: [0, 0, 0], events: [],
     props: computers.map(() => newProps()),
+    revealed: [false, false, false],
   };
   deal(game);
   game.deadline = now + turnDuration(game);
@@ -265,9 +273,31 @@ function apply(game: GameState, action: Action, payload: Payload, now: number, a
     game.turn === -1 ? 0 : now + turnDuration(game);
 }
 
+function revealOffer(game: GameState, seat: number): 0 | 2 | 3 {
+  if (!game.revealed || game.revealed[seat] || game.computers[seat]) return 0;
+  if (game.phase === 'bid' && !game.highBid && game.bids[seat] === null) return 3;
+  if (game.phase === 'double' && game.doubles[seat] === null) return 2;
+  return 0;
+}
+
 export function act(game: GameState, seat: number, action: Action, payload: Payload, now: number): void {
   checkSeat(seat);
   if (game.phase === 'settled') throw new GameError('GAME_OVER');
+  if (action === 'reveal') {
+    if (game.computers[seat]) throw new GameError('NOT_YOUR_TURN');
+    if (!game.revealed) throw new GameError('REVEAL_UNAVAILABLE');
+    if (game.revealed[seat]) throw new GameError('ALREADY_REVEALED');
+    const factor = revealOffer(game, seat);
+    if (!factor) throw new GameError('REVEAL_CLOSED');
+    if (now >= (game.doubling?.due[seat] ?? game.deadline)) throw new GameError('TURN_EXPIRED');
+    game.revealed[seat] = true;
+    game.multiplier *= factor;
+    game.version++;
+    game.events.push({ version: game.version, deal: game.deal, seat, action, factor,
+      remaining: game.hands[seat].length, auto: false, at: now });
+    // Revealing is independent of bidding/doubling choices and never extends a turn.
+    return;
+  }
   if (action === 'use-prop') {
     if (game.computers[seat]) throw new GameError('NOT_YOUR_TURN');
     if (payload?.prop !== 'recorder') throw new GameError('INVALID_PROP');
@@ -320,6 +350,7 @@ export function advance(game: GameState, now: number): void {
     const seat = game.turn;
     const hand = game.hands[seat];
     const computer = game.computers[seat];
+    if (game.phase === 'play' && computer && game.externalBots) return;
     if (game.phase === 'bid') {
       const value = !computer ? 0 : game.rulesVersion === 3
         ? chooseCall(hand, game.highBid > 0, !!game.finalRob) : chooseBid(hand, game.highBid);
@@ -329,6 +360,23 @@ export function advance(game: GameState, now: number): void {
       apply(game, cards.length ? 'play' : 'pass', { cards }, game.deadline, true);
     }
   }
+}
+
+export function applyBotDecision(game: GameState, expected: { gameId: string; version: number; seat: number; deal: number },
+  cards: string[] | undefined, now: number): { applied: boolean; fallback: boolean } {
+  if (game.gameId !== expected.gameId || game.version !== expected.version || game.deal !== expected.deal
+    || game.turn !== expected.seat || game.phase !== 'play' || !game.computers[expected.seat] || game.deadline > now) {
+    return { applied: false, fallback: false };
+  }
+  if (cards !== undefined) {
+    try {
+      apply(game, cards.length ? 'play' : 'pass', { cards }, now, true);
+      return { applied: true, fallback: false };
+    } catch (error) { if (!(error instanceof GameError)) throw error; }
+  }
+  const fallback = botPlay(game, expected.seat);
+  apply(game, fallback.length ? 'play' : 'pass', { cards: fallback }, now, true);
+  return { applied: true, fallback: cards !== undefined };
 }
 
 export function takeOver(game: GameState, seat: number, now: number): void {
@@ -346,6 +394,7 @@ export function takeOver(game: GameState, seat: number, now: number): void {
 
 export function view(game: GameState, seat: number, now: number) {
   checkSeat(seat);
+  const revealFactor = now < (game.doubling?.due[seat] ?? game.deadline) ? revealOffer(game, seat) : 0;
   return {
     gameId: game.gameId, rulesVersion: game.rulesVersion, version: game.version, phase: game.phase,
     turn: game.turn, landlord: game.landlord, highBid: game.highBid, bids: [...game.bids], deal: game.deal,
@@ -353,6 +402,9 @@ export function view(game: GameState, seat: number, now: number) {
     doubles: [...(game.doubles ?? [null, null, null])],
     kitty: game.phase === 'bid' ? [] : [...game.kitty],
     hand: [...game.hands[seat]], counts: game.hands.map(hand => hand.length),
+    canReveal: revealFactor > 0, revealFactor,
+    ...(game.revealed ? { revealed: [...game.revealed],
+      revealedHands: game.hands.map((hand, i) => game.revealed![i] ? [...hand] : null) } : {}),
     ...(game.props ? { props: { ...game.props[seat] } } : {}),
     ...(game.props?.[seat].recorderActive ? { recorder: unseenCounts(game.hands[seat], game.deal, game.events) } : {}),
     ...(game.phase === 'settled' ? { remainingHands: game.hands.map(hand => [...hand]) } : {}),

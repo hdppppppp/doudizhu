@@ -5,11 +5,12 @@ import { RoomsController } from './rooms.controller';
 import { RoomsService } from './rooms.service';
 import { RoomsLive } from './rooms-live';
 import { WalletModule } from '../wallet/wallet.module';
+import { AiService } from '../ai/ai.service';
 
 @Module({
   imports: [DatabaseModule, AuthModule, WalletModule],
   controllers: [RoomsController],
-  providers: [RoomsService, RoomsLive],
+  providers: [RoomsService, RoomsLive, AiService],
   exports: [RoomsLive],
 })
 export class RoomsModule {}

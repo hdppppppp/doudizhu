@@ -189,6 +189,57 @@ test('props work across service instances, survive reconnect and consume once un
   assert.equal(same.game.multiplier, 4);
 });
 
+test('HTTP and WS reveals publish only announced hands across instances and restore them on reconnect', async () => {
+  const peers = await Promise.all(players.map((p, i) => connect(i % 2, p)));
+  let room = await peers[0].room('create');
+  for (const peer of peers.slice(1, 3)) room = await peer.room('join', room);
+  for (const peer of peers.slice(1, 3)) room = await peer.room('ready', room);
+  room = await peers[0].room('start', room);
+  assert.ok(room.game && 'gameId' in room.game);
+  room = await peers[2].room('reveal', room, { gameId: room.game.gameId, version: room.game.version });
+  assert.ok(room.game && 'hand' in room.game);
+  assert.equal(room.game.multiplier, 3);
+  assert.equal(room.game.events.at(-1)!.factor, 3);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(room.game && 'gameId' in room.game);
+    const game = room.game;
+    room = await peers[game.turn].room('bid', room,
+      { gameId: game.gameId, version: game.version, bid: game.highBid ? 0 : 1 });
+  }
+  assert.ok(room.game && 'gameId' in room.game && room.game.phase === 'double');
+  const decision = { gameId: room.game.gameId, version: room.game.version };
+  room = await peers[1].room('reveal', room, decision);
+  assert.ok(room.game && 'hand' in room.game);
+  const guestHand = [...room.game.hand];
+  const earlyHand = [...room.game.revealedHands![2]!];
+  const views = await Promise.all(peers.slice(0, 3).map(peer => peer.pushed(room.revision)));
+  for (const [seat, own] of views.entries()) {
+    assert.ok(own.game && 'hand' in own.game);
+    assert.equal(own.game.multiplier, 6);
+    assert.deepEqual(own.game.revealed, [false, true, true]);
+    assert.deepEqual(own.game.revealedHands, [null, guestHand, earlyHand]);
+    assert.equal(own.game.canReveal, seat === 0);
+  }
+  const restored = (await new Peer(0, players[2]).next(frame => frame.type === 'ready')).room;
+  assert.ok(restored?.game && 'hand' in restored.game);
+  assert.deepEqual(restored.game.revealedHands, [null, guestHand, earlyHand]);
+  const request = { gameId: restored.game.gameId, version: restored.game.version };
+  room = await http(1, 'rooms/' + room.roomId + '/reveal', players[0], request) as Room;
+  assert.ok(room.game && 'hand' in room.game);
+  assert.equal(room.game.multiplier, 12);
+  assert.deepEqual(room.game.revealedHands, [room.game.hand, guestHand, earlyHand]);
+  assert.equal((await peers[0].request('reveal', room, request)).error, 'STALE_GAME');
+  const preview = await peers[3].room('preview', undefined, undefined, room.code);
+  assert.deepEqual(preview.game, { phase: 'double' });
+  await Promise.all(peers.slice(0, 3).map(peer => peer.room('double', room, { ...decision, factor: 1 })));
+  const current = await peers[0].room('refresh');
+  assert.ok(current.game && 'hand' in current.game);
+  assert.equal(current.game.phase, 'play');
+  assert.equal(current.game.multiplier, 12);
+  assert.equal(current.game.canReveal, false);
+  assert.deepEqual(current.game.revealedHands, room.game.revealedHands);
+});
+
 test('server deadline advances a table and pushes the move while clients send nothing', async () => {
   const peer = await connect(0, players[0]);
   const room = await peer.room('quick');
