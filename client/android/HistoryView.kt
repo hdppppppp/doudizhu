@@ -5,6 +5,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.os.Build
 import android.view.Gravity
+import android.view.View
 import android.widget.Button
 import android.widget.FrameLayout
 import org.json.JSONObject
@@ -16,15 +17,15 @@ internal class HistoryView(
     context: Context, motion: Boolean, private val dismiss: () -> Unit, private val login: () -> Unit
 ) : FrameLayout(context) {
     private val board = RoomBoard(context, motion)
-    private val progress = UiLoading(context)
+    private val progress = PageLoading(board)
     private val modes = listOf("quick" to "经典斗地主", "friends" to "好友房", "offline" to "单机斗地主")
     private var mode = if (RoomApi.username == null) "offline" else "quick"
-    private val cursors = mutableListOf<String?>(null)
+    private var cursors = listOf<String?>(null)
     private var response: JSONObject? = null
     private var detail: JSONObject? = null
     private var error: String? = null
     private var loading = false
-    private var request = 0
+    @Volatile private var request = 0
 
     init {
         setBackgroundColor(0xbb07234c.toInt())
@@ -37,7 +38,6 @@ internal class HistoryView(
             insets
         }
         addView(board, LayoutParams(-1, -1))
-        addView(progress, LayoutParams(-2, -2, Gravity.CENTER))
     }
 
     override fun onAttachedToWindow() {
@@ -47,6 +47,7 @@ internal class HistoryView(
 
     override fun onDetachedFromWindow() {
         request++
+        progress.hide()
         super.onDetachedFromWindow()
     }
 
@@ -57,17 +58,18 @@ internal class HistoryView(
         return true
     }
 
-    private fun load() {
+    private fun load(target: List<String?> = cursors) {
         val ticket = ++request
         val selected = mode
-        val before = cursors.last()
+        val before = target.last()
         loading = true
-        progress.show("读取战绩")
+        progress.hide()
         error = null
         detail = null
         draw()
         val app = context.applicationContext
         RoomApi.worker.execute {
+            if (ticket != request) return@execute
             val result = runCatching {
                 if (selected == "offline") OfflineHistory(app).page(before)
                 else {
@@ -79,8 +81,13 @@ internal class HistoryView(
                 if (!isAttachedToWindow || ticket != request) return@post
                 loading = false
                 progress.hide()
-                response = result.getOrNull()
                 error = result.exceptionOrNull()?.let { (it as? RoomError)?.reason ?: "NETWORK_ERROR" }
+                // Commit the page number together with its rows. A failed turn can
+                // be retried without losing the current list or skipping a cursor.
+                if (result.isSuccess) {
+                    response = result.getOrThrow()
+                    cursors = target
+                } else if (error == "LOGIN_REQUIRED") response = null
                 draw()
             }
         }
@@ -115,8 +122,7 @@ internal class HistoryView(
             board.linkButton(title, 81 + i * 368, 123, 358, 64, 29) {
                 if (mode != key || detail != null) {
                     mode = key
-                    cursors.clear()
-                    cursors.add(null)
+                    cursors = listOf(null)
                     response = null
                     load()
                 }
@@ -128,19 +134,21 @@ internal class HistoryView(
         }
         val record = detail
         if (record != null) return drawDetail(record)
-        val message = when {
-            loading && response == null -> ""
-            error == "LOGIN_REQUIRED" -> "登录后可查看账号的经典局和好友房战绩"
-            error != null -> "战绩暂时读取失败，请稍后重试"
-            else -> null
+        if (loading && response == null) {
+            repeat(5) { i ->
+                board.placeholder(83, 262 + i * 66, 1114, 58)
+            }
+            val status = board.label("", 83, 199, 1114, 53, 27, board.muted)
+            status.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            progress.show(status, "正在读取战绩")
+            return
         }
-        if (message != null) {
+        if (error != null && response == null) {
+            val needsLogin = error == "LOGIN_REQUIRED"
+            val message = if (needsLogin) "登录后可查看账号的经典局和好友房战绩" else "战绩暂时读取失败，请稍后重试"
             board.label(message, 98, 298, 1084, 100, 30, board.muted, lines = 2)
-            if (!loading) {
-                val needsLogin = error == "LOGIN_REQUIRED"
-                board.action(if (needsLogin) "登录 / 注册" else "重新读取", 440, 428, 400, 86, 30) {
-                    if (needsLogin) login() else load()
-                }
+            board.action(if (needsLogin) "登录 / 注册" else "重新读取", 440, 428, 400, 86, 30) {
+                if (needsLogin) login() else load()
             }
             return
         }
@@ -174,6 +182,11 @@ internal class HistoryView(
                 setTypeface(Typeface.DEFAULT, Typeface.BOLD)
                 isSoundEffectsEnabled = false
                 setOnClickListener {
+                    if (loading) {
+                        request++
+                        loading = false
+                        progress.hide()
+                    }
                     UiSounds.play(it)
                     detail = item
                     draw()
@@ -182,18 +195,21 @@ internal class HistoryView(
             }, 83, 262 + i * 66, 1114, 58, 27)
         }
         board.linkButton("上一页", 79, 600, 180, 60, 26) {
-            if (cursors.size > 1) { cursors.removeAt(cursors.lastIndex); load() }
+            if (!loading && cursors.size > 1) load(cursors.dropLast(1))
         }.apply {
-            isEnabled = cursors.size > 1
-            alpha = if (isEnabled) 1f else .35f
+            isEnabled = !loading && cursors.size > 1
+            alpha = if (cursors.size > 1) 1f else .35f
         }
-        board.label("第 ${cursors.size} 页", 490, 600, 300, 60, 25, board.muted)
+        val page = board.label(if (error == null) "第 ${cursors.size} 页" else "第 ${cursors.size} 页 · 翻页失败，请重试",
+            300, 600, 680, 60, 25, if (error == null) board.muted else board.danger)
+        page.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        if (loading) progress.show(page, "正在翻页")
         val next = data.optString("next").takeUnless { data.isNull("next") || it.isEmpty() }
         board.linkButton("下一页", 1019, 600, 180, 60, 26) {
-            if (next != null) { cursors.add(next); load() }
+            if (!loading && next != null) load(cursors + next)
         }.apply {
-            isEnabled = next != null
-            alpha = if (isEnabled) 1f else .35f
+            isEnabled = !loading && next != null
+            alpha = if (next != null) 1f else .35f
         }
         board.label(if (mode == "offline") "仅本机 · 保存最近 200 局，统计以保存记录为准"
             else "${RoomApi.username ?: ""} · 账号战绩 · 从更新后完成的对局开始记录",

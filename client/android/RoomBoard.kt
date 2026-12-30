@@ -103,6 +103,13 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
         else label(title, 683, 89, 478, 77, 44, ink, true)
     }
 
+    fun placeholder(x: Int, y: Int, w: Int, h: Int) {
+        place(View(context).apply {
+            background = shape(0x1a397fbd, radius = 10f)
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }, x, y, w, h)
+    }
+
     fun label(title: String, x: Int, y: Int, w: Int, h: Int, size: Int, color: Int = ink,
               bold: Boolean = false, lines: Int = 1): TextView =
         place(TextView(context).apply {

@@ -50,6 +50,7 @@ class RoomActivity : Activity() {
     private var room: WaitingRoom? = null
     private var active = false
     private var busy = false
+    private var reading = false
     private var polling = false
     private var recovering = false
     private var selectedTier = "casual"
@@ -58,7 +59,7 @@ class RoomActivity : Activity() {
     private var shopQuantity = "1"
     private var shopPending: JSONObject? = null
     private val ledgerPages = LedgerPages<JSONObject>()
-    private lateinit var loading: UiLoading
+    private lateinit var loading: PageLoading
     private var requestLabel = "准备牌局"
     private val refresh = Runnable { if (active && room?.mine != null && !busy) send("refresh") }
 
@@ -87,18 +88,12 @@ class RoomActivity : Activity() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(-1, -1))
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
-        loading = UiLoading(this).apply { background = page.shape(0xf5f7fbff.toInt(), radius = 18f) }
-        root.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = (20 * resources.displayMetrics.density).toInt()
-        })
+        loading = PageLoading(page)
         fitWindow(root)
         setContentView(root)
         taps = TapFeedback(window.decorView)
         window.drawGameToEdges()
-        page.heading(when (entry) { QUICK -> "经典斗地主"; WALLET -> "我的金豆"; SHOP -> "商城"; ACCOUNT -> "账号管理"; else -> "好友房" })
-        page.back("返回") { finish() }
-        note = page.label("", 681, 224, 482, 92, 25, page.danger, true, 2)
-        send("restore")
+        openPage()
         Log.i("Rongxia", "Native waiting room ready")
     }
 
@@ -186,7 +181,7 @@ class RoomActivity : Activity() {
     override fun onResume() {
         super.onResume()
         active = true
-        if (busy) loading.show(requestLabel)
+        if (busy) loading.show(note, requestLabel)
         BackgroundMusic.scene(false)
         BackgroundMusic.resume(this)
         RoomApi.watch(this) { latest, error, _ -> main.post {
@@ -243,6 +238,54 @@ class RoomActivity : Activity() {
         return true
     }
 
+    private val backTitle get() = if (intent.getBooleanExtra(FROM_LOBBY, false)) "回大厅" else "回牌桌"
+
+    // Use the destination's own frame from the first draw. Never offer a seat or a paid
+    // action until the current account and room have actually been checked.
+    private fun openPage() {
+        page.reset()
+        form = null
+        page.back(backTitle) { finish() }
+        val user = RoomApi.username
+        val hasWallet = user != null && RoomApi.wallet != null
+        when {
+            user == null && !RoomApi.remembered -> {
+                page.heading("账号登录", R.drawable.room_login)
+                page.placeholder(687, 224, 470, 87)
+                page.placeholder(687, 332, 470, 87)
+                note = page.label("", 676, 453, 492, 66, 26, page.muted)
+            }
+            entry == WALLET -> showWallet(opening = true)
+            entry == SHOP -> showShop(opening = true)
+            entry == QUICK && RoomApi.current == null -> {
+                beanPanel("经典斗地主 · 金豆场")
+                page.placeholder(100, 252, 530, 224)
+                page.placeholder(650, 252, 530, 224)
+                note = page.label("", 240, 496, 800, 91, 27, page.muted)
+            }
+            else -> {
+                if (entry == FRIENDS) page.heading("好友房", R.drawable.room_friends)
+                else page.heading(if (entry == QUICK) "经典斗地主" else "账号管理")
+                if (entry == ACCOUNT && user != null) {
+                    page.art(shopAvatar(RoomApi.wallet), 867, 186, 110, 110)
+                    page.label(user, 688, 303, 468, 50, 30, page.ink, true)
+                } else {
+                    page.placeholder(795, 211, 254, 32)
+                    page.placeholder(697, 273, 450, 86)
+                }
+                note = page.label("", 675, 372, 494, 69, 26, page.muted)
+            }
+        }
+        note.accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        // The lobby already validated this account. Store and wallet reads do not
+        // need another account lookup, wallet activation and waiting-room round trip.
+        send(when {
+            hasWallet && entry == SHOP -> "shop"
+            hasWallet && entry == WALLET -> "wallet"
+            else -> "restore"
+        })
+    }
+
     private fun showPage(registering: Boolean = false, initialName: String = "", animate: Boolean = false) {
         if (enterGame()) return
         hideKeyboard()
@@ -251,14 +294,13 @@ class RoomActivity : Activity() {
         scroll.scrollTo(0, 0)
         val table = room
         val user = RoomApi.username
-        val back = if (intent.getBooleanExtra(FROM_LOBBY, false)) "回大厅" else "回牌桌"
-        page.back(back) { if (!busy) finish() }
+        page.back(backTitle) { if (!busy || reading) finish() }
         when {
             recovering -> {
                 if (entry == FRIENDS) page.heading("好友房", R.drawable.room_friends)
                 else page.heading(if (entry == QUICK) "经典斗地主" else "账号管理")
                 note = page.label("", 681, 224, 482, 92, 25, page.danger, true, 2)
-                page.action("重新连接", 697, 346) { send("restore") }
+                page.action("重新连接", 697, 346) { if (!busy) openPage() }
                 page.linkButton("退出登录", 800, 478, 244, 80, 28) { send("logout") }
             }
             user == null -> {
@@ -310,7 +352,7 @@ class RoomActivity : Activity() {
         page.action(title, 697, 428, size = 34) {
             if (!busy) {
                 entry = if (table == null || quick) QUICK else FRIENDS
-                send("restore")
+                openPage()
             }
         }
         if (entry == FRIENDS && quick) {
@@ -328,13 +370,13 @@ class RoomActivity : Activity() {
 
     private fun amount(value: Long) = String.format(java.util.Locale.US, "%,d", value)
 
-    private fun showShop() {
+    private fun showShop(opening: Boolean = false) {
         val owner = RoomApi.username
         if (shopPending?.optString("owner") != owner) shopPending = null
         val order = shopPending
         note = ShopView(page, RoomApi.wallet, RoomApi.walletSynced).show(
             order?.getString("productId") ?: shopProduct, order?.getInt("quantity")?.toString() ?: shopQuantity,
-            pending = order != null,
+            pending = order != null, opening = opening,
             onSelect = { id ->
                 if (!busy && shopPending == null && shopProduct != id) {
                     shopProduct = id
@@ -380,13 +422,13 @@ class RoomActivity : Activity() {
         val minimum = if (selectedTier == "casual") 2000 else 20000
         page.action(if (selectedTier == "casual") "开始休闲场" else "开始标准场", 420, 496, 440, 91, 32) { send("quick") }
             .apply { isEnabled = RoomApi.walletSynced && balance >= minimum; alpha = if (isEnabled) 1f else .5f }
-        page.linkButton("金豆福利与明细", 94, 506, 300, 75, 25) { if (!busy) { entry = WALLET; showPage(); send("wallet") } }
+        page.linkButton("金豆福利与明细", 94, 506, 300, 75, 25) { if (!busy) { entry = WALLET; openPage() } }
         page.linkButton("刷新余额", 913, 506, 274, 75, 25) { send("wallet") }
         note = page.label(if (balance < minimum) "金豆不够啦，领些免费金豆再来玩吧"
             else "倍数不限，最多赢或输自己的开局金豆。暂离后对局继续，超时自动出牌。", 86, 592, 1108, 52, 23, page.muted, lines = 2)
     }
 
-    private fun showWallet() {
+    private fun showWallet(opening: Boolean = false) {
         beanPanel("我的金豆")
         val wallet = RoomApi.wallet ?: JSONObject()
         val synced = RoomApi.walletSynced
@@ -398,6 +440,18 @@ class RoomActivity : Activity() {
         if (synced && reserved > 0) {
             page.label("可用 " + amount(wallet.optLong("available")) + " · 对局占用 " + amount(reserved),
                 86, 331, 450, 40, 21, page.muted)
+        }
+        page.label("金豆明细", 596, 201, 300, 49, 29, page.ink, true)
+            .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+        if (opening) {
+            page.placeholder(96, 382, 430, 77)
+            page.placeholder(96, 511, 430, 77)
+            repeat(5) { i ->
+                page.placeholder(596, 273 + i * 44, 302, 21)
+                page.placeholder(1040, 273 + i * 44, 118, 21)
+            }
+            note = page.label("", 590, 504, 570, 65, 25, page.muted)
+            return
         }
         val daily = wallet.optBoolean("dailyAvailable")
         page.action(if (daily || !synced) "每日赠豆 +2,000" else "今日已领取", 96, 382, 430, 86, 28) { send("daily") }
@@ -415,8 +469,6 @@ class RoomActivity : Activity() {
             else -> "不足 2,000 时补至 3,000 · 今日剩余 $reliefRemaining 次"
         }
         page.label(reliefHint, 86, 600, 450, 47, 20, page.muted, lines = 2)
-        page.label("金豆明细", 596, 201, 300, 49, 29, page.ink, true)
-            .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
         page.linkButton("刷新记录", 990, 198, 180, 57, 23) { send("wallet") }
         val items = ledgerPages.items
         val names = mapOf("welcome" to "新手赠礼", "daily" to "每日赠豆", "relief" to "救济金豆",
@@ -632,26 +684,34 @@ class RoomActivity : Activity() {
         if (action == "refresh") polling = true else busy = true
         val previous = room
         if (action != "refresh") {
+            reading = action in setOf("restore", "wallet", "entries", "shop", "preview")
             hideKeyboard()
             form?.loading(true)
             requestLabel = when (action) {
-                "restore" -> when (entry) { QUICK -> "准备牌局"; WALLET -> "读取金豆"; SHOP -> "读取商城"; ACCOUNT -> "读取账号"; else -> "准备好友房" }
-                "login" -> "登录账号"
-                "register" -> "创建账号"
-                "logout" -> "退出账号"
-                "wallet", "entries" -> "读取金豆明细"
-                "daily", "relief" -> "领取金豆"
-                "shop" -> "读取商城"
-                "purchase" -> "确认购买"
-                "equip" -> "更新头像框"
-                "quick", "start" -> "准备牌局"
-                "create" -> "创建好友房"
-                "preview" -> "查看房间"
-                "join" -> "加入房间"
-                "leave" -> "离开房间"
-                else -> "更新房间"
+                "restore" -> when {
+                    RoomApi.username == null -> "正在检查登录状态"
+                    entry == QUICK -> "正在同步场次"
+                    entry == WALLET -> "正在读取金豆明细"
+                    entry == SHOP -> "正在同步商城"
+                    entry == ACCOUNT -> "正在同步账号"
+                    else -> "正在检查房间"
+                }
+                "login" -> "正在登录"
+                "register" -> "正在注册"
+                "logout" -> "正在退出登录"
+                "wallet", "entries" -> if (entry == QUICK) "正在刷新余额" else "正在读取金豆明细"
+                "daily", "relief" -> "正在领取金豆"
+                "shop" -> "正在同步商城"
+                "purchase" -> "正在确认购买"
+                "equip" -> "正在更新头像框"
+                "quick", "start" -> "正在准备牌局"
+                "create" -> "正在创建房间"
+                "preview" -> "正在查找房间"
+                "join" -> "正在加入房间"
+                "leave" -> "正在离开房间"
+                else -> "正在更新房间"
             }
-            loading.show(requestLabel)
+            loading.show(note, requestLabel)
         }
         val app = applicationContext
         val quick = entry == QUICK
@@ -687,6 +747,7 @@ class RoomActivity : Activity() {
                 } else {
                     loading.hide()
                     busy = false
+                    reading = false
                     form?.loading(false)
                 }
                 val error = result.exceptionOrNull()
@@ -706,7 +767,7 @@ class RoomActivity : Activity() {
                         return@Runnable
                     }
                     if (room != previous || action != "refresh" || note.tag == "error") {
-                        showPage(animate = action in setOf("restore", "register", "login", "logout", "create", "join"))
+                        showPage(animate = action in setOf("register", "login", "logout", "create", "join"))
                     }
                     if (entry == SHOP) {
                         val receipt = when (action) {
@@ -726,7 +787,7 @@ class RoomActivity : Activity() {
                             "INVENTORY_LIMIT", "REQUEST_CONFLICT", "WALLET_LIMIT", "WALLET_NOT_ACTIVE", "FRAME_ALREADY_OWNED")) {
                         shopPending = null
                     }
-                    if (entry == SHOP && action in setOf("purchase", "shop", "daily", "equip")) showPage()
+                    if (action == "wallet" || entry == SHOP && action in setOf("purchase", "shop", "daily", "equip")) showPage()
                     val authRequest = action in setOf("restore", "login", "register")
                     if (action == "logout" || (authRequest && (action == "restore" || RoomApi.username != null)) ||
                         cause in setOf("LOGIN_REQUIRED", "ROOM_NOT_FOUND", "NOT_SEATED")) {
