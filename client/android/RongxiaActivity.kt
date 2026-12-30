@@ -3,21 +3,16 @@ package com.cocos.game
 import android.animation.ValueAnimator
 import android.annotation.TargetApi
 import android.content.Intent
-import android.graphics.Color
-import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.util.Log
-import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
-import android.widget.ImageView
-import android.widget.TextView
 import android.window.OnBackInvokedCallback
 import android.window.OnBackInvokedDispatcher
 import com.cocos.lib.EngineAudioFocus
@@ -25,7 +20,6 @@ import io.github.hdppppppp.doudizhu.R
 import java.lang.ref.WeakReference
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.atomic.AtomicBoolean
-import kotlin.math.roundToInt
 
 class RongxiaActivity : AppActivity() {
     private data class LobbySettings(val voiceOn: Boolean, val soundOn: Boolean,
@@ -44,7 +38,8 @@ class RongxiaActivity : AppActivity() {
     private var returnFocus: View? = null
     private lateinit var tableSettings: RoomBoard
     private lateinit var taps: TapFeedback
-    private lateinit var loading: UiLoading
+    private val loading = PageLoading()
+    private var launch: LaunchView? = null
     private var resumed = false
     private var openingRoom = false
     private var switching = false
@@ -67,36 +62,11 @@ class RongxiaActivity : AppActivity() {
             isClickable = true
             setBackgroundResource(R.color.rongxia_blue)
         }
-        val size = resources.getDimensionPixelSize(R.dimen.rongxia_logo_size)
-        cover.addView(ImageView(this).apply {
-            setImageResource(R.mipmap.ic_launcher)
-            scaleType = ImageView.ScaleType.FIT_CENTER
-        }, FrameLayout.LayoutParams(size, size, Gravity.CENTER))
-        cover.addView(TextView(this).apply {
-            setText(R.string.app_name)
-            textSize = 26f
-            setTypeface(Typeface.DEFAULT, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            letterSpacing = .09f
-            setShadowLayer(3f, 0f, 2f, 0x55224069)
-            gravity = Gravity.CENTER
-            // Top padding moves the text below the logo without moving its center.
-            setPadding(0, size + (60 * resources.displayMetrics.density).roundToInt(), 0, 0)
-        }, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
+        launch = LaunchView(this).also { cover.addView(it, FrameLayout.LayoutParams(-1, -1)) }
         addContentView(cover, FrameLayout.LayoutParams(-1, -1))
         tableSettings = GameSettings.tableButton(this, ::showSettings)
         tableSettings.visibility = View.GONE
         addContentView(tableSettings, FrameLayout.LayoutParams(-1, -1))
-        loading = UiLoading(this).apply {
-            background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xf5f7fbff.toInt())
-                cornerRadius = 18 * resources.displayMetrics.density
-            }
-        }
-        addContentView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
-            bottomMargin = (20 * resources.displayMetrics.density).roundToInt()
-        })
-        loading.show("准备牌桌")
         voicePacks = VoicePacks(applicationContext)
         sounds = runCatching { TableSounds(applicationContext, voicePacks.selected) }.getOrElse {
             Log.w("Rongxia", "Audio unavailable", it)
@@ -118,6 +88,7 @@ class RongxiaActivity : AppActivity() {
         EngineAudioFocus.release(this)
         resumed = true
         openingRoom = false
+        launch?.let { loading.show(it.status, "正在准备大厅") }
         if (cover.visibility == View.VISIBLE) {
             lobby?.refresh()
             applySettings()
@@ -128,7 +99,6 @@ class RongxiaActivity : AppActivity() {
     }
 
     override fun onPause() {
-        loading.hide()
         resumed = false
         if (::taps.isInitialized) taps.clear()
         sounds?.pause()
@@ -147,6 +117,7 @@ class RongxiaActivity : AppActivity() {
         unregisterBack?.invoke()
         unregisterBack = null
         closeOverlay(immediate = true)
+        loading.hide()
         UiMotion.reset(cover)
         cover.removeAllViews()
         lobby = null
@@ -155,11 +126,12 @@ class RongxiaActivity : AppActivity() {
         super.onDestroy()
     }
 
-    private fun displayLobby() {
+    private fun displayLobby(returning: Boolean = false) {
         loading.hide()
         pendingBack.set(false)
         val entering = cover.visibility != View.VISIBLE || cover.alpha < 1f
-        switching = entering
+        val splash = launch
+        switching = entering || splash != null
         sounds?.play("stop")
         // Playback borrows the table surface, keeping the original history page
         // and its cursor attached until the user explicitly dismisses it.
@@ -168,14 +140,28 @@ class RongxiaActivity : AppActivity() {
         tableSettings.visibility = View.GONE
         val view = lobby ?: LobbyView(this, ::chooseMode, ::showRules, ::showSettings, ::showHistory).also {
             lobby = it
-            cover.removeAllViews()
             cover.addView(it, FrameLayout.LayoutParams(-1, -1))
         }
         cover.visibility = View.VISIBLE
         BackgroundMusic.scene(false)
         view.refresh()
         applySettings()
-        if (entering) UiMotion.enter(cover, settings?.motionOn ?: true, slide = false) { switching = false }
+        fun shown() {
+            if (splash != null) {
+                cover.removeView(splash)
+                launch = null
+            }
+            // The engine holds its last frame until this cover is opaque.
+            if (returning) pendingLobby.add("lobbyShown")
+            switching = false
+        }
+        if (switching) UiMotion.enter(if (splash != null) view else cover,
+            settings?.motionOn ?: true, slide = false) { shown() }
+        else {
+            // A return can beat the first draw of the preceding exit.
+            UiMotion.reset(cover)
+            shown()
+        }
         Log.i("Rongxia", "Native lobby ready")
     }
 
@@ -402,7 +388,7 @@ class RongxiaActivity : AppActivity() {
 
         @JvmStatic fun pollBack(): Boolean = current.get()?.pendingBack?.getAndSet(false) == true
 
-        @JvmStatic fun showLobby() = withActivity { it.displayLobby() }
+        @JvmStatic fun showLobby() = withActivity { it.displayLobby(returning = true) }
 
         // The first notification comes after Cocos has drawn the opening deal.
         @JvmStatic fun replayState(step: Int, last: Int, playing: Boolean, speed: Int) = withActivity { owner ->
@@ -415,9 +401,10 @@ class RongxiaActivity : AppActivity() {
             }
         }
 
-        @JvmStatic fun tableLoading(message: String) = withActivity {
-            if (message.isEmpty() || !it.resumed || it.cover.visibility == View.VISIBLE && !it.switching) it.loading.hide()
-            else it.loading.show(message)
+        @JvmStatic fun tableLoading(message: String) = withActivity { owner ->
+            val view = owner.lobby ?: return@withActivity
+            if (message.isEmpty() || owner.cover.visibility != View.VISIBLE || !owner.switching) owner.loading.hide()
+            else owner.loading.show(view.gameStatus, message)
         }
 
         @JvmStatic fun recordOffline(payload: String) {
@@ -431,6 +418,7 @@ class RongxiaActivity : AppActivity() {
 
         @JvmStatic fun hideLobby() = withActivity {
             val owner = it
+            owner.loading.hide()
             owner.switching = true
             UiMotion.exit(owner.cover, owner.settings?.motionOn ?: true, slide = false) {
                 owner.cover.visibility = View.GONE

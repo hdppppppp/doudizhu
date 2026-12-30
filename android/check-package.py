@@ -25,7 +25,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     required = ["RongxiaActivity", "RoomActivity", "LiveBridge", "RecorderBridge"]
     ordinary = ["LobbyView", "RoomApi", "SessionStore", "TableSounds", "AudioBankKt", "AccountForm",
                 "RoomBoard", "ShopView", "GameSettings", "RulesView", "VoicePacks", "VoicePicker", "UiSounds",
-                "UiMotion", "UiLoading", "PageLoading", "HistoryView", "ReplayControls", "HistoryCache", "OfflineReplays"]
+                "UiMotion", "LaunchView", "PageLoading", "HistoryView", "ReplayControls", "HistoryCache", "OfflineReplays"]
     for name in required + ([] if release else ordinary):
         marker = ("com/cocos/game/" + name + ";").encode()
         assert any(marker in apk.read(path) for path in classes), name

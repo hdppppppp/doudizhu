@@ -45,7 +45,14 @@ test('actual table deals into stable slots at 30/60/120 Hz and reuses opponent c
   }
 });
 
-test('reduced motion, early departure and the next deal leave no hidden cards or old tracks', () => {
+test('an early return holds the deal until the lobby is opaque, then clears it for the next game', t => {
+  let command = '';
+  const calls = [];
+  t.mock.method(readModule('cc').native.reflection, 'callStaticMethod', (_, method) => {
+    calls.push(method);
+    if (method === 'pollLobby') { const value = command; command = ''; return value; }
+    return method === 'animationsEnabled';
+  });
   const table = start();
   table.clock.reduced = true;
   begin(table);
@@ -53,12 +60,86 @@ test('reduced motion, early departure and the next deal leave no hidden cards or
   table.clock.reduced = false;
   table.startPractice('practice');
   table.clock.tick(.25);
+  const positions = table.hand.map(card => ({ ...card.node.position }));
   table.returnToLobby();
+  table.returnToLobby();
+  table.down({}); // A partially covered board must not inspect the touch.
+  for (let i = 0; i < 60; i++) table.update(1 / 60);
+  assert.equal(calls.filter(method => method === 'showLobby').length, 1);
+  assert.equal(table.board.active, true);
+  assert.equal(table.dealLayer.activeInHierarchy, true);
+  assert.deepEqual(table.hand.map(card => card.node.position), positions);
+  command = 'lobbyShown';
+  table.update(.1);
+  assert.equal(table.board.active, false);
   assert.equal(table.dealing, false);
   assert.equal(table.dealLayer.active, false);
   begin(table);
   table.clock.finish();
   settled(table, 17);
+});
+
+test('a slow table request borrows the title and restores the latest snapshot without covering the hand', t => {
+  let now = 1000;
+  t.mock.method(Date, 'now', () => now);
+  const nativeProgress = [];
+  t.mock.method(readModule('cc').native.reflection, 'callStaticMethod', (_, method, signature, text) => {
+    if (method === 'tableLoading') nativeProgress.push(text);
+    return method === 'animationsEnabled';
+  });
+  const table = start();
+  begin(table);
+  table.clock.finish();
+  const title = table.hud.room.string;
+  const hand = table.hand.map(c => ({ ...c.node.position }));
+  nativeProgress.length = 0;
+  table.tableLoading('确认倍数');
+  now += 200;
+  table.update(.1);
+  assert.equal(table.hud.room.string, title);
+  table.tableLoading('');
+  now += 500;
+  table.update(.1);
+  assert.equal(table.hud.room.string, title);
+  table.tableLoading('恢复牌局');
+  now += 300;
+  table.update(.1);
+  assert.equal(table.hud.room.string, '恢复牌局…');
+  const snapshot = structuredClone(table.live.table);
+  snapshot.game.highBid = 3;
+  table.hud.show(snapshot, true);
+  assert.equal(table.hud.room.string, '恢复牌局…');
+  table.tableLoading('');
+  assert.match(table.hud.room.string, /底分 3$/);
+  assert.deepEqual(table.hand.map(c => c.node.position), hand);
+  assert.deepEqual(nativeProgress, []);
+});
+
+test('a late recorder reply cannot reopen a rematch after returning to the lobby', t => {
+  const commands = [], replies = [];
+  t.mock.method(readModule('cc').native.reflection, 'callStaticMethod', (owner, method) => {
+    if (method === 'pollLobby') return commands.shift() || '';
+    if (owner.endsWith('/RecorderBridge') && method === 'poll') return replies.shift() || '';
+    return method === 'animationsEnabled';
+  });
+  const table = start();
+  begin(table);
+  table.startClassic();
+  const discarded = table.pendingClassic;
+  table.returnToLobby();
+  replies.push(JSON.stringify({ gameId: discarded.table().game.gameId, source: 'round' }));
+  commands.push('lobbyShown', 'classic');
+  table.update(.1);
+  assert.equal(table.board.active, false);
+  table.update(.1);
+  const next = table.pendingClassic;
+  assert.notEqual(next, discarded);
+  table.update(.1);
+  assert.equal(table.board.active, false);
+  replies.push(JSON.stringify({ gameId: next.table().game.gameId, source: 'none' }));
+  table.update(.1);
+  assert.equal(table.classic, next);
+  assert.equal(table.hud.recorderFrame.active, false);
 });
 
 test('a bid update while cards are arriving keeps their current poses and the remaining deal', () => {

@@ -14,6 +14,8 @@ export class TableSettlement {
     private winGlow?: Node;
     private loseGlow?: Node;
     private subtitle: Label;
+    private resultTitle = '';
+    private progress = '';
     private changeTitle: Label;
     private change: Label;
     private balance: Label;
@@ -64,6 +66,11 @@ export class TableSettlement {
         root.active = false;
     }
 
+    setProgress(text: string) {
+        this.progress = text;
+        this.subtitle.string = text || this.resultTitle;
+    }
+
     show(table: TableView, classic: boolean, open = false) {
         const { game: g, economy } = table;
         if (this.gameId !== g.gameId) {
@@ -83,8 +90,9 @@ export class TableSettlement {
         this.title.string = won ? '胜 利' : delta < 0 ? '本局失利' : '本局结束';
         this.title.color = new Color().fromHEX(won ? '#FFDD80' : '#BDE2FF');
         const spring = g.spring === 'spring' ? ' · 春天' : g.spring === 'reverse' ? ' · 反春' : '';
-        this.subtitle.string = (economy?.name ?? (classic ? '单机斗地主' : table.quick ? '免费经典局' : '好友房')) +
+        this.resultTitle = (economy?.name ?? (classic ? '单机斗地主' : table.quick ? '免费经典局' : '好友房')) +
             ' · ' + (g.winner === g.landlord ? '地主获胜' : '农民获胜') + spring;
+        this.subtitle.string = this.progress || this.resultTitle;
         this.changeTitle.string = economy ? '我的金豆变化' : '我的本局得分';
         this.change.string = amount(delta, true) + (economy ? ' 金豆' : ' 分');
         this.change.color = new Color().fromHEX(won ? '#B35216' : '#315C9A');

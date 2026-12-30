@@ -177,6 +177,9 @@ test('the actual table plays an archive with both hands visible and no game comm
   assert.equal(table.live.offline, false);
   command('exit');
   assert.equal(table.playback, undefined);
+  assert.equal(table.board.active, true);
+  pending = 'lobbyShown';
+  table.update(.1);
   assert.equal(table.board.active, false);
   assert.ok(invocations.some(c => c.method === 'showLobby'));
   assert.ok(!invocations.some(c => c.owner.endsWith('/LiveBridge') || c.owner.endsWith('/RecorderBridge') ||

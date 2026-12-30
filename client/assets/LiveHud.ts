@@ -17,6 +17,8 @@ export type Control = LiveAction | 'temp' | 'reset' | 'hint' | 'result';
 export class LiveHud {
     readonly root: Node;
     private room: Label;
+    private roomTitle = '';
+    private progress = '';
     private score: Label;
     private timer: Label;
     private timerFrame: Node;
@@ -188,7 +190,8 @@ export class LiveHud {
         }
         const economy = table.economy;
         const roomName = economy ? economy.name : classic ? '单机' : this.quick ? '经典' : '房间 ' + table.code;
-        this.room.string = roomName + '    ' + (economy ? '底注 ' + economy.baseCoins : '底分 ' + (g.highBid || 1));
+        this.roomTitle = roomName + '    ' + (economy ? '底注 ' + economy.baseCoins : '底分 ' + (g.highBid || 1));
+        this.room.string = this.progress || this.roomTitle;
         this.room.node.setPosition(0, 360 - (replay ? 94 : revealedHands(table).length ? 112 : 148), 0);
         this.selfName.string = Array.from(table.seats[table.mySeat]?.username || '玩家').slice(0, 7).join('');
         this.wallet.node.parent!.active = !!economy;
@@ -239,6 +242,11 @@ export class LiveHud {
             for (const control of [this.leave, this.wallet, this.revealButton, this.result, this.next,
                 ...this.auction, ...this.doubling, ...this.choices]) control.node.parent!.active = false;
         }
+    }
+
+    setProgress(text: string) {
+        this.progress = text;
+        this.room.string = text || this.roomTitle;
     }
 
     private showRecorder(table: TableView) {

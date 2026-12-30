@@ -40,7 +40,6 @@ internal object UiMotion {
     fun sync(value: Boolean) {
         val changed = enabled != value
         enabled = value
-        UiLoading.syncMotion()
         if (!value || !RongxiaActivity.animationsEnabled()) {
             transitions.values.toList().forEach { it.finish() }
         }

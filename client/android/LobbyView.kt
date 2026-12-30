@@ -45,6 +45,7 @@ internal class LobbyView(
     private val balance: FrameLayout
     private val beans: TextView
     private val syncStatus: TextView
+    val gameStatus: TextView
     private var sideInset = 0
     private var topInset = 0
     private var bottomInset = 0
@@ -109,6 +110,10 @@ internal class LobbyView(
         mode("牌型练习", R.drawable.lobby_practice, 813, 400, 202, 200) { onMode("practice") }
         mode("自由出牌", R.drawable.lobby_free, 1031, 400, 202, 200) { onMode("free") }
 
+        gameStatus = label(this, "", 345, 638, 590, 60, 24).apply {
+            importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
+            accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE
+        }
         val shop = button("商城", 948, 620, 132, 96) { onMode(RoomActivity.SHOP) }
         art(shop, R.drawable.shop_icon, 9, 7, 114, 79)
         val history = button("战绩", 1084, 620, 150, 96, onHistory)

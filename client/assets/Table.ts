@@ -59,6 +59,8 @@ export class Table extends Component {
     private live = new LiveSession(true);
     private classic?: Classic;
     private pendingClassic?: Classic;
+    private returning?: 'lobby' | 'room';
+    private progress?: { message: string, revealAt: number, shown: boolean };
     private playback?: Replay;
     private savedOffline = '';
     private paused = false;
@@ -238,6 +240,10 @@ export class Table extends Component {
 
     update(dt: number) {
         if (this.paused) return;
+        if (this.returning) {
+            this.syncRoom(dt);
+            return;
+        }
         if (this.playback) {
             if (isAndroid()) this.syncRoom(dt);
             const replay = this.playback;
@@ -256,6 +262,11 @@ export class Table extends Component {
         this.roundFx.tick(dt);
         this.clock.tick(dt);
         if (isAndroid()) this.syncRoom(dt);
+        if (this.returning) return;
+        if (this.progress && !this.progress.shown && Date.now() >= this.progress.revealAt) {
+            this.progress.shown = true;
+            this.showProgress(this.progress.message + '…');
+        }
         if (this.classic && !this.pendingClassic) {
             const table = this.classic.tick(Math.min(dt, .25));
             if (table) this.present(table, this.classic.now);
@@ -349,7 +360,24 @@ export class Table extends Component {
     }
 
     private tableLoading(message: string) {
-        if (isAndroid()) native.reflection.callStaticMethod(activity, 'tableLoading', '(Ljava/lang/String;)V', message);
+        // Only the lobby uses a native label. Never put a window over the hand.
+        if (!this.board.active) {
+            if (isAndroid()) native.reflection.callStaticMethod(activity, 'tableLoading', '(Ljava/lang/String;)V', message);
+            return;
+        }
+        if (!message) {
+            if (this.progress?.shown) this.showProgress('');
+            this.progress = undefined;
+        } else if (this.progress) {
+            if (this.progress.message === message) return;
+            this.progress.message = message;
+            if (this.progress.shown) this.showProgress(message + '…');
+        } else this.progress = { message, revealAt: Date.now() + 260, shown: false };
+    }
+
+    private showProgress(text: string) {
+        this.hud.setProgress(text);
+        this.settlement.setProgress(text);
     }
 
     private publishSettings() {
@@ -921,6 +949,7 @@ export class Table extends Component {
     }
 
     private hideLobby() {
+        if (this.returning) return;
         if (this.playback) return this.replayStatus();
         if (this.board.active) native.reflection.callStaticMethod(activity, 'hideLobby', '()V');
     }
@@ -1068,8 +1097,8 @@ export class Table extends Component {
             if (command && command.startsWith('watch:')) this.controlReplay(command.slice(6));
             return;
         }
-        this.pollIn = this.live.table && !this.classic ? .06 : .08;
-        if (!this.classic) {
+        this.pollIn = this.returning ? .016 : this.live.table && !this.classic ? .06 : .08;
+        if (!this.classic && !this.returning) {
             const reply = native.reflection.callStaticMethod(bridge, 'poll', '()Ljava/lang/String;');
             if (reply) this.receive(JSON.parse(reply), now);
         }
@@ -1078,6 +1107,10 @@ export class Table extends Component {
         if (mode === 'voice') this.toggleVoice();
         else if (mode === 'sound') this.toggleSound();
         else if (mode === 'motion') this.toggleMotion();
+        if (this.returning) {
+            if (mode === 'lobbyShown') this.finishReturn();
+            return;
+        }
         if (!this.board.active) {
             if (mode && mode.startsWith('replay:')) this.startReplay(mode.slice(7));
             else if (mode === 'classic') this.startClassic();
@@ -1178,10 +1211,28 @@ export class Table extends Component {
 
     private returnToLobby(openRoom = false) {
         if (!isAndroid()) return this.startPractice('practice');
+        if (this.returning) return;
+        this.returning = openRoom ? 'room' : 'lobby';
         if (!this.playback && this.live.table && !this.classic) native.reflection.callStaticMethod(bridge, 'detach', '()V');
         this.playback = undefined;
+        this.pendingClassic = undefined;
         this.classic = undefined;
         this.live = new LiveSession(true);
+        this.pending = this.stroke = this.emptyTouch = undefined;
+        this.clock.clear();
+        this.fx.clear();
+        this.roundFx.clear();
+        this.roundSounds.clear();
+        this.pollIn = 0;
+        native.reflection.callStaticMethod(activity, 'showLobby', '()V');
+        this.publishSettings();
+    }
+
+    // The native cover fades over the real last frame, even on a slow device.
+    private finishReturn() {
+        const openRoom = this.returning === 'room';
+        this.returning = undefined;
+        this.tableLoading('');
         this.dealing = false;
         this.dealLayer.active = false;
         this.board.active = false;
@@ -1191,10 +1242,6 @@ export class Table extends Component {
         this.revealedKey = '';
         this.backPending = false;
         this.replayIn = 0;
-        this.fx.clear();
-        this.roundFx.clear();
-        this.roundSounds.clear();
-        this.clock.clear();
         this.flare.clear();
         this.hud.cancelLeave();
         // Leaving mid-animation must not carry a pulsing practice caption
@@ -1202,9 +1249,6 @@ export class Table extends Component {
         this.previous.node.setScale(1, 1, 1);
         this.count.node.setScale(1, 1, 1);
         this.buttons.forEach(button => button.node.setScale(1, 1, 1));
-        this.pending = this.stroke = undefined;
-        native.reflection.callStaticMethod(activity, 'showLobby', '()V');
-        this.publishSettings();
         console.log('[Rongxia] lobby resumed');
         if (openRoom) native.reflection.callStaticMethod(activity, 'openRoom', '()V');
     }
@@ -1489,7 +1533,7 @@ export class Table extends Component {
 
     private down(e: EventTouch) {
         this.emptyTouch = undefined;
-        if (this.playback || !this.board.active || this.stroke || this.pending || this.replayIn > 0) return;
+        if (this.playback || this.returning || !this.board.active || this.stroke || this.pending || this.replayIn > 0) return;
         const { x, y } = this.point(e);
         const button = this.hit(x, y);
         if (button) {

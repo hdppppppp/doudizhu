@@ -13,7 +13,7 @@ import android.widget.TextView
 import kotlin.math.roundToInt
 
 /** A request borrows the page's status line. It never covers a button or delays a result. */
-internal class PageLoading(private val board: RoomBoard) : View.OnAttachStateChangeListener,
+internal class PageLoading(private val board: RoomBoard? = null) : View.OnAttachStateChangeListener,
     ViewTreeObserver.OnWindowFocusChangeListener {
     private var line: TextView? = null
     private var original: CharSequence? = null
@@ -26,11 +26,11 @@ internal class PageLoading(private val board: RoomBoard) : View.OnAttachStateCha
         original = view.text
         color = view.currentTextColor
         val dots = Dots()
-        if (color == board.danger) view.setTextColor(board.muted)
+        if (board != null && color == board.danger) view.setTextColor(board.muted)
         view.text = SpannableString(message + "…").apply {
             setSpan(dots, message.length, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
-        if (board.motion && UiMotion.allowed()) {
+        if (board?.motion != false && UiMotion.allowed()) {
             if (original.isNullOrEmpty()) {
                 view.alpha = 0f
                 view.animate().alpha(1f).setDuration(120L).start()

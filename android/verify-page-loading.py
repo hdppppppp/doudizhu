@@ -22,6 +22,7 @@ PAGES = {
     'friends': ('好友房', '查看房间'),
     'classic': ('经典斗地主', '刷新余额'),
     'history': ('战绩', '单机斗地主'),
+    'practice': ('牌型练习', '设置'),
 }
 
 
@@ -34,6 +35,8 @@ def inspect(page, path):
     opaque = sample[:, :, 3] > 245
     empty, wrong = [], []
     frames = 0
+    first = None
+    saw_hand = returned = False
     try:
         while True:
             ok, image = video.read()
@@ -47,7 +50,18 @@ def inspect(page, path):
             frame = cv2.resize(image[y:height-y, x:width-x], (320, 180), interpolation=cv2.INTER_AREA)
             # A sky-only or solid-color frame lacks the edges of even an empty
             # board. Check every frame because the flash can last just one.
-            if cv2.countNonZero(cv2.Canny(frame, 50, 140)) < 600:
+            edges = cv2.Canny(frame, 50, 140)
+            if page == 'practice':
+                # The wood grain alone has enough edges to pass the full-frame
+                # check. An empty table has no controls or faces above it.
+                edges = edges[10:120]
+                if first is None:
+                    first = frame
+                if (frame[115:166].min(axis=2) > 180).mean() > .55:
+                    saw_hand = True
+                if saw_hand:
+                    returned = cv2.absdiff(first, frame).mean() < 12
+            if cv2.countNonZero(edges) < 600:
                 empty.append(ms)
             if page in ('wallet', 'shop', 'classic'):
                 diff = cv2.absdiff(frame[42:172, 6:158], sample[:, :, :3])
@@ -57,6 +71,8 @@ def inspect(page, path):
         video.release()
     if frames < 2 or empty or wrong:
         raise AssertionError(f'{page}: {frames} frames, blank at {empty[:5]} ms, unrelated panel at {wrong[:5]} ms')
+    if page == 'practice' and not returned:
+        raise AssertionError('Expected a visible practice hand followed by the original lobby')
     return frames
 
 
@@ -83,20 +99,32 @@ def record(page, output):
     remote = '/data/local/tmp/rongxia-loading-' + str(time.time_ns()) + '.mp4'
     if device.device() != device.target:
         raise RuntimeError('Device changed before recording')
+    duration = 12 if page == 'practice' else 5
     with subprocess.Popen([device.mumu / 'adb.exe', '-s', device.target[2], 'shell', 'screenrecord',
-                           '--bit-rate', '7000000', '--time-limit', '5', remote]) as recorder:
+                           '--bit-rate', '7000000', '--time-limit', str(duration), remote]) as recorder:
         try:
             time.sleep(.35)
             if recorder.poll() is not None:
                 raise RuntimeError('Recording did not start')
             device.foreground()
             device.adb('shell', 'input', 'tap', (x + right) // 2, (y + bottom) // 2)
-            if recorder.wait(timeout=13) != 0:
+            if page == 'practice':
+                time.sleep(2)
+                controls = labels(device.lobby_controls())
+                if ready not in controls or '战绩' in controls:
+                    raise AssertionError('Practice table did not open')
+                device.screen(page)
+                device.foreground()
+                device.adb('shell', 'input', 'keyevent', 'KEYCODE_BACK')
+            if recorder.wait(timeout=duration + 8) != 0:
                 raise RuntimeError('Recording failed')
             device.foreground()
             device.adb('pull', remote, output)
         finally:
             device.adb('shell', 'rm', '-f', remote, check=False)
+    if page == 'practice':
+        lobby()
+        return inspect(page, output)
     nodes = device.lobby_controls()
     visible = labels(nodes)
     if not any(name == ready and node.get('enabled') == 'true' for name, node in zip(visible, nodes)):
