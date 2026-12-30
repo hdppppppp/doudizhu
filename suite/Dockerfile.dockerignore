@@ -1,0 +1,13 @@
+**
+!backend/
+!backend/dist/
+!backend/dist/game/
+!backend/dist/game/**
+!dealer/
+!dealer/package.json
+!dealer/dist/
+!dealer/dist/**
+!suite/
+!suite/*.mjs
+!suite/demo/
+!suite/demo/**

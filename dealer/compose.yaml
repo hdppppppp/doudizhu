@@ -1,0 +1,23 @@
+services:
+  dealer:
+    image: rongxia-dealer:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8010:8010"
+    environment:
+      DEALER_API_KEY_FILE: /run/secrets/dealer_api_key
+      DEALER_AUTOMATIC_DIFFICULTY: "1"
+    volumes:
+      - dealer-data:/data
+      - ./secrets/dealer_api_key:/run/secrets/dealer_api_key:ro
+      - ./pool:/packs:ro
+    cpus: 0.25
+    mem_limit: 192m
+    pids_limit: 64
+    read_only: true
+    tmpfs:
+      - /tmp:size=96m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+volumes:
+  dealer-data:
