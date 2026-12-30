@@ -130,7 +130,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
                 else -> purchase(selected, quantity, onQuantity, onBuy)
             }
         }
-        if (opening) page.preview(::controls) else controls()
+        if (opening) page.preview { controls() } else controls()
         return note
     }
 
