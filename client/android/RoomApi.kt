@@ -220,9 +220,9 @@ internal object RoomApi {
         } catch (e: Exception) { walletSynced = false; throw e }
     }
 
-    fun loadEntries(cursor: String? = null) {
+    fun loadEntries(cursor: String? = null): JSONObject {
         val suffix = if (cursor == null) "" else "?cursor=" + java.net.URLEncoder.encode(cursor, "UTF-8")
-        ledger = call("wallet/entries" + suffix, "GET")
+        return call("wallet/entries" + suffix, "GET").also { ledger = it }
     }
 
     fun claim(kind: String) {

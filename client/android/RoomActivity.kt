@@ -53,7 +53,7 @@ class RoomActivity : Activity() {
     private var recovering = false
     private var selectedTier = "casual"
     private var startRequest = java.util.UUID.randomUUID().toString()
-    private var ledgerOffset = 0
+    private val ledgerPages = LedgerPages<JSONObject>()
     private val refresh = Runnable { if (active && room?.mine != null && !busy) send("refresh") }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -361,16 +361,15 @@ class RoomActivity : Activity() {
             else -> "不足 2,000 时补至 3,000 · 今日剩余 $reliefRemaining 次"
         }
         page.label(reliefHint, 86, 600, 450, 47, 20, page.muted, lines = 2)
-        page.label("金豆明细", 596, 201, 390, 49, 29, page.ink, true)
+        page.label("金豆明细", 596, 201, 300, 49, 29, page.ink, true)
             .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
-        val ledger = RoomApi.ledger
-        val items = ledger?.optJSONArray("items")
+        page.linkButton("刷新记录", 990, 198, 180, 57, 23) { send("wallet") }
+        val items = ledgerPages.items
         val names = mapOf("welcome" to "新手赠礼", "daily" to "每日赠豆", "relief" to "救济金豆",
             "reserve" to "对局占用", "normal" to "牌局结算", "forfeit" to "认输扣除", "void" to "对局取消")
-        if (items == null || items.length() == 0) page.label(if (items == null) "收支记录暂未加载" else "还没有金豆收支记录",
+        if (items.isEmpty()) page.label(if (!ledgerPages.loaded) "收支记录暂未加载" else "还没有金豆收支记录",
             590, 335, 570, 65, 25, page.muted)
-        else for (i in 0 until minOf(6, items.length()-ledgerOffset)) {
-            val item = items.getJSONObject(ledgerOffset+i)
+        else for ((i, item) in items.withIndex()) {
             val delta = item.getLong("delta")
             val kind = item.getString("kind")
             val value = if (kind == "reserve") amount(item.getLong("reservedDelta"))
@@ -387,12 +386,16 @@ class RoomActivity : Activity() {
                 .gravity = Gravity.RIGHT or Gravity.CENTER_VERTICAL
             page.place(View(this).apply { setBackgroundColor(0xffdbeaf5.toInt()) }, 596, y + 43, 562, 1)
         }
-        page.linkButton("刷新记录", 578, 536, 275, 64, 25) { ledgerOffset = 0; send("wallet") }
-        val hasMore = items != null && (ledgerOffset+6 < items.length() || !ledger!!.isNull("nextCursor"))
-        page.linkButton("更早记录", 874, 536, 275, 64, 25) {
-            if (items != null && ledgerOffset+6 < items.length()) { ledgerOffset += 6; showPage() }
-            else ledger?.optString("nextCursor")?.takeIf { it.isNotEmpty() }?.let { send("entries", it) }
-        }.apply { isEnabled = hasMore; alpha = if (hasMore) 1f else .4f }
+        page.linkButton("上一页", 586, 536, 180, 64, 25) {
+            if (!busy && ledgerPages.hasPrevious) { ledgerPages.previous(); showPage() }
+        }.apply { isEnabled = ledgerPages.hasPrevious; alpha = if (isEnabled) 1f else .4f }
+        page.label("第 ${ledgerPages.page} 页", 776, 536, 192, 64, 23, page.muted)
+        page.linkButton("下一页", 978, 536, 180, 64, 25) {
+            if (!busy) {
+                if (ledgerPages.next()) showPage()
+                else ledgerPages.nextCursor?.let { send("entries", it) }
+            }
+        }.apply { isEnabled = ledgerPages.hasNext; alpha = if (isEnabled) 1f else .4f }
         note = page.label(when {
             !synced -> "余额暂时无法获取，请刷新重试"
             reserved > 0 -> "对局占用的金豆将在本局结束后结算"
@@ -578,14 +581,15 @@ class RoomActivity : Activity() {
         val requestedTier = selectedTier
         val requestedStart = startRequest
         RoomApi.worker.execute {
+            var entries: JSONObject? = null
             val result = runCatching {
                 when (action) {
-                    "restore" -> RoomApi.restore(app, quick).also { if (entry == WALLET && RoomApi.username != null) RoomApi.loadEntries() }
-                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick).also { if (entry == WALLET) RoomApi.loadEntries() }
+                    "restore" -> RoomApi.restore(app, quick).also { if (entry == WALLET && RoomApi.username != null) entries = RoomApi.loadEntries() }
+                    "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick).also { if (entry == WALLET) entries = RoomApi.loadEntries() }
                     "logout" -> RoomApi.logout()
-                    "wallet" -> { RoomApi.refreshWallet(); RoomApi.loadEntries(); ledgerOffset = 0; RoomApi.current }
-                    "entries" -> { RoomApi.loadEntries(code); ledgerOffset = 0; RoomApi.current }
-                    "daily", "relief" -> { RoomApi.claim(action); RoomApi.loadEntries(); ledgerOffset = 0; RoomApi.current }
+                    "wallet" -> { RoomApi.refreshWallet(); entries = RoomApi.loadEntries(); RoomApi.current }
+                    "entries" -> { entries = RoomApi.loadEntries(code); RoomApi.current }
+                    "daily", "relief" -> { RoomApi.claim(action); entries = RoomApi.loadEntries(); RoomApi.current }
                     "quick" -> RoomApi.request(action, previous, body = JSONObject().put("economyVersion", 1)
                         .put("tierId", requestedTier).put("requestId", requestedStart))
                     else -> RoomApi.request(action, previous, code)
@@ -602,6 +606,13 @@ class RoomActivity : Activity() {
                 }
                 val error = result.exceptionOrNull()
                 if (error == null) {
+                    entries?.let { response ->
+                        val rows = response.getJSONArray("items")
+                        val items = List(rows.length()) { rows.getJSONObject(it) }
+                        val cursor = if (response.isNull("nextCursor")) null else response.getString("nextCursor")
+                        if (action == "entries") ledgerPages.append(items, cursor)
+                        else ledgerPages.replace(items, cursor)
+                    }
                     recovering = false
                     room = result.getOrNull()
                     if (action == "logout" && entry == ACCOUNT) {
