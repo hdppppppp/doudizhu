@@ -80,6 +80,8 @@ test('each offline hand has one human and two computers, hides the kitty and sup
 test('idle offline games advance on the foreground clock through timeout and settlement', () => {
   const match = new Classic();
   const first = match.table().game;
+  assert.equal(match.completedReplay(), undefined);
+  assert.equal('replay' in first, false);
   assert.equal(first.deadline, first.turn === 0 ? 10000 : 1000);
   assert.equal(match.tick(.5), null);
   const table = match.tick(first.deadline / 1000 - .5);
@@ -88,6 +90,12 @@ test('idle offline games advance on the foreground clock through timeout and set
   assert.equal(table.game.events[0].seat, first.turn);
   const end = match.tick(3600).game;
   assert.equal(end.phase, 'settled');
+  const archive = match.completedReplay();
+  assert.equal(archive.version, 1);
+  assert.equal(archive.steps.at(-1).phase, 'settled');
+  assert.deepEqual(archive.deals[0].hands[0], first.hand);
+  assert.deepEqual(archive.steps.map(step => step.event), end.events);
+  assert.equal('replay' in end, false);
   assert.ok(end.events.every(event => event.auto));
   assert.ok(end.events.some(event => event.seat === 0 && event.action !== 'bid'));
   assert.equal(match.tick(10), null);

@@ -164,7 +164,7 @@ export class LiveHud {
         this.next = draw.button(800, actionY, 270, '再来一局', '#FFCE5B', '#FFF3A7', '#733413', () => run('next'));
     }
 
-    show(table: TableView, classic: boolean) {
+    show(table: TableView, classic: boolean, replay = false) {
         const g = table.game, bidding = g.phase === 'bid', settled = g.phase === 'settled';
         const mine = myTurn(table), calling = bidding && usesCallAndRob(g), doubling = g.phase === 'double';
         this.root.active = true;
@@ -189,7 +189,7 @@ export class LiveHud {
         const economy = table.economy;
         const roomName = economy ? economy.name : classic ? '单机' : this.quick ? '经典' : '房间 ' + table.code;
         this.room.string = roomName + '    ' + (economy ? '底注 ' + economy.baseCoins : '底分 ' + (g.highBid || 1));
-        this.room.node.setPosition(0, 360 - (revealedHands(table).length ? 112 : 148), 0);
+        this.room.node.setPosition(0, 360 - (revealedHands(table, replay).length ? 112 : 148), 0);
         this.selfName.string = Array.from(table.seats[table.mySeat]?.username || '玩家').slice(0, 7).join('');
         this.wallet.node.parent!.active = !!economy;
         this.wallet.string = (this.walletHasIcon ? '' : '金豆 ') + amount(table.wallet?.balance ?? economy?.settlement?.balanceAfter ?? 0);
@@ -230,6 +230,15 @@ export class LiveHud {
             this.buttons[i].opacity = enabled ? 255 : 105;
         });
         this.result.node.parent!.active = this.next.node.parent!.active = settled;
+        this.back.node.parent!.active = !replay;
+        if (replay) {
+            // The native playback bar owns all input. Keep the real seats, roles, stake and multiplier.
+            this.timer.node.active = this.timerFrame.active = this.doubleCost.node.active = false;
+            this.summary.string = '';
+            this.walletDetails.active = false;
+            for (const control of [this.leave, this.wallet, this.revealButton, this.result, this.next,
+                ...this.auction, ...this.doubling, ...this.choices]) control.node.parent!.active = false;
+        }
     }
 
     private showRecorder(table: TableView) {

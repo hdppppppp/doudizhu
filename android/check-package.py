@@ -25,7 +25,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     required = ["RongxiaActivity", "RoomActivity", "LiveBridge", "RecorderBridge"]
     ordinary = ["LobbyView", "RoomApi", "SessionStore", "TableSounds", "AudioBankKt", "AccountForm",
                 "RoomBoard", "ShopView", "GameSettings", "RulesView", "VoicePacks", "VoicePicker", "UiSounds",
-                "UiMotion", "UiLoading"]
+                "UiMotion", "UiLoading", "PageLoading", "HistoryView", "ReplayControls", "HistoryCache", "OfflineReplays"]
     for name in required + ([] if release else ordinary):
         marker = ("com/cocos/game/" + name + ";").encode()
         assert any(marker in apk.read(path) for path in classes), name
@@ -41,13 +41,16 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     scripts = [p for p in apk.namelist() if p.startswith("assets/") and p.endswith(".js")]
     assert any(b"openRoom" in apk.read(p) and b"confirmPlay" in apk.read(p) for p in scripts)
     assert any(b"LiveBridge" in apk.read(p) for p in scripts)
-    for method in [b"tableReady", b"pollLobby", b"hideLobby", b"showLobby", b"lobbySettings", b"pollBack", b"tableLoading"]:
+    for method in [b"tableReady", b"pollLobby", b"hideLobby", b"showLobby", b"lobbySettings", b"pollBack", b"tableLoading",
+                   b"recordOffline", b"replayState"]:
         assert any(method in apk.read(p) for p in scripts), method
         assert any(method in apk.read(p) for p in classes), method
     illustrations = [p for p in apk.namelist() if p.startswith("res/") and p.endswith(".webp")]
     for filename in json.loads(Path("ci/shop-art.json").read_text(encoding="utf8"))["entries"]:
         asset = (Path("client/android/res/drawable-nodpi") / filename).read_bytes()
         assert any(apk.read(p) == asset for p in illustrations), f"Missing shop art for {filename}"
+    history_art = Path("client/android/res/drawable-nodpi/history_panel.webp").read_bytes()
+    assert any(apk.read(p) == history_art for p in illustrations), "Missing history panel"
     for mode in ("classic", "offline", "friends", "practice", "free", "endgame", "brand"):
         asset = Path(f"client/android/res/drawable-nodpi/lobby_{mode}.webp").read_bytes()
         assert any(apk.read(p) == asset for p in illustrations), f"Missing lobby art for {mode}"

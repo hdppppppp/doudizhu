@@ -28,5 +28,13 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test hand input, exercises and motion paths without an emulator
         run: node --experimental-strip-types --test android/*.test.mjs
+      - name: Test Android replay files and account-isolated caches against server fixtures
+        run: |
+          backend/node_modules/.bin/tsc -p backend/tsconfig.test.json
+          node backend/dist-test/test/replay-fixtures.js "$RUNNER_TEMP/replays.json"
+          curl -fsSL --retry 3 https://repo.maven.apache.org/maven2/org/json/json/20240303/json-20240303.jar -o "$RUNNER_TEMP/json.jar"
+          echo "3cf6cd6892e32e2b4c1c39e0f52f5248a2f5b37646fdfbb79a66b46b618414ed  $RUNNER_TEMP/json.jar" | sha256sum -c -
+          kotlinc -cp "$RUNNER_TEMP/json.jar" client/android/{HistoryCache,OfflineReplays}.kt android/history.test.kt -include-runtime -d "$RUNNER_TEMP/history.jar"
+          java -cp "$RUNNER_TEMP/history.jar:$RUNNER_TEMP/json.jar" com.cocos.game.HistoryChecks "$RUNNER_TEMP/replays.json" "$RUNNER_TEMP"
       - name: Verify content-addressed audio and every runtime index reference
         run: python ci/test-release-media.py

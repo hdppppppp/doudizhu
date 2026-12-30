@@ -10,6 +10,11 @@ export class Classic {
 
     get now() { return this.elapsed; }
 
+    // The private archive only leaves the local engine after settlement.
+    completedReplay() {
+        return this.state.phase === 'settled' ? this.state.replay : undefined;
+    }
+
     // Only the native account bridge resolves/consumes account inventory.
     // Apply its result before the first deal is shown; redeals retain it.
     enableRecorder(source: 'day' | 'round' | 'none') {

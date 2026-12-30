@@ -41,8 +41,8 @@ export function settlementHands({ game, mySeat }: TableView): { seat: number, ca
     return [(mySeat + 2) % 3, (mySeat + 1) % 3].map(seat => ({ seat, cards: [...game.remainingHands![seat]] }));
 }
 
-export function revealedHands({ game, mySeat }: TableView): { seat: number, side: number, cards: string[] }[] {
-    if (game.phase === 'settled') return [];
+export function revealedHands({ game, mySeat }: TableView, replay = false): { seat: number, side: number, cards: string[] }[] {
+    if (game.phase === 'settled' && !replay) return [];
     return [(mySeat + 2) % 3, (mySeat + 1) % 3].flatMap((seat, side) => {
         const cards = game.revealedHands?.[seat];
         return game.revealed?.[seat] && cards ? [{ seat, side, cards: [...cards] }] : [];
