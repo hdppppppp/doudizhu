@@ -70,6 +70,7 @@ export class Table extends Component {
     private handLayer!: Node;
     private dealLayer!: Node;
     private dealBacks: Node[] = [];
+    private dealSource?: Node;
     private flightLayer!: Node;
     private remainingLayer!: Node;
     private remainingKey = '';
@@ -631,15 +632,29 @@ export class Table extends Component {
             return card;
         });
         const hand = this.hand, p = pose();
-        const sides = mode === 'deal' && this.live.table?.game.phase === 'bid';
-        if (sides && !this.dealBacks.length) {
+        const table = this.live.table;
+        const sides = mode === 'deal' && table?.game.phase === 'bid';
+        const pickupSide = mode === 'pickup' && table && table.game.landlord !== null && table.game.landlord !== table.mySeat
+            ? table.game.landlord === (table.mySeat + 2) % 3 ? 0 : 1 : -1;
+        if (mode === 'deal' && !this.dealSource) {
+            this.dealSource = this.layer(this.dealLayer, 'Deck', 0, 360 - tableY, cardWidth, cardHeight);
+            for (let i = 0; i < 3; i++) {
+                const back = this.cardBack(this.dealSource);
+                back.setScale(.34, .34, 1);
+                back.setPosition((i - 1) * 2, (i - 1) * 2, 0);
+                back.angle = (i - 1) * 3;
+            }
+            this.dealSource.setSiblingIndex(0);
+        }
+        if ((sides || pickupSide >= 0) && !this.dealBacks.length) {
             // Seven carriers per seat cover the overlapping flights; reuse them every round.
             for (let i = 0; i < 14; i++) this.dealBacks.push(this.cardBack(this.dealLayer));
         }
-        this.dealLayer.active = !!sides;
+        this.dealLayer.active = mode === 'deal' || pickupSide >= 0;
         const additions = hand.filter(card => !previous.has(card.node.name));
         const duration = mode === 'deal' ? dealDuration(hand.length) : mode === 'pickup' ? pickupDuration : 0;
         this.clock.play(this.handLayer, duration, (t, elapsed) => {
+            if (this.dealSource) this.dealSource.active = mode === 'deal' && t < 1 && elapsed < dealStart(hand.length - 1, 1);
             hand.forEach((card, i) => {
                 const node = card.node, targetX = handX(i, hand.length, this.spacing);
                 node.active = t === 1 || mode !== 'deal' || elapsed >= dealStart(i);
@@ -687,6 +702,18 @@ export class Table extends Component {
                 [this.leftRemaining, this.rightRemaining].forEach((label, side) => {
                     label.string = String(t === 1 ? 17 : dealtCount(elapsed, 17, side));
                 });
+            }
+            if (pickupSide >= 0) {
+                this.dealBacks.forEach((node, i) => {
+                    node.active = t < 1 && i < 3 && elapsed >= i * .06;
+                    if (!node.active) return;
+                    pickupCard(p, i, kittyX(i), pickupSide === 0 ? 176 : 1104, kitty.y, elapsed, 252, .30);
+                    node.setPosition(p.x - center, 360 - p.y, 0);
+                    node.setScale(p.scale, p.scale, 1);
+                    node.angle = p.angle;
+                });
+                const label = pickupSide === 0 ? this.leftRemaining : this.rightRemaining;
+                label.string = String(17 + Math.max(0, Math.min(3, Math.floor((elapsed - .31 + 1e-8) / .06) + 1)));
             }
             if (t === 1) { this.dealing = false; this.dealLayer.active = false; }
         });
@@ -924,7 +951,9 @@ export class Table extends Component {
     }
 
     private sendLive(action: string, payload: string) {
-        if (action !== 'refresh') this.tableLoading(action === 'next' ? '准备下一局' : action === 'leave' ? '离开牌局' : '提交操作');
+        const labels: Record<string, string> = { next: '准备下一局', leave: '离开牌局', bid: '确认叫抢',
+            double: '确认倍数', play: '出牌', pass: '不出', reveal: '明牌', 'use-prop': '使用记牌器' };
+        if (action !== 'refresh') this.tableLoading(labels[action] ?? '更新牌局');
         else if (this.live.offline) this.tableLoading('恢复牌局');
         native.reflection.callStaticMethod(bridge, 'send', '(Ljava/lang/String;Ljava/lang/String;)V', action, payload);
     }
@@ -980,12 +1009,13 @@ export class Table extends Component {
         else if (!this.live.table) return;
         const outcome = this.live.finishRequest(reply, now);
         if (outcome === 'ignore') return;
-        if (!this.live.sending) this.tableLoading('');
         if (outcome === 'done') {
+            this.tableLoading('');
             this.returnToLobby(!this.live.table?.quick && reply.action !== 'leave');
             return;
         }
         if (reply.error) {
+            this.tableLoading(this.live.offline ? '恢复牌局' : '');
             if (this.live.offline) this.cancelInput();
             this.message.color = tint('#FFD39C');
             this.message.string = liveError(reply.error);
@@ -994,6 +1024,7 @@ export class Table extends Component {
         }
         if (!reply.table) return;
         this.present(reply.table, now);
+        if (!this.live.sending && !this.live.offline) this.tableLoading('');
         if (reply.action === 'enter') this.revealTable();
     }
 
@@ -1034,7 +1065,7 @@ export class Table extends Component {
         const first = change.deal || (change.previous?.phase === 'bid' && g.phase !== 'bid');
         const handMotion = change.recovered ? 'restore' : change.deal && g.phase === 'bid' &&
             !g.events.some(event => event.deal === g.deal && event.action === 'bid') ? 'deal' :
-            change.previous?.phase === 'bid' && g.phase !== 'bid' && g.landlord === table.mySeat ? 'pickup' : 'restore';
+            change.previous?.phase === 'bid' && g.phase !== 'bid' ? 'pickup' : 'restore';
         this.renderGame(table, first, change.event ?? null, handMotion);
         if (sounds.length) this.roundFx.play(sounds, this.voiceOn, !this.muted);
         if (sounds.some(cue => cue.name === 'score')) {
@@ -1127,7 +1158,7 @@ export class Table extends Component {
         // Another seat choosing a factor does not cancel our finger-down on
         // a still available button. A phase or deal change always cancels it.
         if (first || g.phase !== 'double' || !myTurn(table)) this.cancelInput();
-        const keepDeal = this.dealing && !first && g.phase === 'bid' && this.deck.join('/') === g.hand.join('/');
+        const keepDeal = this.dealing && !first && g.phase !== 'settled' && this.deck.join('/') === g.hand.join('/');
         if (!keepDeal) this.clock.finish();
         this.practice.active = this.controls.node.active = false;
         this.kittyPanel.setPosition(kitty.x - center, 360 - kitty.y, 0);

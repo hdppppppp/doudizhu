@@ -67,12 +67,13 @@ export function dealSeat(p: Pose, side: number, index: number, elapsed: number) 
 }
 
 export const pickupDuration = .43;
-export function pickupCard(p: Pose, index: number, sourceX: number, targetX: number, sourceY: number, elapsed: number) {
+export function pickupCard(p: Pose, index: number, sourceX: number, targetX: number, sourceY: number, elapsed: number,
+                           targetY = handY, targetScale = 1) {
     const t = unit((elapsed - index * .06) / .31), move = smooth(t);
     p.x = mix(sourceX, targetX, move);
-    p.y = mix(sourceY, handY, move) - 4 * t * (1 - t) * 24;
+    p.y = mix(sourceY, targetY, move) - 4 * t * (1 - t) * 24;
     p.angle = Math.sin(Math.PI * t) * Math.sign(targetX - center) * 6;
-    p.scale = mix(.324, 1, move);
+    p.scale = mix(.324, targetScale, move);
     p.face = 1;
 }
 

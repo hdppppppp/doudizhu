@@ -23,7 +23,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     classes = [entry for entry in apk.namelist() if entry.endswith(".dex")]
     for name in ["RongxiaActivity", "LobbyView", "RoomActivity", "RoomApi", "LiveBridge", "SessionStore",
                  "TableSounds", "AudioBankKt", "AccountForm", "RoomBoard", "GameSettings", "RulesView",
-                 "VoicePacks", "VoicePicker", "UiSounds"]:
+                 "VoicePacks", "VoicePicker", "UiSounds", "UiMotion", "UiLoading"]:
         marker = ("com/cocos/game/" + name + ";").encode()
         assert any(marker in apk.read(path) for path in classes), name
     settings = json.loads(apk.read("assets/src/settings.json"))
@@ -34,7 +34,7 @@ with zipfile.ZipFile(sys.argv[1]) as apk:
     scripts = [p for p in apk.namelist() if p.startswith("assets/") and p.endswith(".js")]
     assert any(b"openRoom" in apk.read(p) and b"confirmPlay" in apk.read(p) for p in scripts)
     assert any(b"LiveBridge" in apk.read(p) for p in scripts)
-    for method in [b"tableReady", b"pollLobby", b"hideLobby", b"showLobby", b"lobbySettings", b"pollBack"]:
+    for method in [b"tableReady", b"pollLobby", b"hideLobby", b"showLobby", b"lobbySettings", b"pollBack", b"tableLoading"]:
         assert any(method in apk.read(p) for p in scripts), method
         assert any(method in apk.read(p) for p in classes), method
     illustrations = [p for p in apk.namelist() if p.startswith("res/") and p.endswith(".webp")]

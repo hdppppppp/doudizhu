@@ -110,6 +110,13 @@ class RoomActivity : Activity() {
         return handled
     }
 
+    @Suppress("DEPRECATION")
+    override fun finish() {
+        super.finish()
+        val motion = intent.getBooleanExtra(MOTION, true) && UiMotion.allowed()
+        overridePendingTransition(if (motion) R.anim.ui_hold else 0, if (motion) R.anim.ui_exit else 0)
+    }
+
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(ENTRY, entry)
         outState.putString("shopProduct", shopProduct)

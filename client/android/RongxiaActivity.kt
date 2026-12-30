@@ -99,6 +99,7 @@ class RongxiaActivity : AppActivity() {
         addContentView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
             bottomMargin = (20 * resources.displayMetrics.density).roundToInt()
         })
+        loading.show("准备牌桌")
         voicePacks = VoicePacks(applicationContext)
         sounds = runCatching { TableSounds(applicationContext, voicePacks.selected) }.getOrElse {
             Log.w("Rongxia", "Audio unavailable", it)
@@ -320,6 +321,9 @@ class RongxiaActivity : AppActivity() {
             .putExtra(RoomActivity.ENTRY, entry)
             .putExtra(RoomActivity.FROM_LOBBY, fromLobby)
             .putExtra(RoomActivity.MOTION, settings?.motionOn ?: true))
+        @Suppress("DEPRECATION")
+        overridePendingTransition(if (UiMotion.allowed()) R.anim.ui_enter else 0,
+            if (UiMotion.allowed()) R.anim.ui_hold else 0)
     }
 
     private fun handleBack() {
