@@ -20,7 +20,9 @@ jobs:
           POSTGRES_USER: test
           POSTGRES_PASSWORD: ci_only
         ports: ['5432:5432']
-        options: --health-cmd 'pg_isready -U test -d rongxia_test' --health-interval 3s --health-timeout 3s --health-retries 15
+        options: >-
+          --health-cmd "pg_isready -U test -d rongxia_test"
+          --health-interval 3s --health-timeout 3s --health-retries 15
     env:
       DATABASE_URL: postgresql://test:ci_only@127.0.0.1:5432/rongxia_test
       AI_ENABLED: '0'
@@ -90,7 +92,9 @@ jobs:
           retention-days: 14
       - name: Cloud failure logs
         if: failure()
+        working-directory: .
         run: docker logs backend-ai-test 2>&1 || true
       - name: Clean cloud model
         if: always()
+        working-directory: .
         run: docker rm -f backend-ai-test 2>/dev/null || true
