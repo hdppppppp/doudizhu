@@ -1,0 +1,12 @@
+{
+  "name": "@rongxia/ai-dealer",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=24.12" },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "start": "node dist/server.js"
+  },
+  "exports": { ".": "./dist/index.js" }
+}
