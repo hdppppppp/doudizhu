@@ -1,5 +1,12 @@
 package com.cocos.game
 
+// Matches the wallet service's UTC+8 coinDay. The device clock is used only
+// to hide expired preview text. Eligibility always comes from a fresh response.
+internal fun sameBeanDay(snapshotMs: Long, nowMs: Long = System.currentTimeMillis()): Boolean {
+    fun day(ms: Long) = (ms + 8 * 3_600_000L) / 86_400_000L
+    return snapshotMs > 0 && day(snapshotMs) == day(nowMs)
+}
+
 internal class LedgerPages<T>(private val pageSize: Int = 6) {
     private val records = mutableListOf<T>()
     var page = 1

@@ -483,17 +483,18 @@ class RoomActivity : Activity() {
         }
         page.label("金豆明细", 596, 201, 300, 49, 29, page.ink, true)
             .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+        val benefitsKnown = synced && (!opening || sameBeanDay(wallet.optLong("serverTime")))
         val daily = wallet.optBoolean("dailyAvailable")
-        page.action(if (daily || !synced) "每日赠豆 +2,000" else "今日已领取", 96, 382, 430, 86, 28) { send("daily") }
+        page.action(if (daily || !benefitsKnown) "每日赠豆 +2,000" else "今日已领取", 96, 382, 430, 86, 28) { send("daily") }
             .apply { isEnabled = !opening && synced && daily; alpha = if (isEnabled) 1f else .5f }
-        page.label(if (daily || !synced) "每天可领一次" else "明天再来领 2,000 金豆",
+        page.label(if (daily || !benefitsKnown) "每天可领一次" else "明天再来领 2,000 金豆",
             96, 470, 430, 33, 21, page.muted)
         val relief = wallet.optBoolean("reliefAvailable")
         val reliefRemaining = (2 - wallet.optInt("reliefUsed")).coerceIn(0, 2)
         page.action("领取救济金豆", 96, 511, 430, 86, 28, false) { send("relief") }
             .apply { isEnabled = !opening && synced && relief; alpha = if (isEnabled) 1f else .5f }
         val reliefHint = when {
-            !synced -> "不足 2,000 时可补至 3,000"
+            !benefitsKnown -> "不足 2,000 时可补至 3,000"
             reliefRemaining == 0 -> "今天已领完，明天再来"
             wallet.optBoolean("activeGame") -> "请先完成当前对局，再来领取"
             else -> "不足 2,000 时补至 3,000 · 今日剩余 $reliefRemaining 次"

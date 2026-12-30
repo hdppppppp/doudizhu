@@ -89,10 +89,11 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
         panel(40, 108, 1200, 582, 0xf5f2faff.toInt(), white, 22f)
         panel(794, 132, 420, 496, white, 0xffc0dbf6.toInt(), 16f)
         val items = catalog()
+        val benefitsKnown = synced && (!opening || sameBeanDay(wallet?.optLong("serverTime") ?: 0L))
         val selected = items.find { it.goods.id == productId } ?: if (pending) null else items.firstOrNull()
         items.forEachIndexed { index, item ->
             val y = if (items.size <= 3) 260 else 132 + 258 * (index / 3)
-            tile(item, 66 + 240 * (index % 3), y, item == selected, pending) { onSelect(item.goods.id) }
+            tile(item, 66 + 240 * (index % 3), y, item == selected, pending, benefitsKnown) { onSelect(item.goods.id) }
         }
         val tip = when {
             opening && (!synced || selected == null) -> ""
@@ -123,7 +124,11 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
                     action("重试确认购买结果", true) { onBuy(productId, quantity.toInt()) }
                 }
                 selected == null -> if (opening) page.placeholder(818, 531, 372, 74)
-                selected.goods == Goods.DAILY -> action(if (daily) "免费领取" else "今日已领取", synced && daily, onDaily)
+                selected.goods == Goods.DAILY -> action(when {
+                    !benefitsKnown -> "每日赠豆"
+                    daily -> "免费领取"
+                    else -> "今日已领取"
+                }, synced && daily, onDaily)
                 selected.owned -> action(if (selected.equipped) "卸下头像框" else "佩戴头像框", synced) {
                     onEquip(if (selected.equipped) null else selected.goods.id)
                 }
@@ -138,7 +143,8 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
         page.place(View(page.context).apply { background = page.shape(color, border, radius) }, x, y, w, h)
     }
 
-    private fun tile(item: Item, x: Int, y: Int, selected: Boolean, locked: Boolean, click: () -> Unit) {
+    private fun tile(item: Item, x: Int, y: Int, selected: Boolean, locked: Boolean, benefitsKnown: Boolean,
+                     click: () -> Unit) {
         panel(x - 4, y - 3, 228, 246, if (selected) 0xffffbc26.toInt() else 0x55325793,
             if (selected) 0xffffe992.toInt() else Color.TRANSPARENT, 6f)
         page.art(item.goods.tile, x, y, 220, 238)
@@ -149,6 +155,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
         page.label(item.name, x + 6, y + 8, 208, 42, 26, page.ink, true).importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         page.art(item.goods.art, x + 51, y + 54, 118, 118)
         val badge = when {
+            item.goods == Goods.DAILY && !benefitsKnown -> "+" + number(wallet?.optLong("dailyAmount") ?: 0L)
             item.goods == Goods.DAILY -> if (daily) "免费领取" else "今日已领"
             item.equipped -> "佩戴中"
             item.owned -> "已拥有"

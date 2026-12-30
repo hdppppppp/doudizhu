@@ -28,6 +28,10 @@ jobs:
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test hand input, exercises and motion paths without an emulator
         run: node --experimental-strip-types --test android/*.test.mjs
+      - name: Check wallet preview expiry and ledger paging
+        run: |
+          kotlinc client/android/LedgerPages.kt android/page-loading.test.kt -include-runtime -d "$RUNNER_TEMP/pages.jar"
+          java -jar "$RUNNER_TEMP/pages.jar"
       - name: Test Android replay files and account-isolated caches against server fixtures
         run: |
           backend/node_modules/.bin/tsc -p backend/tsconfig.test.json
