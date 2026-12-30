@@ -1,6 +1,6 @@
 # 榕下牌局 · 好友房服务
 
-NestJS 11 + TypeScript + PostgreSQL，支持注册、登录、三人好友房、电脑补位、完整对局和断线回桌。服务端负责发牌、校验、超时操作与结算。**当前提供本机运行和 GitHub Actions 构建，没有部署公网服务。**
+NestJS 11 + TypeScript + PostgreSQL，支持注册、登录、三人好友房、电脑补位、完整对局和断线回桌。服务端负责发牌、校验、超时操作与结算，并提供 AI 接入和云端战绩回放。GitHub Actions 在 `main` 和相关 PR 上执行云端构建、PostgreSQL 集成测试与真实模型联测。
 
 ## 运行准备
 
@@ -26,6 +26,13 @@ CREATE DATABASE rongxia OWNER rongxia;
 | `DATABASE_URL` | 必填，形如 `postgresql://rongxia:REPLACE_WITH_URL_ENCODED_PASSWORD@127.0.0.1:5432/rongxia` |
 | `HOST` | 默认 `127.0.0.1`，仅本机可访问 |
 | `PORT` | 默认 `8080`，取值 1 至 65535 |
+| `AI_BASE_URL` | 默认 `http://127.0.0.1:8000`，由业务后端访问 |
+| `AI_API_KEY` / `AI_API_KEY_FILE` | AI 密钥或后端可读的密钥文件路径；未配置时使用原规则策略 |
+| `AI_PROFILE` | `casual`、`standard`（默认）或 `expert`，对局开始时固定 |
+| `AI_TIMEOUT_MS` | 单次 AI 请求超时，默认 1500 ms |
+| `AI_ENABLED` | 设为 `0` 关闭远程 AI |
+
+AI 服务接入及部署说明见 [AI_INTEGRATION.md](AI_INTEGRATION.md)。填写真实密钥并重启后，新对局将接入 AI 发牌、出牌和异步结算。
 
 ### 选一种启动方式
 
@@ -95,6 +102,7 @@ npm start
 | `bid` | `{"gameId":"<uuid>","version":1,"bid":1}` | 首轮按座位顺序，每人一次。0 表示不叫或不抢，1 表示叫地主或抢地主。有人抢过，首叫者有一次最终抢回机会 |
 | `double` | `{"gameId":"<uuid>","version":4,"factor":4}` | 三家同时选择，1 表示不加倍，2 表示加倍，4 表示使用超级加倍卡。每席一次，成功选 4 倍时消耗一张 |
 | `use-prop` | `{"gameId":"<uuid>","version":7,"prop":"recorder"}` | 未结算时可启用记牌器，不限当前行动席。成功消耗一次，不改变轮次、倍数或截止时间 |
+| `reveal` | `{"gameId":"<uuid>","version":7}` | 刚发牌、无人叫地主且本人未叫或不叫时 ×3；确定地主后、本人确认加倍前 ×2。公开手牌，每席一轮发牌一次，不改变轮次或截止时间 |
 | `play` | `{"gameId":"<uuid>","version":7,"cards":["2S","2H"]}` | 必须使用手牌中的实际牌 ID，如黑桃 2 与红桃 2 |
 | `pass` | `{"gameId":"<uuid>","version":8}` | 跟牌时过牌，首出不能过牌 |
 | `next` | `{"gameId":"<uuid>","version":40}` | 仅在结算后可用。经典斗地主同桌开新局，好友房确认本局分数并返回等待房 |
@@ -106,6 +114,8 @@ npm start
 新局的 `game.props` 仅包含本席的 `{recorder:1,superDouble:1,recorderActive:false}`，本版为每局各一次试用，尚无获取或账号库存。启用记牌器后 `recorder` 为 15 个数字，顺序是大王、小王、2、A、K、Q、J、10 至 3。计算只读取本席手牌及本轮公开出牌；叫牌阶段将未分配底牌计入外部余牌。其他席的手牌和道具库存不会返回。收起记牌器仅是客户端显示操作。重新发牌保留次数和启用状态，新一局重置。
 
 用道具增加牌局 `version` 并保存一条 `use-prop` 事件；调用需携带当前版本。超级加倍通过 `double` 原子扣减次数，普通加倍与真人超时不消耗卡。`PROP_EMPTY` 表示次数不足，`PROP_ALREADY_USED` 表示记牌器已启用，`PROP_UNAVAILABLE` 表示旧存档不支持道具，`INVALID_PROP` 表示道具无效。旧存档缺少 `props` 时保留原来的超级加倍规则。
+
+新局的 `revealed` 为三个席位的明牌标记，`revealedHands` 对应实时余牌，未明牌席位为 `null`。`canReveal` 表示本席能否明牌，`revealFactor` 为服务端确定的当前档位：无人叫地主且本席尚未叫或不叫时为 3，地主确定后且本席尚未确认加倍时为 2，其余为 0。确认加倍后锁定，`play` 阶段始终禁止明牌。成功增加 `version`、保存带实际 `factor` 的 `reveal` 事件，总倍率乘以对应档位，不重置倒计时。多个玩家各自明牌时倍率累乘，金豆局仍按原场次上限结算。早期明牌的地主获得底牌后，其底牌也进入公开手牌。重连与电脑接管保留状态；全不叫重发、新局均重置明牌与倍率。`ALREADY_REVEALED`、`REVEAL_CLOSED`、`REVEAL_UNAVAILABLE` 分别表示已明牌、选择已锁定、旧存档不支持。未入座的预览不返回手牌。
 
 ### WebSocket 通信
 
@@ -132,6 +142,12 @@ Android 1.0.9 起，房间与牌局通过同源的 /v1/live WebSocket 长连接�
 金豆局的记录另含 `economy`：场次、底注、封顶后的结算倍率、结算原因、实际金豆 `delta` 与 `balanceAfter`。对应模式有金豆战绩时，汇总另含 `coinGames` 和 `beans`；`score` 仍为娱乐分。主动认输记入战绩并计为失利，作废局不计入。
 
 启动时自动创建 `match_history` 表；每局结算与房间状态、金豆记账在同一事务提交，按账号和对局 ID 去重。新局保存原参与者，即使真人中途由电脑接管，最终结算仍记入原账号；免费局全员退出且尚未结算的对局不记。房间删除不影响历史，账号删除会清理所属战绩。旧版本未归档的已结束对局无法恢复。
+
+战绩和回放均以云端数据库为准，不接受客户端上传战绩。`GET /v1/rooms/history/{gameId}/replay` 返回本人的 `{record,replay}`，只有已经归档的参与账号能读取；进行中、无权限、不存在或旧局未采集回放统一返回 `404 REPLAY_NOT_FOUND`。摘要的 `replayAvailable` 表示是否可回看，列表不返回暗牌或回放正文。
+
+回放格式 `version: 1`：`deals` 保存每次发牌的三家初始手牌、底牌和时间，`steps` 保存每次原始操作，以及该步完成后的 `deal`、`phase`、`landlord`、`multiplier`。操作包含 `takeover` 以标明电脑接管；其他操作保留 `auto` 与时间。客户端按记录重建各步手牌，不重新调用电脑策略。新开对局才开始采集，旧局继续按原规则完成且标为无回放；认输保存截至离桌的步骤，作废局不归档。`003-match-replays` 迁移增加独立 JSONB 列，和个人战绩在同一事务中写入、按账号和对局去重，并随所属账号删除；房间删除不影响回放。
+
+上述两个 GET 接口返回 `Cache-Control: private, no-cache` 和以响应原始 UTF-8 JSON 字节计算的 SHA-256 强 `ETag`。客户端缓存原始正文及该标签，下次发送 `If-None-Match`；一致时返回无正文的 `304`，变化时返回 `200` 和新内容。两种响应都会先鉴权。Android 缓存以服务地址、账号 ID、完整查询路径为键，读盘及下载时校验哈希；只保留最近使用的 64 个下载资源，缓存缺失、损坏或淘汰后重新从云端获取，不改变云端记录的留存。离线网络错误显示重试，401 要求重新登录，不把旧缓存冒充云端确认结果。
 
 ### 计时与同步
 

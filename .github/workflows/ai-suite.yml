@@ -1,0 +1,130 @@
+name: Unified AI Docker
+
+on:
+  push:
+    branches: [main, feature/hyperdou-dealing-design]
+    paths: ['backend/**', 'dealer/**', 'suite/**', '.github/workflows/ai-suite.yml']
+  pull_request:
+    paths: ['backend/**', 'dealer/**', 'suite/**', '.github/workflows/ai-suite.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Cloud-only compile and unit tests
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          node backend/node_modules/typescript/bin/tsc -p backend/tsconfig.json
+          node backend/node_modules/typescript/bin/tsc -p dealer/tsconfig.json
+          node --test dealer/test/*.test.mjs suite/test/*.test.mjs
+  package:
+    needs: tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Compile components without changing game backend
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          node backend/node_modules/typescript/bin/tsc -p backend/tsconfig.json
+          node backend/node_modules/typescript/bin/tsc -p dealer/tsconfig.json
+      - name: Load fixed model image and validated demo artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download cpu-337572362aaf-1-1 --repo hdppppppp/HyperDou \
+            --pattern hyperdou-cpu-linux-amd64.tar.gz --dir /tmp/model-image
+          printf '%s  %s\n' 95e800da0342ac4fe62809a87db44bfaa721013068f5421ab2e7c72086f50f9e \
+            /tmp/model-image/hyperdou-cpu-linux-amd64.tar.gz | sha256sum -c -
+          gzip -dc /tmp/model-image/hyperdou-cpu-linux-amd64.tar.gz | docker load
+          gh release download dealer-43ae435-3 --pattern demo-pool.zip --dir /tmp/dealer-pool
+          printf '%s  %s\n' 37675f59a9b9fb01580a1507ee24be11ee0fb64bf577d585016195eb75f1df8b \
+            /tmp/dealer-pool/demo-pool.zip | sha256sum -c -
+          mkdir -p suite/demo
+          unzip -q /tmp/dealer-pool/demo-pool.zip -d suite/demo
+          docker build -f suite/Dockerfile --build-arg SOURCE_REVISION="$GITHUB_SHA" -t rongxia-ai:latest .
+      - name: Start one container with both services and weights, 2 CPU / 1 GiB / no swap
+        run: |
+          docker volume create ai-suite-test-data
+          docker run -d --name ai-suite-test --init --network bridge --cpus 2 --memory 1g --memory-swap 1g \
+            --read-only --tmpfs /tmp:size=96m,mode=1777 --pids-limit 128 --cap-drop ALL \
+            --security-opt no-new-privileges:true -p 127.0.0.1:8000:8000 \
+            -v ai-suite-test-data:/data -e AI_ALLOW_DEMO_POOL=1 rongxia-ai:latest
+          for attempt in $(seq 1 90); do
+            if curl --silent --fail http://127.0.0.1:8000/healthz > /dev/null; then exit 0; fi
+            sleep 1
+          done
+          docker logs ai-suite-test
+          exit 1
+      - name: Full real-model games, unified APIs, landlord mapping and four-request burst
+        run: |
+          mkdir -p results
+          node suite/smoke.mjs results/suite-smoke.json
+      - name: Restart and verify immutable deals, persistent key and identical actions
+        run: |
+          docker restart ai-suite-test
+          for attempt in $(seq 1 90); do
+            if curl --silent --fail http://127.0.0.1:8000/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          node suite/restart.mjs results/suite-smoke.json
+      - name: Verify graceful shutdown and package the complete offline image
+        run: |
+          docker stop -t 10 ai-suite-test
+          test "$(docker inspect --format '{{.State.ExitCode}}' ai-suite-test)" = 0
+          test "$(docker inspect --format '{{.State.OOMKilled}}' ai-suite-test)" = false
+          docker save rongxia-ai:latest | gzip -1 > results/rongxia-ai-full-linux-amd64.tar.gz
+          cp suite/compose.yaml results/compose.yaml
+          cp suite/README.md results/README.md
+          cp suite/install.sh results/install.sh
+          cp suite/demo/evaluation.json results/deal-evaluation.json
+          cd results
+          sha256sum *.tar.gz *.yaml *.md *.sh *.json > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: full-ai-docker
+          path: |
+            results/*.tar.gz
+            results/*.yaml
+            results/*.md
+            results/*.sh
+            results/*.json
+            results/SHA256SUMS
+          retention-days: 14
+          compression-level: 0
+      - name: Publish complete AI bundle
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "ai-full-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER" --target "$GITHUB_SHA" --latest=false \
+            --title 'Full CPU AI — model and dealer in one Docker image' --notes-file suite/RELEASE_NOTES.md \
+            results/*.tar.gz results/*.yaml results/*.md results/*.sh results/*.json results/SHA256SUMS
+      - name: Show redacted failure logs
+        if: failure()
+        run: docker logs ai-suite-test 2>&1 || true
+      - name: Clean cloud test container
+        if: always()
+        run: docker rm -f ai-suite-test 2>/dev/null || true

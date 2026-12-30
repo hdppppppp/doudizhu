@@ -1,0 +1,163 @@
+name: Standalone AI dealer
+
+on:
+  push:
+    branches: [main, feature/hyperdou-dealing-design]
+    paths: ['backend/**', 'dealer/**', '.github/workflows/dealer.yml']
+  pull_request:
+    paths: ['backend/**', 'dealer/**', '.github/workflows/dealer.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install compiler only in cloud
+        working-directory: backend
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Compile isolated module
+        run: |
+          node backend/node_modules/typescript/bin/tsc -p backend/tsconfig.json
+          node backend/node_modules/typescript/bin/tsc -p dealer/tsconfig.json
+      - name: Functional, persistence, concurrency, encryption and HTTP tests
+        working-directory: dealer
+        run: node --test test/*.test.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: standalone-dealer-module
+          path: |
+            dealer/dist/
+            dealer/package.json
+          retention-days: 14
+
+  evaluate-and-package:
+    needs: tests
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[dealer-eval]')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Compile the unmodified rules and standalone dealer in cloud
+        run: |
+          npm ci --prefix backend --ignore-scripts --no-audit --no-fund
+          node backend/node_modules/typescript/bin/tsc -p backend/tsconfig.json
+          node backend/node_modules/typescript/bin/tsc -p dealer/tsconfig.json
+      - name: Load verified released model image
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download cpu-337572362aaf-1-1 --repo hdppppppp/HyperDou \
+            --pattern hyperdou-cpu-linux-amd64.tar.gz --dir /tmp/model-image
+          printf '%s  %s\n' 95e800da0342ac4fe62809a87db44bfaa721013068f5421ab2e7c72086f50f9e \
+            /tmp/model-image/hyperdou-cpu-linux-amd64.tar.gz | sha256sum -c -
+          gzip -dc /tmp/model-image/hyperdou-cpu-linux-amd64.tar.gz | docker load
+          docker build -f dealer/evaluation/Dockerfile -t dealer-evaluation .
+      - name: Evaluate 100 candidate deals with Net and full actual auction
+        run: |
+          set -euo pipefail
+          mkdir -p results/private results/logs results/pool results/delivery results/runtime
+          chmod 777 results/private results/runtime
+          pids=()
+          for shard in 0 1; do
+            docker run --rm --network none --cpus 1 --memory 1g --memory-swap 1g \
+              --read-only --tmpfs /tmp:size=64m,mode=1777 --pids-limit 128 \
+              --cap-drop ALL --security-opt no-new-privileges:true \
+              -e SOURCE_REVISION="$GITHUB_SHA" -v "$PWD/results:/out" dealer-evaluation \
+              --candidates 50 --purpose demo --seed "$((2026123010 + shard))" \
+              --out "/out/private/$shard.raw.json" > "results/logs/$shard.log" 2>&1 &
+            pids+=("$!")
+          done
+          failed=0
+          for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+          cat results/logs/*.log
+          test "$failed" -eq 0
+      - name: Freeze calibration, independently validate and encrypt demo pool
+        run: node dealer/dist/cli.js build-pack --input-dir results/private --out results/pool
+      - name: Build runtime Docker without dependencies or model weights
+        run: |
+          docker build -f dealer/Dockerfile --build-arg SOURCE_REVISION="$GITHUB_SHA" -t rongxia-dealer:latest .
+          node dealer/scripts/prepare-benchmark.mjs results/private/benchmark
+          chmod 644 results/private/benchmark/bench.enc
+      - name: Import benchmark fixture and run standalone under 2 CPU and 192 MiB
+        run: |
+          docker run --rm --cpus 2 --memory 192m --memory-swap 192m \
+            -v "$PWD/results/runtime:/data" -v "$PWD/results/private/benchmark:/packs:ro" \
+            rongxia-dealer:latest node dist/cli.js import --file /packs/bench.enc --key-file /packs/bench.key --allow-demo
+          docker run -d --name dealer-test --cpus 2 --memory 192m --memory-swap 192m \
+            --read-only --tmpfs /tmp:size=96m,mode=1777 --pids-limit 64 --cap-drop ALL \
+            --security-opt no-new-privileges:true -p 127.0.0.1:8010:8010 \
+            -v "$PWD/results/runtime:/data" \
+            -v "$PWD/results/private/benchmark/dealer_api_key:/run/secrets/dealer_api_key:ro" rongxia-dealer:latest
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8010/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail http://127.0.0.1:8010/healthz
+      - name: Exercise 1800 allocations at 1, 4 and 16 clients
+        env:
+          DEALER_API_KEY_FILE: results/private/benchmark/dealer_api_key
+        run: node dealer/scripts/benchmark.mjs results/delivery/benchmark.json
+      - name: Check restart persistence and import real Net-evaluated demo pool
+        run: |
+          docker restart dealer-test
+          for attempt in $(seq 1 30); do
+            if curl --silent --fail http://127.0.0.1:8010/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          docker stop dealer-test
+          mkdir results/demo-runtime
+          chmod 777 results/demo-runtime
+          chmod 644 results/pool/*
+          docker run --rm --memory 192m --memory-swap 192m \
+            -v "$PWD/results/demo-runtime:/data" -v "$PWD/results/pool:/packs:ro" \
+            rongxia-dealer:latest node dist/cli.js import --file /packs/deal-pool.enc --key-file /packs/DEMO_ONLY.key --allow-demo
+      - name: Package reviewable server test bundle
+        run: |
+          docker save rongxia-dealer:latest | gzip -1 > results/delivery/rongxia-dealer-linux-amd64.tar.gz
+          zip -j results/delivery/demo-pool.zip results/pool/*
+          cp dealer/compose.yaml results/delivery/compose.yaml
+          cp dealer/README.md results/delivery/README.md
+          cp results/pool/evaluation.json results/delivery/evaluation.json
+          cp results/pool/manifest.json results/delivery/manifest.json
+          cd results/delivery
+          sha256sum *.gz *.zip *.yaml *.md *.json > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: standalone-dealer-server-test
+          path: results/delivery/
+          retention-days: 14
+          compression-level: 0
+      - name: Publish standalone test package without updating production latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "dealer-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER" --target "$GITHUB_SHA" --latest=false \
+            --title 'Standalone AI dealer server test' --notes-file dealer/RELEASE_NOTES.md results/delivery/*
+      - name: Redacted failure evidence
+        if: failure()
+        run: |
+          cat results/logs/*.log 2>/dev/null || true
+          docker logs dealer-test 2>&1 || true
+      - name: Stop test container
+        if: always()
+        run: docker rm -f dealer-test 2>/dev/null || true

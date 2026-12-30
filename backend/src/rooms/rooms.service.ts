@@ -3,7 +3,7 @@ import { randomInt, randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { User } from '../auth/auth.guard';
 import { DatabaseService } from '../database/database.service';
-import { advance } from '../game';
+import { AiService } from '../ai/ai.service';
 import { change, fail, newRoom, project, type Room, type Seat, seatOf } from './room';
 import { WalletService } from '../wallet/wallet.service';
 import { saveHistory } from './history';
@@ -16,7 +16,7 @@ type Lookup = { id: string } | { code: string } | { userId: string };
 export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
   private sweepTimer?: NodeJS.Timeout;
   private sweeping = false;
-  constructor(private readonly db: DatabaseService, private readonly wallets: WalletService) {}
+  constructor(private readonly db: DatabaseService, private readonly wallets: WalletService, private readonly ai: AiService) {}
 
   async onApplicationBootstrap() {
     // Users already exist after DatabaseService.onModuleInit.
@@ -47,8 +47,20 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
           PRIMARY KEY (user_id, game_id)
         );
         CREATE INDEX IF NOT EXISTS match_history_user_mode_id ON match_history (user_id, mode, id DESC);
+        CREATE TABLE IF NOT EXISTS ai_result_outbox (
+          game_id uuid PRIMARY KEY, body jsonb NOT NULL, attempts integer NOT NULL DEFAULT 0,
+          next_attempt_at timestamptz NOT NULL DEFAULT now(), delivered_at timestamptz
+        );
+        CREATE INDEX IF NOT EXISTS ai_result_pending ON ai_result_outbox(next_attempt_at) WHERE delivered_at IS NULL;
       `);
+      if (!(await client.query("SELECT 1 FROM schema_migrations WHERE version = '003-match-replays'")).rowCount) {
+        await client.query(`
+          ALTER TABLE match_history ADD COLUMN IF NOT EXISTS replay jsonb;
+          INSERT INTO schema_migrations(version) VALUES ('003-match-replays');
+        `);
+      }
     });
+    this.ai.start();
     this.sweepTimer = setInterval(() => {
       void this.sweep().catch(() => Logger.warn('Coin game recovery failed; retrying next interval', 'RoomsService'));
     }, 30_000);
@@ -85,9 +97,10 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
     const game = room.game;
     if (!game) return;
     const version = game.version, settled = !!game.economy?.settlement;
-    advance(game,now);
+    await this.ai.progress(game,now);
     await this.wallets.settle(client,game,'normal',now);
     await saveHistory(client,room,game);
+    await this.ai.queue(client,game);
     if (version !== game.version || settled !== !!game.economy?.settlement) {
       room.revision = (room.revision ?? 0)+1;
       await client.query('UPDATE rooms SET game=$2,revision=$3 WHERE id=$1',[room.id,game,room.revision]);
@@ -182,6 +195,8 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
             room.game.economy = await this.wallets.open(client,user.id,id,room.game.gameId,tier);
             await client.query('UPDATE rooms SET game=$2 WHERE id=$1',[id,room.game]);
           }
+          await this.ai.prepare(room,Date.now());
+          if (room.game?.ai) await client.query('UPDATE rooms SET game=$2 WHERE id=$1',[id,room.game]);
           await this.saveSeats(client, room);
           await this.notify(client, id);
           const response = await this.present(client,room,user,now);
@@ -226,6 +241,14 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
         summary: coinGames ? { ...points, coinGames, beans } : points,
       };
     });
+  }
+
+  async replay(user: User, gameId: string) {
+    if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(gameId)) fail('REPLAY_NOT_FOUND', 404);
+    const row = (await this.db.query<{ record: Record<string, unknown>; replay: unknown }>(
+      'SELECT record, replay FROM match_history WHERE user_id = $1 AND game_id = $2', [user.id, gameId])).rows[0];
+    if (!row?.replay) fail('REPLAY_NOT_FOUND', 404);
+    return { record: row.record, replay: row.replay };
   }
 
   command(user: User, id: string, action: string, body: unknown, supported = false) {
@@ -286,9 +309,12 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
       }
       change(room, user, action, body, now);
       if (upgrading && room.game) room.game.economy = await this.wallets.open(client,user.id,id,room.game.gameId,chooseTier(body));
+      if (room.game?.gameId !== gameId) await this.ai.prepare(room,Date.now());
       if (room.game) await this.wallets.settle(client,room.game,'normal',now);
       await saveHistory(client,previousLineup,previousGame);
       if (room.game !== previousGame) await saveHistory(client,room,room.game);
+      await this.ai.queue(client,previousGame,room.game?.gameId !== gameId);
+      if (room.game !== previousGame) await this.ai.queue(client,room.game);
       const changed = JSON.stringify(room.seats) !== oldSeats || gameId !== room.game?.gameId ||
         version !== room.game?.version || pending !== room.pending;
       if (changed) room.revision = (room.revision ?? 0) + 1;

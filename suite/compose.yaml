@@ -1,0 +1,29 @@
+services:
+  ai:
+    image: rongxia-ai:latest
+    pull_policy: never
+    init: true
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      AI_ALLOW_DEMO_POOL: "1"
+      AI_AUTOMATIC_DIFFICULTY: "1"
+    volumes:
+      - ai-data:/data
+    cpus: 2.0
+    mem_limit: 1g
+    memswap_limit: 1g
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:size=96m,mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "2"
+volumes:
+  ai-data:
