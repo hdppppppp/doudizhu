@@ -2,12 +2,12 @@ import { deck, rankOf } from './cards';
 
 export type PropId = 'recorder' | 'superDouble';
 export type PropInventory = Record<PropId, number>;
-export type SeatProps = PropInventory & { recorderActive: boolean };
+export type SeatProps = PropInventory & { recorderActive: boolean; recorderSource?: 'day' | 'round' | 'none' };
 
-// Trial allowances belong to one game. Acquisition and account inventory
-// are deliberately outside this first version of prop usage.
+// Recorder ownership is resolved at game start by the account inventory.
+// Super doubling retains its per-game trial.
 export function newProps(): SeatProps {
-  return { recorder: 1, superDouble: 1, recorderActive: false };
+  return { recorder: 0, superDouble: 1, recorderActive: false };
 }
 
 export const recorderRanks = ['大', '小', '2', 'A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3'];

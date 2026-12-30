@@ -11,4 +11,6 @@ export class WalletController {
   @Get('entries') entries(@CurrentUser() user: User, @Query('cursor') cursor?: string) { return this.wallets.entries(user,cursor); }
   @Post('claims/daily') @HttpCode(200) daily(@CurrentUser() user: User,@Body() body: unknown) { return this.wallets.claim(user,'daily',body); }
   @Post('claims/relief') @HttpCode(200) relief(@CurrentUser() user: User,@Body() body: unknown) { return this.wallets.claim(user,'relief',body); }
+  @Post('purchases') @HttpCode(200) purchase(@CurrentUser() user: User,@Body() body: unknown) { return this.wallets.purchase(user,body); }
+  @Post('recorder/start') @HttpCode(200) offlineRecorder(@CurrentUser() user: User,@Body() body: unknown) { return this.wallets.offlineRecorder(user,body); }
 }

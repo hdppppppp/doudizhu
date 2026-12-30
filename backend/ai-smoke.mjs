@@ -53,6 +53,8 @@ async function tick(room) {
 }
 try {
   assert.equal(ai.client.enabled, true); await register();
+  await call('POST','/v1/wallet/activate',{});
+  await call('POST','/v1/wallet/purchases',{productId:'recorder-round',quantity:1,requestId:'ai-recorder'});
   let room = await call('POST', '/v1/rooms/quick'); rooms.push(room.roomId);
   const gameId = room.game.gameId, allocated = await stored(room);
   assert.equal(allocated.ai.allocated, true); assert.equal(allocated.externalBots, true);
@@ -61,7 +63,7 @@ try {
   assert.equal('ai' in room.game, false); assert.equal('externalBots' in room.game, false);
   assert.equal('hands' in room.game, false);
   if (room.game.canReveal) room = await call('POST', '/v1/rooms/' + room.roomId + '/reveal', { gameId, version: room.game.version });
-  room = await call('POST', '/v1/rooms/' + room.roomId + '/use-prop', { gameId, version: room.game.version, prop: 'recorder' });
+  assert.equal(room.game.props.recorderActive,true);
   for (let i = 0; room.game.phase !== 'settled' && i < 300; i++) room = await tick(room);
   assert.equal(room.game.phase, 'settled');
   const final = await stored(room);

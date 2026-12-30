@@ -359,7 +359,7 @@ class RongxiaActivity : AppActivity() {
 
     companion object {
         @Volatile private var current = WeakReference<RongxiaActivity>(null)
-        private val roomEntries = setOf(RoomActivity.FRIENDS, RoomActivity.QUICK, RoomActivity.ACCOUNT, RoomActivity.WALLET)
+        private val roomEntries = setOf(RoomActivity.FRIENDS, RoomActivity.QUICK, RoomActivity.ACCOUNT, RoomActivity.WALLET, RoomActivity.SHOP)
         private val modes = setOf("classic", "practice", "endgame", "free")
 
         private fun withActivity(run: (RongxiaActivity) -> Unit) {
@@ -398,7 +398,7 @@ class RongxiaActivity : AppActivity() {
         @JvmStatic fun showLobby() = withActivity { it.displayLobby() }
 
         @JvmStatic fun tableLoading(message: String) = withActivity {
-            if (message.isEmpty() || !it.resumed || it.cover.visibility == View.VISIBLE) it.loading.hide()
+            if (message.isEmpty() || !it.resumed || it.cover.visibility == View.VISIBLE && !it.switching) it.loading.hide()
             else it.loading.show(message)
         }
 

@@ -14,6 +14,7 @@ for (let sample = 0; sample < 13; sample++) {
   }
   snapshot(game);
   if (sample === 0) {
+    game.props![0].recorder = 1; // Include a legacy manual-use replay.
     act(game, 0, 'use-prop', { prop: 'recorder' }, 1);
     snapshot(game);
     while (game.phase === 'bid') {

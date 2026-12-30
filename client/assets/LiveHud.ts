@@ -65,7 +65,7 @@ export class LiveHud {
             if (this.table?.game.props?.recorderActive) {
                 this.recorderOpen = !this.recorderOpen;
                 this.showRecorder(this.table);
-            } else if (this.table?.game.props?.recorder) run('use-prop');
+            }
         });
         this.recorderButton.fontSize = 18;
         if (this.recorderIcon) this.recorderButton.node.setPosition(32, 0, 0);
@@ -236,10 +236,10 @@ export class LiveHud {
         const visible = available && props!.recorderActive && this.recorderOpen;
         this.recorderButton.node.parent!.active = available;
         if (this.recorderIcon) this.recorderIcon.active = available;
-        this.recorderOpacity.opacity = props && (props.recorderActive || props.recorder > 0) ? 255 : 105;
+        this.recorderOpacity.opacity = props?.recorderActive ? 255 : 105;
         this.recorderButton.string = props?.recorderActive ? '记牌器 ' + (this.recorderOpen ? '‹' : '›') :
-            '记牌器 ×' + (props?.recorder ?? 0);
-        if (this.recorderIcon) this.recorderButton.string = props?.recorderActive ? this.recorderOpen ? '收起' : '展开' : '×' + (props?.recorder ?? 0);
+            '记牌器 未启用';
+        if (this.recorderIcon) this.recorderButton.string = props?.recorderActive ? this.recorderOpen ? '收起' : '展开' : '未启用';
         this.recorderFrame.active = visible;
         this.recorderCells.forEach(({ rank, count }, i) => {
             rank.node.active = count.node.active = visible;

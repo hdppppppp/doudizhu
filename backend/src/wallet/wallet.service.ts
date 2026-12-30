@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { User } from '../auth/auth.guard';
 import { DatabaseService } from '../database/database.service';
-import { coinDay, coinDelta, forfeitLoss, requestId, TIERS, walletError, type CoinGame, type Economy, type Settlement, type TierId } from './economy';
+import { coinDay, coinDelta, forfeitLoss, requestBody, requestId, TIERS, walletError, type CoinGame, type Economy, type Settlement, type TierId } from './economy';
+import { RECORDER_DAY, RECORDER_PRODUCTS, recorderPurchase, recorderSource, type RecorderSource } from './recorder';
 
-type Wallet = { balance: string; reserved: string; version: string };
+type Wallet = { balance: string; reserved: string; version: string; recorder_rounds: string; recorder_expires_at: string };
 const MAX = Number.MAX_SAFE_INTEGER;
 
 @Injectable()
@@ -54,11 +55,21 @@ export class WalletService implements OnModuleInit {
         CREATE INDEX coin_games_scan ON coin_games(last_scanned_at ASC NULLS FIRST) WHERE status='active';
         INSERT INTO schema_migrations(version) VALUES ('002-coin-recovery-scan');
       `);
+      if (!(await client.query("SELECT 1 FROM schema_migrations WHERE version='004-recorder-shop'")).rowCount) await client.query(`
+        ALTER TABLE wallets ADD COLUMN recorder_rounds bigint NOT NULL DEFAULT 0 CHECK (recorder_rounds BETWEEN 0 AND 9007199254740991);
+        ALTER TABLE wallets ADD COLUMN recorder_expires_at bigint NOT NULL DEFAULT 0 CHECK (recorder_expires_at BETWEEN 0 AND 8640000000000000);
+        CREATE TABLE recorder_uses (
+          user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          game_id text NOT NULL, source text NOT NULL CHECK (source IN ('day','round','none')),
+          created_at timestamptz NOT NULL DEFAULT now(), PRIMARY KEY (user_id, game_id)
+        );
+        INSERT INTO schema_migrations(version) VALUES ('004-recorder-shop');
+      `);
     });
   }
 
   private async lock(client: PoolClient, userId: string): Promise<Wallet> {
-    const row = (await client.query<Wallet>('SELECT balance, reserved, version FROM wallets WHERE user_id = $1 FOR UPDATE', [userId])).rows[0];
+    const row = (await client.query<Wallet>('SELECT * FROM wallets WHERE user_id = $1 FOR UPDATE', [userId])).rows[0];
     if (!row) walletError('WALLET_NOT_ACTIVE');
     return row;
   }
@@ -99,7 +110,7 @@ export class WalletService implements OnModuleInit {
   }
 
   async snapshot(client: PoolClient, userId: string, now = Date.now()) {
-    const row = (await client.query<Wallet>('SELECT balance,reserved,version FROM wallets WHERE user_id=$1 FOR SHARE', [userId])).rows[0];
+    const row = (await client.query<Wallet>('SELECT * FROM wallets WHERE user_id=$1 FOR SHARE', [userId])).rows[0];
     if (!row) walletError('WALLET_NOT_ACTIVE');
     const day = coinDay(now);
     const grants = (await client.query<{ kind: string; count: string }>(
@@ -110,7 +121,63 @@ export class WalletService implements OnModuleInit {
     const balance = Number(row.balance), reserved = Number(row.reserved);
     return { currency: 'bean', balance, reserved, available: balance-reserved, version: Number(row.version),
       serverTime: now, day, dailyAvailable: !daily, dailyAmount: 2000, reliefUsed, reliefLimit: 2,
-      reliefAvailable: balance < 2000 && !active && reliefUsed < 2, reliefTarget: 3000, activeGame: active, tiers: Object.values(TIERS) };
+      reliefAvailable: balance < 2000 && !active && reliefUsed < 2, reliefTarget: 3000, activeGame: active, tiers: Object.values(TIERS),
+      recorder: { rounds: Number(row.recorder_rounds), expiresAt: Number(row.recorder_expires_at),
+        dayActive: Number(row.recorder_expires_at) > now }, products: RECORDER_PRODUCTS };
+  }
+
+  purchase(user: User, body: unknown) {
+    const { product, quantity, cost } = recorderPurchase(body);
+    return this.db.withTransaction(async client => {
+      await this.requestLock(client,user.id,body);
+      const row = await this.lock(client,user.id);
+      const fingerprint = 'purchase:' + product.id + ':' + quantity;
+      const replay = await this.replay(client,user.id,body,fingerprint);
+      if (replay) return replay.result;
+      if (Number(row.balance)-Number(row.reserved) < cost) walletError('INSUFFICIENT_BEANS');
+      const now = Date.now();
+      const rounds = Number(row.recorder_rounds) + (product.unit === 'round' ? quantity : 0);
+      const expiresAt = product.unit === 'day' ? Math.max(now,Number(row.recorder_expires_at)) + quantity * RECORDER_DAY
+        : Number(row.recorder_expires_at);
+      if (!Number.isSafeInteger(rounds) || !Number.isSafeInteger(expiresAt) || expiresAt > 8640000000000000) walletError('INVENTORY_LIMIT');
+      await this.event(client,user.id,'purchase:' + user.id + ':' + requestId(body),'purchase',-cost,0,'system:shop',
+        { productId: product.id, quantity, unitPrice: product.price });
+      await client.query('UPDATE wallets SET recorder_rounds=$2,recorder_expires_at=$3 WHERE user_id=$1',[user.id,rounds,expiresAt]);
+      const result = await this.snapshot(client,user.id,now);
+      await this.remember(client,user.id,body,fingerprint,result);
+      return result;
+    });
+  }
+
+  // Called in the same transaction that saves a new online game. This also
+  // serializes offline starts and purchases for the same account across devices.
+  async startRecorder(client: PoolClient, userId: string, gameId: string, now: number): Promise<RecorderSource> {
+    const row = (await client.query<Wallet>('SELECT * FROM wallets WHERE user_id=$1 FOR UPDATE',[userId])).rows[0];
+    const previous = (await client.query<{source: RecorderSource}>(
+      'SELECT source FROM recorder_uses WHERE user_id=$1 AND game_id=$2',[userId,gameId])).rows[0];
+    if (previous) return previous.source;
+    const source = row ? recorderSource(Number(row.recorder_rounds),Number(row.recorder_expires_at),now) : 'none';
+    const saved = await client.query<{source: RecorderSource}>(`INSERT INTO recorder_uses(user_id,game_id,source) VALUES($1,$2,$3)
+      ON CONFLICT(user_id,game_id) DO NOTHING RETURNING source`,[userId,gameId,source]);
+    if (!saved.rowCount) return (await client.query<{source: RecorderSource}>(
+      'SELECT source FROM recorder_uses WHERE user_id=$1 AND game_id=$2',[userId,gameId])).rows[0].source;
+    if (source === 'round') {
+      await client.query('UPDATE wallets SET recorder_rounds=recorder_rounds-1,version=version+1 WHERE user_id=$1',[userId]);
+      await client.query("SELECT pg_notify('rongxia_live', $1)",['wallet:' + userId]);
+    }
+    return source;
+  }
+
+  offlineRecorder(user: User, body: unknown) {
+    // Namespace local game IDs so a client cannot claim an online game's
+    // previous activation. requestId also bounds length and characters.
+    const id = requestId(body);
+    if (Object.keys(requestBody(body)).some(key => key !== 'requestId')) walletError('BAD_REQUEST',400);
+    return this.db.withTransaction(async client => {
+      await this.requestLock(client,user.id,body);
+      const source = await this.startRecorder(client,user.id,'offline:' + id,Date.now());
+      return { source, wallet: await this.snapshot(client,user.id) };
+    });
   }
 
   get(user: User) { return this.db.withTransaction(client => this.snapshot(client,user.id)); }

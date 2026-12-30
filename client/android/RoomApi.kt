@@ -233,6 +233,18 @@ internal object RoomApi {
         acceptWallet(call("wallet/claims/" + kind, body = JSONObject().put("requestId", id)))
     }
 
+    fun purchase(productId: String, quantity: Int, requestId: String) {
+        acceptWallet(call("wallet/purchases", body = JSONObject().put("productId", productId)
+            .put("quantity", quantity).put("requestId", requestId)))
+    }
+
+    fun startOfflineRecorder(gameId: String): String {
+        if (username == null) return "none"
+        val response = call("wallet/recorder/start", body = JSONObject().put("requestId", gameId))
+        acceptWallet(response.getJSONObject("wallet"))
+        return response.getString("source")
+    }
+
     fun request(action: String, previous: WaitingRoom?, code: String = "", body: JSONObject? = null): WaitingRoom? {
         try {
             if (action == "preview") require(code.matches(Regex("[0-9]{6}")))

@@ -101,7 +101,7 @@ npm start
 | --- | --- | --- |
 | `bid` | `{"gameId":"<uuid>","version":1,"bid":1}` | 首轮按座位顺序，每人一次。0 表示不叫或不抢，1 表示叫地主或抢地主。有人抢过，首叫者有一次最终抢回机会 |
 | `double` | `{"gameId":"<uuid>","version":4,"factor":4}` | 三家同时选择，1 表示不加倍，2 表示加倍，4 表示使用超级加倍卡。每席一次，成功选 4 倍时消耗一张 |
-| `use-prop` | `{"gameId":"<uuid>","version":7,"prop":"recorder"}` | 未结算时可启用记牌器，不限当前行动席。成功消耗一次，不改变轮次、倍数或截止时间 |
+| `use-prop` | `{"gameId":"<uuid>","version":7,"prop":"recorder"}` | 兼容旧试用存档；新局自动检查账号权益，不能通过此接口免费开启 |
 | `reveal` | `{"gameId":"<uuid>","version":7}` | 刚发牌、无人叫地主且本人未叫或不叫时 ×3；确定地主后、本人确认加倍前 ×2。公开手牌，每席一轮发牌一次，不改变轮次或截止时间 |
 | `play` | `{"gameId":"<uuid>","version":7,"cards":["2S","2H"]}` | 必须使用手牌中的实际牌 ID，如黑桃 2 与红桃 2 |
 | `pass` | `{"gameId":"<uuid>","version":8}` | 跟牌时过牌，首出不能过牌 |
@@ -111,7 +111,15 @@ npm start
 
 第一次叫地主不翻倍。首叫之后的叫抢事件带有 `rob: true`，每次 `bid: 1` 的抢地主都会立即使 `multiplier` 翻倍。`finalRob: true` 表示轮到首叫者做最后决定，此时底牌仍隐藏。选择抢回即成为地主，不抢或超时由最后抢的人当地主。`bids` 只记录首轮，最后一次决定保存在 `events`。
 
-新局的 `game.props` 仅包含本席的 `{recorder:1,superDouble:1,recorderActive:false}`，本版为每局各一次试用，尚无获取或账号库存。启用记牌器后 `recorder` 为 15 个数字，顺序是大王、小王、2、A、K、Q、J、10 至 3。计算只读取本席手牌及本轮公开出牌；叫牌阶段将未分配底牌计入外部余牌。其他席的手牌和道具库存不会返回。收起记牌器仅是客户端显示操作。重新发牌保留次数和启用状态，新一局重置。
+新局的 `game.props` 仅包含本席的 `{recorder:0,superDouble:1,recorderActive,recorderSource}`。服务端在新牌局保存的同一事务内检查账号库存，先用 `day`（有效期严格大于服务端开局时间），再用 `round` 并扣 1 局，没有则为 `none` 且不启用。电脑不使用账号权益。使用状态随牌局持久化，天数在局中到期不撤销或补扣；重发牌、刷新与重连不重扣，下一局重新检查。启用后 `recorder` 为 15 个数字，顺序是大王、小王、2、A、K、Q、J、10 至 3。计算只读取本席手牌及本轮公开出牌；叫牌阶段将未分配底牌计入外部余牌。其他席的手牌和道具库存不会返回。收起记牌器仅是客户端显示操作。
+
+### 记牌器商城
+
+- `GET /v1/wallet` 和激活响应增加 `products`（服务端商品目录）及 `recorder: {rounds,expiresAt,dayActive}`，时间单位为 Unix 毫秒。局数不过期。
+- `POST /v1/wallet/purchases` 只接受 `{requestId,productId,quantity}`。商品为 `recorder-round`（50 金豆 / 局）和 `recorder-day`（1,000 金豆 / 24 小时），数量为 1–999 的整数。按天购买从 `max(服务端当前时间,原到期时间)` 续加，批量价格等于单价乘数量。额外字段、未知商品、非整数、超限数量均拒绝；客户端不能传价格、余额、库存、用户或时间。
+- 购买在同一事务锁定钱包、检查可用余额、记双边流水并入库；不花费锁定金豆。请求编号按账号跨动作唯一，相同商品数量的重试返回原结果，改参数重用编号返回 `REQUEST_CONFLICT`。错误包括 `INVALID_SHOP_PURCHASE`、`INSUFFICIENT_BEANS`、`INVENTORY_LIMIT`。流水类型为 `purchase`，记录商品、数量、单价。
+- `POST /v1/wallet/recorder/start` 只接受 `{requestId}`，供单机开局确认权益。服务端仅使用鉴权账号，给本地局号加 `offline:` 命名空间并幂等记录使用来源，不接受客户端库存、使用来源、他人账号或到期时间。响应为 `{source,wallet}`，与在线开局共享库存锁。此接口不创建金豆对局、不认可单机输赢；离线客户端本身不是可信裁判。
+- 迁移 `004-recorder-shop` 增加钱包库存字段和 `recorder_uses`，后者按账号和局号唯一。现有库存默认 0，已保存的旧局保留原状态。
 
 用道具增加牌局 `version` 并保存一条 `use-prop` 事件；调用需携带当前版本。超级加倍通过 `double` 原子扣减次数，普通加倍与真人超时不消耗卡。`PROP_EMPTY` 表示次数不足，`PROP_ALREADY_USED` 表示记牌器已启用，`PROP_UNAVAILABLE` 表示旧存档不支持道具，`INVALID_PROP` 表示道具无效。旧存档缺少 `props` 时保留原来的超级加倍规则。
 

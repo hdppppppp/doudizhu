@@ -151,12 +151,12 @@ test('online solo requires login, creates two private bots atomically and resume
   assert.equal((await read(friend)).mySeat, 1);
 });
 
-test('HTTP prop usage persists through a service restart and the next game resets trial allowances', async () => {
+test('automatic recorder persists through a service restart and the next game checks account stock again', async () => {
+  await request('POST','wallet/activate',owner,{});
+  await request('POST','wallet/purchases',owner,{productId:'recorder-round',quantity:1,requestId:'restart-recorder'});
   let room = await quick(owner);
   const use = { gameId: game(room).gameId, version: game(room).version, prop: 'recorder' };
-  room = await act(owner, room, 'use-prop', use);
-  assert.deepEqual(game(room).props, { recorder: 0, superDouble: 1, recorderActive: true });
-  await reject(act(owner, room, 'use-prop', use), 409, 'STALE_GAME');
+  assert.deepEqual(game(room).props, { recorder: 0, superDouble: 1, recorderActive: true, recorderSource: 'round' });
   const active = game(room);
   await reject(act(owner, room, 'use-prop', { ...use, version: active.version }), 409, 'PROP_ALREADY_USED');
   await app.close();
@@ -169,7 +169,7 @@ test('HTTP prop usage persists through a service restart and the next game reset
   const result = game(await read(owner));
   assert.equal(result.phase, 'settled');
   const next = game(await act(owner, room, 'next', { gameId: result.gameId, version: result.version }));
-  assert.deepEqual(next.props, { recorder: 1, superDouble: 1, recorderActive: false });
+  assert.deepEqual(next.props, { recorder: 0, superDouble: 1, recorderActive: false, recorderSource: 'none' });
   assert.equal('recorder' in next, false);
 });
 

@@ -93,6 +93,17 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
       ? await this.wallets.snapshot(client,user.id,now) : null };
   }
 
+  private async startRecorders(client: PoolClient, room: Room, now: number) {
+    const game = room.game;
+    if (!game?.props) return;
+    const humans = room.seats.map((seat,index) => ({ ...seat,index })).filter(seat => seat.userId)
+      .sort((a,b) => a.userId!.localeCompare(b.userId!));
+    for (const seat of humans) {
+      const source = await this.wallets.startRecorder(client,seat.userId!,game.gameId,now);
+      Object.assign(game.props[seat.index], { recorder: 0, recorderActive: source !== 'none', recorderSource: source });
+    }
+  }
+
   private async progress(client: PoolClient, room: Room, now: number) {
     const game = room.game;
     if (!game) return;
@@ -196,7 +207,8 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
             await client.query('UPDATE rooms SET game=$2 WHERE id=$1',[id,room.game]);
           }
           await this.ai.prepare(room,Date.now());
-          if (room.game?.ai) await client.query('UPDATE rooms SET game=$2 WHERE id=$1',[id,room.game]);
+          await this.startRecorders(client,room,Date.now());
+          if (room.game) await client.query('UPDATE rooms SET game=$2 WHERE id=$1',[id,room.game]);
           await this.saveSeats(client, room);
           await this.notify(client, id);
           const response = await this.present(client,room,user,now);
@@ -309,7 +321,10 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
       }
       change(room, user, action, body, now);
       if (upgrading && room.game) room.game.economy = await this.wallets.open(client,user.id,id,room.game.gameId,chooseTier(body));
-      if (room.game?.gameId !== gameId) await this.ai.prepare(room,Date.now());
+      if (room.game?.gameId !== gameId) {
+        await this.ai.prepare(room,Date.now());
+        await this.startRecorders(client,room,Date.now());
+      }
       if (room.game) await this.wallets.settle(client,room.game,'normal',now);
       await saveHistory(client,previousLineup,previousGame);
       if (room.game !== previousGame) await saveHistory(client,room,room.game);

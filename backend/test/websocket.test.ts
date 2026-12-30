@@ -146,6 +146,8 @@ test('two service instances push HTTP/WS room changes and isolate all three priv
 });
 
 test('props work across service instances, survive reconnect and consume once under simultaneous choices', async () => {
+  await http(0,'wallet/activate',players[1],{});
+  await http(0,'wallet/purchases',players[1],{productId:'recorder-round',quantity:1,requestId:'ws-recorder'});
   const peers = await Promise.all(players.slice(0, 3).map((p, i) => connect(i % 2, p)));
   let room = await peers[0].room('create');
   for (const peer of peers.slice(1)) room = await peer.room('join', room);
@@ -153,20 +155,19 @@ test('props work across service instances, survive reconnect and consume once un
   room = await peers[0].room('start', room);
   assert.ok(room.game && 'gameId' in room.game);
   const use = { gameId: room.game.gameId, version: room.game.version, prop: 'recorder' };
-  room = await peers[1].room('use-prop', room, use);
-  assert.equal((await peers[1].request('use-prop', room, use)).error, 'STALE_GAME');
+  assert.equal((await peers[1].request('use-prop', room, use)).error, 'PROP_ALREADY_USED');
   const views = await Promise.all(peers.map(peer => peer.pushed(room.revision)));
   for (const [seat, own] of views.entries()) {
     assert.ok(own.game && 'hand' in own.game);
     assert.equal('hands' in own.game, false);
     assert.equal('recorder' in own.game, seat === 1);
-    assert.equal(own.game.props!.recorder, seat === 1 ? 0 : 1);
+    assert.equal(own.game.props!.recorder, 0);
     assert.equal(own.game.props!.recorderActive, seat === 1);
   }
   const reconnected = new Peer(0, players[1]);
   const restored = (await reconnected.next(frame => frame.type === 'ready')).room;
   assert.ok(restored?.game && 'hand' in restored.game);
-  assert.deepEqual(restored.game.props, { recorder: 0, superDouble: 1, recorderActive: true });
+  assert.deepEqual(restored.game.props, { recorder: 0, superDouble: 1, recorderActive: true, recorderSource: 'round' });
   assert.equal(restored.game.recorder!.reduce((sum, n) => sum + n), 37);
   for (let i = 0; i < 3; i++) {
     assert.ok(room.game && 'gameId' in room.game);
@@ -181,7 +182,7 @@ test('props work across service instances, survive reconnect and consume once un
   assert.ok(current.game && 'gameId' in current.game);
   assert.equal(current.game.phase, 'play');
   assert.equal(current.game.multiplier, 4);
-  assert.deepEqual(current.game.props, { recorder: 0, superDouble: 0, recorderActive: true });
+  assert.deepEqual(current.game.props, { recorder: 0, superDouble: 0, recorderActive: true, recorderSource: 'round' });
   assert.equal((await peers[1].request('double', current, { ...decision, factor: 4 })).error, 'STALE_GAME');
   const same = await peers[1].room('refresh');
   assert.ok(same.game && 'gameId' in same.game);

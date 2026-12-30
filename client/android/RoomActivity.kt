@@ -37,6 +37,7 @@ class RoomActivity : Activity() {
         internal const val QUICK = "quick"
         internal const val ACCOUNT = "account"
         internal const val WALLET = "wallet"
+        internal const val SHOP = "shop"
     }
 
     private var entry = FRIENDS
@@ -53,6 +54,10 @@ class RoomActivity : Activity() {
     private var recovering = false
     private var selectedTier = "casual"
     private var startRequest = java.util.UUID.randomUUID().toString()
+    private var shopProduct = "recorder-round"
+    private var shopQuantity = "1"
+    private var shopRequest = java.util.UUID.randomUUID().toString()
+    private var shopPending: JSONObject? = null
     private val ledgerPages = LedgerPages<JSONObject>()
     private lateinit var loading: UiLoading
     private var requestLabel = "准备牌局"
@@ -61,6 +66,10 @@ class RoomActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         entry = savedInstanceState?.getString(ENTRY) ?: intent.getStringExtra(ENTRY) ?: FRIENDS
+        shopProduct = savedInstanceState?.getString("shopProduct") ?: shopProduct
+        shopQuantity = savedInstanceState?.getString("shopQuantity") ?: shopQuantity
+        shopRequest = savedInstanceState?.getString("shopRequest") ?: shopRequest
+        shopPending = savedInstanceState?.getString("shopPending")?.let { JSONObject(it) }
         selectedTier = getSharedPreferences("bean_economy", MODE_PRIVATE).getString("tier", "casual") ?: "casual"
         UiSounds.prepare(this)
         window.statusBarColor = 0xff488ed7.toInt()
@@ -88,7 +97,7 @@ class RoomActivity : Activity() {
         setContentView(root)
         taps = TapFeedback(window.decorView)
         window.drawGameToEdges()
-        page.heading(when (entry) { QUICK -> "经典斗地主"; WALLET -> "我的金豆"; ACCOUNT -> "账号管理"; else -> "好友房" })
+        page.heading(when (entry) { QUICK -> "经典斗地主"; WALLET -> "我的金豆"; SHOP -> "记牌器商城"; ACCOUNT -> "账号管理"; else -> "好友房" })
         page.back("返回") { finish() }
         note = page.label("", 681, 224, 482, 92, 25, page.danger, true, 2)
         send("restore")
@@ -103,6 +112,10 @@ class RoomActivity : Activity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putString(ENTRY, entry)
+        outState.putString("shopProduct", shopProduct)
+        outState.putString("shopQuantity", shopQuantity)
+        outState.putString("shopRequest", shopRequest)
+        shopPending?.let { outState.putString("shopPending", it.toString()) }
         super.onSaveInstanceState(outState)
     }
 
@@ -174,7 +187,7 @@ class RoomActivity : Activity() {
         BackgroundMusic.resume(this)
         RoomApi.watch(this) { latest, error, _ -> main.post {
             if (!active || isDestroyed || isFinishing || busy) return@post
-            if (entry == WALLET || entry == QUICK && room == null) {
+            if (entry == WALLET || entry == SHOP || entry == QUICK && room == null) {
                 room = latest
                 showPage()
                 if (error != null) { note.setTextColor(page.danger); note.text = message(error) }
@@ -220,7 +233,7 @@ class RoomActivity : Activity() {
     private fun enterGame(): Boolean {
         val table = room ?: return false
         if (!active || isFinishing || table.mine == null || table.game == null) return false
-        if (entry == ACCOUNT || entry == WALLET || table.quick != (entry == QUICK)) return false
+        if (entry == ACCOUNT || entry == WALLET || entry == SHOP || table.quick != (entry == QUICK)) return false
         RongxiaActivity.enterRoomGame(table)
         finish()
         return true
@@ -256,6 +269,7 @@ class RoomActivity : Activity() {
                 if (entry == QUICK) page.label("登录后选择金豆场次", 670, 169, 504, 45, 23, page.muted)
             }
             entry == WALLET -> showWallet()
+            entry == SHOP -> showShop()
             entry == QUICK && table == null -> showClassic()
             entry == ACCOUNT || entry == QUICK || table?.quick == true -> showAccount(user, table)
             table == null -> showEntrance(user)
@@ -307,6 +321,81 @@ class RoomActivity : Activity() {
     }
 
     private fun amount(value: Long) = String.format(java.util.Locale.US, "%,d", value)
+
+    private fun showShop() {
+        beanPanel("记牌器商城")
+        val wallet = RoomApi.wallet
+        val synced = RoomApi.walletSynced
+        val inventory = wallet?.optJSONObject("recorder")
+        val products = wallet?.optJSONArray("products")
+        val available = wallet?.optLong("available") ?: 0L
+        page.label("可用金豆  " + (if (synced) amount(available) else "—"), 95, 196, 1090, 43, 28, page.ink, true)
+        val expiry = inventory?.optLong("expiresAt") ?: 0L
+        val until = if (inventory?.optBoolean("dayActive") == true)
+            java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.CHINA).format(java.util.Date(expiry)) else "未开通或已到期"
+        page.label("剩余 ${inventory?.optLong("rounds") ?: 0L} 局 · 按天有效期：$until",
+            95, 245, 1090, 42, 24, page.muted)
+        var price: Long? = null
+        for (i in 0 until (products?.length() ?: 0)) {
+            val product = products!!.getJSONObject(i)
+            val id = product.getString("id")
+            val unit = if (product.getString("unit") == "day") "天" else "局"
+            val selected = id == shopProduct
+            if (selected) price = product.getLong("price")
+            page.action("按$unit · ${amount(product.getLong("price"))} 金豆 / $unit",
+                95 + i * 555, 302, 535, 84, 29, selected) {
+                if (!busy && shopPending == null) { shopProduct = id; showPage() }
+            }.apply { isEnabled = !busy && shopPending == null }
+        }
+        page.label(if (shopProduct == "recorder-day") "1 份 = 24 小时，不限局数；重复购买自动续期"
+            else "1 个 = 1 局，长期保留；有天数权益时不扣局数", 95, 395, 1090, 44, 25, page.muted)
+        page.label("购买数量", 105, 456, 205, 64, 27, page.ink, true)
+        val quantity = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_NUMBER
+            filters = arrayOf(InputFilter.LengthFilter(3))
+            gravity = Gravity.CENTER
+            isSingleLine = true
+            setTextColor(page.ink)
+            background = page.shape(Color.WHITE, 0xffb7d6ed.toInt(), 12f)
+            contentDescription = "记牌器购买数量，1 至 999"
+            setText(shopQuantity)
+            isEnabled = shopPending == null
+        }
+        page.place(quantity, 410, 453, 170, 70, 29)
+        page.linkButton("−", 322, 453, 80, 70, 32) {
+            if (!busy && shopPending == null) quantity.setText(((quantity.text.toString().toIntOrNull() ?: 1) - 1).coerceIn(1,999).toString())
+        }
+        page.linkButton("＋", 587, 453, 80, 70, 32) {
+            if (!busy && shopPending == null) quantity.setText(((quantity.text.toString().toIntOrNull() ?: 0) + 1).coerceIn(1,999).toString())
+        }
+        val total = page.label("", 713, 456, 462, 64, 29, page.ink, true)
+        val buy = page.action(if (shopPending == null) "购买记牌器" else "重试确认购买结果", 205, 542, 620, 73, 29) {
+            if (!busy) {
+                val count = quantity.text.toString().toIntOrNull() ?: return@action
+                if (count !in 1..999 || price == null) return@action
+                if (shopPending == null) shopPending = JSONObject().put("productId", shopProduct)
+                    .put("quantity", count).put("requestId", shopRequest)
+                send("purchase", credentials = shopPending)
+            }
+        }
+        fun update() {
+            shopQuantity = quantity.text.toString()
+            val count = shopQuantity.toIntOrNull()
+            val cost = price?.let { it * (count ?: 0) }
+            total.text = if (count in 1..999 && cost != null) "合计  ${amount(cost)} 金豆" else "请输入 1–999"
+            buy.isEnabled = !busy && (shopPending != null || synced && count in 1..999 && cost != null && cost <= available)
+            buy.alpha = if (buy.isEnabled) 1f else .5f
+        }
+        quantity.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) { update() }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        update()
+        page.linkButton("刷新", 897, 542, 220, 73, 26) { send("shop") }
+        note = page.label(if (synced) "开局自动启用：先用天，再用局；没有库存则不启用" else "商城暂未同步，请刷新重试",
+            95, 620, 1090, 36, 22, page.muted)
+    }
 
     private fun showClassic() {
         beanPanel("经典斗地主 · 金豆场")
@@ -373,7 +462,7 @@ class RoomActivity : Activity() {
         page.linkButton("刷新记录", 990, 198, 180, 57, 23) { send("wallet") }
         val items = ledgerPages.items
         val names = mapOf("welcome" to "新手赠礼", "daily" to "每日赠豆", "relief" to "救济金豆",
-            "reserve" to "对局占用", "normal" to "牌局结算", "forfeit" to "认输扣除", "void" to "对局取消")
+            "reserve" to "对局占用", "normal" to "牌局结算", "forfeit" to "认输扣除", "void" to "对局取消", "purchase" to "商城购买")
         val now = System.currentTimeMillis()
         if (items.isEmpty()) page.label(if (!ledgerPages.loaded) "收支记录暂未加载" else "还没有金豆收支记录",
             590, 335, 570, 65, 25, page.muted)
@@ -560,7 +649,10 @@ class RoomActivity : Activity() {
         "ALREADY_SEATED" -> "请先离开原房间"
         "NOT_SEATED" -> "你已离开这间房"
         "NOT_READY" -> "还有牌友没准备好"
-        "INSUFFICIENT_BEANS" -> "金豆不够啦，可领取免费金豆或选择休闲场"
+        "INSUFFICIENT_BEANS" -> if (entry == SHOP) "可用金豆不足，请减少数量或领取金豆补给" else "金豆不够啦，可领取免费金豆或选择休闲场"
+        "INVALID_SHOP_PURCHASE" -> "商品或数量无效，请选择 1–999 个"
+        "INVENTORY_LIMIT" -> "记牌器库存已达上限"
+        "REQUEST_CONFLICT" -> "购买请求已变更，请刷新商城重试"
         "DAILY_ALREADY_CLAIMED" -> "今天的金豆已领取，明天再来吧"
         "RELIEF_NOT_ELIGIBLE" -> "金豆不足 2,000 且没有进行中的牌局时，可以领取救济金豆"
         "RELIEF_EXHAUSTED" -> "今天的救济金豆已领完，也可以回大厅玩单机"
@@ -583,12 +675,14 @@ class RoomActivity : Activity() {
             hideKeyboard()
             form?.loading(true)
             requestLabel = when (action) {
-                "restore" -> when (entry) { QUICK -> "准备牌局"; WALLET -> "读取金豆"; ACCOUNT -> "读取账号"; else -> "准备好友房" }
+                "restore" -> when (entry) { QUICK -> "准备牌局"; WALLET -> "读取金豆"; SHOP -> "读取商城"; ACCOUNT -> "读取账号"; else -> "准备好友房" }
                 "login" -> "登录账号"
                 "register" -> "创建账号"
                 "logout" -> "退出账号"
                 "wallet", "entries" -> "读取金豆明细"
                 "daily", "relief" -> "领取金豆"
+                "shop" -> "读取商城"
+                "purchase" -> "购买记牌器"
                 "quick", "start" -> "准备牌局"
                 "create" -> "创建好友房"
                 "preview" -> "查看房间"
@@ -610,6 +704,12 @@ class RoomActivity : Activity() {
                     "login", "register" -> RoomApi.authenticate(action, requireNotNull(credentials), quick).also { if (entry == WALLET) entries = RoomApi.loadEntries() }
                     "logout" -> RoomApi.logout()
                     "wallet" -> { RoomApi.refreshWallet(); entries = RoomApi.loadEntries(); RoomApi.current }
+                    "shop" -> { RoomApi.refreshWallet(); RoomApi.current }
+                    "purchase" -> {
+                        val purchase = requireNotNull(credentials)
+                        RoomApi.purchase(purchase.getString("productId"), purchase.getInt("quantity"), purchase.getString("requestId"))
+                        RoomApi.current
+                    }
                     "entries" -> { entries = RoomApi.loadEntries(code); RoomApi.current }
                     "daily", "relief" -> { RoomApi.claim(action); entries = RoomApi.loadEntries(); RoomApi.current }
                     "quick" -> RoomApi.request(action, previous, body = JSONObject().put("economyVersion", 1)
@@ -629,6 +729,7 @@ class RoomActivity : Activity() {
                 }
                 val error = result.exceptionOrNull()
                 if (error == null) {
+                    if (action == "purchase") { shopPending = null; shopRequest = java.util.UUID.randomUUID().toString() }
                     entries?.let { response ->
                         val rows = response.getJSONArray("items")
                         val items = List(rows.length()) { rows.getJSONObject(it) }
@@ -649,6 +750,12 @@ class RoomActivity : Activity() {
                         " ready=" + (room?.canStart ?: false))
                 } else {
                     val cause = (error as? RoomError)?.reason
+                    if (action == "purchase" && cause in setOf("INVALID_SHOP_PURCHASE", "BAD_REQUEST", "INSUFFICIENT_BEANS",
+                            "INVENTORY_LIMIT", "REQUEST_CONFLICT", "WALLET_LIMIT", "WALLET_NOT_ACTIVE")) {
+                        shopPending = null
+                        shopRequest = java.util.UUID.randomUUID().toString()
+                        showPage()
+                    } else if (action == "purchase") showPage()
                     val authRequest = action in setOf("restore", "login", "register")
                     if (action == "logout" || (authRequest && (action == "restore" || RoomApi.username != null)) ||
                         cause in setOf("LOGIN_REQUIRED", "ROOM_NOT_FOUND", "NOT_SEATED")) {

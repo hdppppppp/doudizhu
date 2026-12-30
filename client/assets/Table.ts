@@ -57,6 +57,7 @@ export class Table extends Component {
     private settlement!: TableSettlement;
     private live = new LiveSession(true);
     private classic?: Classic;
+    private pendingClassic?: Classic;
     private savedOffline = '';
     private paused = false;
     private backPending = false;
@@ -238,7 +239,7 @@ export class Table extends Component {
         this.roundFx.tick(dt);
         this.clock.tick(dt);
         if (isAndroid()) this.syncRoom(dt);
-        if (this.classic) {
+        if (this.classic && !this.pendingClassic) {
             const table = this.classic.tick(Math.min(dt, .25));
             if (table) this.present(table, this.classic.now);
             this.tickHud(this.live.seconds(this.classic.now));
@@ -902,10 +903,23 @@ export class Table extends Component {
     }
 
     private startClassic() {
+        if (this.pendingClassic) return;
+        const candidate = new Classic();
+        if (isAndroid()) {
+            this.pendingClassic = candidate;
+            this.tableLoading('准备单机牌局');
+            native.reflection.callStaticMethod('com/cocos/game/RecorderBridge', 'start', '(Ljava/lang/String;)V', candidate.table().game.gameId);
+        } else this.enterClassic(candidate, 'none');
+    }
+
+    private enterClassic(candidate: Classic, source: 'day' | 'round' | 'none') {
+        this.pendingClassic = undefined;
         this.live = new LiveSession(true);
         this.hud.cancelLeave();
-        this.classic = new Classic();
+        this.classic = candidate;
+        this.classic.enableRecorder(source);
         this.present(this.classic.table(), this.classic.now);
+        this.tableLoading('');
         if (!this.board.active) this.revealTable();
     }
 
@@ -919,6 +933,18 @@ export class Table extends Component {
         this.pollIn -= dt;
         if (this.pollIn > 0) return;
         const now = Date.now();
+        if (this.pendingClassic) {
+            this.pollIn = .06;
+            const raw = native.reflection.callStaticMethod('com/cocos/game/RecorderBridge', 'poll', '()Ljava/lang/String;');
+            if (raw) {
+                const reply = JSON.parse(raw);
+                if (reply.gameId === this.pendingClassic.table().game.gameId) {
+                    this.enterClassic(this.pendingClassic, reply.source);
+                    if (reply.unavailable) this.message.string = '记牌器暂时无法同步，本局未启用';
+                }
+            }
+            return;
+        }
         if (now >= this.motionCheck) this.syncMotion(true);
         this.pollIn = this.live.table && !this.classic ? .06 : .08;
         if (!this.classic) {

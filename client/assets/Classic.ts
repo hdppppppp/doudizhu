@@ -10,6 +10,13 @@ export class Classic {
 
     get now() { return this.elapsed; }
 
+    // Only the native account bridge resolves/consumes account inventory.
+    // Apply its result before the first deal is shown; redeals retain it.
+    enableRecorder(source: 'day' | 'round' | 'none') {
+        const props = this.state.props?.[0];
+        if (props) Object.assign(props, { recorder: 0, recorderActive: source !== 'none', recorderSource: source });
+    }
+
     table(): TableView {
         const game = view(this.state, 0, this.elapsed);
         return {

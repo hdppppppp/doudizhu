@@ -5,6 +5,7 @@ import { deck, sorted } from '../src/game/cards';
 
 test('private replay captures all redeals, decisions and takeover without leaking live hands', () => {
   const game = newGame([false, false, false], 100);
+  game.props![0].recorder = 1; // Saved trial-era game remains replayable.
   const original = structuredClone(game.replay!.deals[0]);
   act(game, 0, 'reveal', {}, 101);
   assert.equal(game.replay!.steps.at(-1)!.event.action, 'reveal');

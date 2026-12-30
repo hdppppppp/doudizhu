@@ -18,7 +18,7 @@ export type OnlineGame = {
     canReveal?: boolean, revealFactor?: 0 | 2 | 3, revealed?: boolean[], revealedHands?: (string[] | null)[],
     serverTime: number, deadline: number, bombs?: number, multiplier: number, winner: number | null,
     spring: 'spring' | 'reverse' | null, scores: number[], events: LiveEvent[],
-    props?: { recorder: number, superDouble: number, recorderActive: boolean },
+    props?: { recorder: number, superDouble: number, recorderActive: boolean, recorderSource?: 'day' | 'round' | 'none' },
     recorder?: number[],
 };
 export type TableView = {

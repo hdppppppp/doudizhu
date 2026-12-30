@@ -1,9 +1,16 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { act, advance, GameError, newGame, view, type GameState } from '../src/game';
+import { act, advance, GameError, newGame as accountGame, view, type GameState } from '../src/game';
 import { deck, rankOf } from '../src/game/cards';
 import { newProps, unseenCounts } from '../src/game/props';
 import { change, human, project, type Room } from '../src/rooms/room';
+
+// Retain coverage for already saved trial-era games and their manual API.
+function newGame(...args: Parameters<typeof accountGame>) {
+  const game = accountGame(...args);
+  game.props!.forEach(props => { props.recorder = 1; });
+  return game;
+}
 
 function doubling() {
   const game = newGame([false, false, false], 0);
@@ -24,17 +31,17 @@ function rejects(game: GameState, code: string, run: () => void) {
   assert.deepEqual(game, before);
 }
 
-test('each seat has independent trial allowances and private projections cannot change them', () => {
-  const game = newGame([false, false, false], 0);
+test('new games have no free recorder and private projections cannot change allowances', () => {
+  const game = accountGame([false, false, false], 0);
   assert.deepEqual(game.props, [newProps(), newProps(), newProps()]);
   const snapshot = view(game, 0, 1);
   assert.deepEqual(snapshot.props, newProps());
   assert.equal('recorder' in snapshot, false);
   snapshot.props!.superDouble = 0;
   assert.equal(game.props![0].superDouble, 1);
-  game.props![0].recorder = 0;
-  assert.equal(game.props![1].recorder, 1);
-  assert.equal(game.props![2].recorder, 1);
+  game.props![0].recorder = 3;
+  assert.equal(game.props![1].recorder, 0);
+  assert.equal(game.props![2].recorder, 0);
 });
 
 test('recorder works off turn once, preserves the turn and deadlines, and survives JSON restore', () => {

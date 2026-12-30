@@ -73,7 +73,7 @@ function screen(Renderer = LiveHud, withArt = false) {
   return { hud, root, labels, boxes, buttons, calls, images };
 }
 
-test('table artwork preserves recorder consumption and follows the current identity and wallet', () => {
+test('table artwork cannot manually activate the recorder and follows the current identity and wallet', () => {
   const { hud, images, labels, buttons, calls } = screen(LiveHud, true);
   const landlord = images.find(i => i.key === 'landlordHat').node;
   const farmer = images.find(i => i.key === 'farmerHat').node;
@@ -87,7 +87,7 @@ test('table artwork preserves recorder consumption and follows the current ident
   assert.ok(labels.some(l => l.string === '12,000'));
   assert.ok(labels.some(l => l.string === '8'));
   buttons.find(b => b.title === '记牌器').run();
-  assert.deepEqual(calls, [['use-prop']]);
+  assert.deepEqual(calls, []);
   hud.show(table({ landlord: 1, phase: 'settled' }), false);
   assert.equal(landlord.active, false);
   assert.equal(farmer.active, true);
@@ -149,13 +149,13 @@ test('ambiguous prop failures resync without retrying consumption and recover th
   }
 });
 
-test('HUD enables the recorder once, updates all 15 ranks and toggles visibility without using another card', () => {
+test('HUD displays automatic activation, updates all 15 ranks and only toggles visibility', () => {
   const { hud, buttons, labels, boxes, calls } = screen();
   const recorder = buttons.find(b => b.title === '记牌器');
   hud.show(table(), false);
-  assert.equal(recorder.label.string, '记牌器 ×1');
+  assert.equal(recorder.label.string, '记牌器 未启用');
   recorder.run();
-  assert.deepEqual(calls, [['use-prop']]);
+  assert.deepEqual(calls, []);
   calls.length = 0;
   const active = table({ props: { recorder: 0, superDouble: 1, recorderActive: true },
     recorder: [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2] });
@@ -256,16 +256,21 @@ test('super double rejects exhausted cards locally and still permits normal doub
   assert.ok(live.command('double', { factor: 2 }));
 });
 
-test('offline games support recorder use without taking a turn and start the next game with fresh trials', () => {
+test('offline games start disabled and apply native account authorization without taking a turn', () => {
   const game = new Classic(), before = game.table();
-  const active = game.move('use-prop', { prop: 'recorder' });
+  assert.equal(before.game.props.recorderActive, false);
+  assert.equal(game.move('use-prop', { prop: 'recorder' }), 'PROP_EMPTY');
+  game.enableRecorder('round');
+  const active = game.table();
   assert.equal(typeof active, 'object');
-  assert.equal(active.game.version, before.game.version + 1);
+  assert.equal(active.game.version, before.game.version);
   assert.equal(active.game.turn, before.game.turn);
   assert.equal(active.game.deadline, before.game.deadline);
   assert.equal(active.game.recorder.reduce((a, b) => a + b), 37);
   assert.equal(game.move('use-prop', { prop: 'recorder' }), 'PROP_ALREADY_USED');
-  assert.equal(new Classic().table().game.props.recorder, 1);
+  assert.equal(active.game.props.recorderSource, 'round');
+  assert.equal(new Classic().table().game.props.recorder, 0);
+  assert.equal(new Classic().table().game.props.recorderActive, false);
 });
 
 test('reveal button sends an independent off-turn command with the offered factor and closes after confirmation', () => {

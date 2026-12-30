@@ -107,6 +107,8 @@ try:
     find('今日已领取')
     assert wait_wallet(lambda w:w['balance']==12000)['reserved']==0
     device.screen('02-daily-supply')
+    purchased = call('/v1/wallet/purchases', {'requestId':'device-recorder', 'productId':'recorder-round', 'quantity':1})
+    assert purchased['balance']==11950 and purchased['recorder']['rounds']==1
     press('回大厅')
     device.lobby_tap('经典斗地主')
     find('经典斗地主 · 金豆场')
@@ -118,11 +120,12 @@ try:
     device.wait_for('[Rongxia] live ')
     first=call('/v1/rooms/current')
     assert first['economy']['tierId']=='casual'
-    assert wait_wallet(lambda w:w['reserved']==1280)['balance']==12000
+    assert wait_wallet(lambda w:w['reserved']==1280)['balance']==11950
     device.screen('04-coins-table')
-    device.table_tap(104,44)
     recorded=call('/v1/rooms/current')['game']
     assert recorded['props']['recorderActive'] and recorded['props']['recorder']==0
+    assert recorded['props']['recorderSource']=='round'
+    assert call('/v1/wallet')['recorder']['rounds']==0
     device.screen('04-recorder-active')
     device.table_tap(104,44)
     device.screen('04-recorder-collapsed')
@@ -144,11 +147,11 @@ try:
     find('认输并离桌？')
     device.screen('06-forfeit-confirm')
     press('继续对局')
-    assert call('/v1/wallet')['balance']==12000
+    assert call('/v1/wallet')['balance']==11950
     device.table_tap(1176,44)
     press('认输离桌 · -[0-9,]+')
     after_forfeit=wait_wallet(lambda w:w['reserved']==0)
-    assert after_forfeit['balance'] in (10720,11360)
+    assert after_forfeit['balance'] in (10670,11310)
     device.lobby_controls()
     device.lobby_tap('经典斗地主')
     find('经典斗地主 · 金豆场')

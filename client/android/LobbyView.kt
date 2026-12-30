@@ -91,6 +91,9 @@ internal class LobbyView(
         val bonus = button("每日补给", 366, 108, 268, 54) { onMode(RoomActivity.WALLET) }
         bonus.background = round(0xc71a446e.toInt(), 18f)
         supply = label(bonus, "每日补给", 8, 0, 252, 54, 23)
+        val shop = button("商城", 653, 108, 230, 54) { onMode(RoomActivity.SHOP) }
+        shop.background = round(0xc71a446e.toInt(), 18f)
+        label(shop, "记牌器商城 ›", 8, 0, 214, 54, 23)
 
         val history = button("战绩", 1084, 640, 150, 66, onHistory)
         place(history, View(context).apply { background = GameSettings.entryBackground() }, 0, 0, 150, 62)
