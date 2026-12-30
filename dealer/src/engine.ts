@@ -68,11 +68,19 @@ export class Dealer {
           draw -= choice.weight;
           if (draw < 0) { requestedBucket = choice.bucket; break; }
         }
-        selected = this.store.take(botProfile, requestedBucket, request.gameId);
-        reason = selected ? 'matched-pool' : 'pool-empty';
+        this.store.db.exec('SAVEPOINT pool_take');
+        try {
+          selected = this.store.take(botProfile, requestedBucket, request.gameId);
+          check(performance.now() - start <= 80, 'POOL_DEADLINE');
+          this.store.db.exec('RELEASE pool_take');
+          reason = selected ? 'matched-pool' : 'pool-empty';
+        } catch {
+          this.store.db.exec('ROLLBACK TO pool_take; RELEASE pool_take');
+          selected = null;
+          reason = 'pool-unavailable';
+        }
       }
       // No inference, external calls, or unbounded retry on the allocation path.
-      check(performance.now() - start <= 100, 'ALLOCATION_DEADLINE', 503);
       const allocation: Allocation = {
         gameId: request.gameId, userId: request.userId, humanSeat: request.humanSeat, dealRound: 1,
         cards: selected ? physicalDeal(selected.record, request.humanSeat) : physicalDeal(randomDeal()),

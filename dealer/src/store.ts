@@ -35,6 +35,15 @@ export class DealerStore {
   health() {
     return this.db.prepare('SELECT count(*) AS available FROM candidates WHERE active=1 AND consumed_game IS NULL').get();
   }
+  discardStaging(poolVersion: string) {
+    return this.transaction(() => {
+      const batch = this.db.prepare('SELECT status FROM batches WHERE id=?').get(poolVersion);
+      check(batch?.status === 'staging', 'STAGING_BATCH_NOT_FOUND', 404);
+      this.db.prepare('DELETE FROM candidates WHERE batch=? AND active=0').run(poolVersion);
+      this.db.prepare('DELETE FROM batches WHERE id=? AND status=?').run(poolVersion, 'staging');
+      return { discarded: poolVersion };
+    });
+  }
   take(profile: Profile, bucket: number, gameId: string): { record: Candidate; poolVersion: string } | null {
     // Profile is a closed enum, never an untrusted column name.
     check(['casual', 'standard', 'expert'].includes(profile), 'INVALID_PROFILE');
@@ -92,6 +101,8 @@ export class DealerStore {
       if (batch.length) insert();
       check(count === header.recordCount, 'RECORD_COUNT_MISMATCH');
       this.transaction(() => {
+        const bound = this.db.prepare("SELECT header FROM batches WHERE status='active' LIMIT 1").get();
+        check(!bound || JSON.parse(String(bound.header)).backendRevision === header.backendRevision, 'BACKEND_REVISION_MISMATCH');
         const active = Number(this.health()!.available);
         check(active + imported <= 10000, 'POOL_CAPACITY_EXCEEDED');
         this.db.prepare('UPDATE candidates SET active=1 WHERE batch=?').run(header.poolVersion);
@@ -100,11 +111,12 @@ export class DealerStore {
       created = false;
       return { imported, duplicateBatch: false };
     } finally {
-      if (created) this.transaction(() => {
-        this.db.prepare('DELETE FROM candidates WHERE batch=? AND active=0').run(verified.header.poolVersion);
-        this.db.prepare('DELETE FROM batches WHERE id=? AND status=?').run(verified.header.poolVersion, 'staging');
-      });
-      verified.cleanup();
+      try {
+        if (created) this.transaction(() => {
+          this.db.prepare('DELETE FROM candidates WHERE batch=? AND active=0').run(verified.header.poolVersion);
+          this.db.prepare('DELETE FROM batches WHERE id=? AND status=?').run(verified.header.poolVersion, 'staging');
+        });
+      } finally { verified.cleanup(); }
     }
   }
 }

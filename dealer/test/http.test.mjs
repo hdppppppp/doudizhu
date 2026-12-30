@@ -26,4 +26,5 @@ test('authenticated internal API allocates, freezes policies, settles and surviv
   assert.equal((await call('/v1/results', { ...result, winnerSeat: 1 })).status, 409);
   assert.equal((await call('/v1/deals', { ...input, gameId: 'bad id' })).status, 400);
   assert.equal((await call('/missing', {})).status, 404);
+  assert.equal((await call('/v1/deals', { extra: 'x'.repeat(9000) })).status, 413);
 });

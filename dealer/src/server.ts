@@ -39,6 +39,10 @@ export function createDealerServer(dealer: Dealer, token: string) {
 }
 async function readBody(request: IncomingMessage): Promise<unknown> {
   check(request.headers['content-type']?.split(';')[0] === 'application/json', 'JSON_REQUIRED', 415);
+  if (Number(request.headers['content-length'] ?? 0) > 8192) {
+    request.resume();
+    throw new DealerError('BODY_TOO_LARGE', 413);
+  }
   const chunks: Buffer[] = [];
   let bytes = 0;
   for await (const chunk of request) {
