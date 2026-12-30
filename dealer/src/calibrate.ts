@@ -21,7 +21,8 @@ function score(scenarios: Scenario[], proxy: string, profile: Profile, neutralRe
   let total = 0, sum = 0;
   for (const row of rows) {
     check(row.landlord === landlord && row.opponentCount === m && typeof row.win === 'boolean'
-      && typeof row.initialUnused === 'boolean' && Array.isArray(row.opponents), 'INVALID_SCENARIO');
+      && typeof row.initialUnused === 'boolean' && row.initialUnused === rows[0].initialUnused
+      && Array.isArray(row.opponents), 'INVALID_SCENARIO');
     check(new Set(row.opponents).size === row.opponents.length
       && row.opponents.every(s => (s === 1 || s === 2) && (landlord === 0 || s === landlord)), 'INVALID_OPPONENTS');
     const signature = [...row.opponents].sort().join(',');

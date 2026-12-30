@@ -98,6 +98,23 @@ test('controller has warmup, role gate, bounded steps and six-game cooldown', ()
   for (let i = 0; i < 60; i++) oneRole = observe(oneRole, { gameId: String(i), role: 'farmer', win: true });
   assert.equal(oneRole.challenge, 0.5); assert.equal(oneRole.history.length, 40);
 });
+test('optional automatic profile change waits at boundary and clears evidence without moving challenge', () => {
+  const base = { ...newDifficulty(), challenge: 1, boundaryGames: 11, history: Array.from({ length: 20 }, (_, i) => ({
+    gameId: String(i), role: i % 2 ? 'landlord' : 'farmer', win: true,
+  })) };
+  const disabled = observe(base, { gameId: 'last', role: 'farmer', win: true }, true, false);
+  assert.equal(disabled.profile, 'standard');
+  const enabled = observe(base, { gameId: 'last', role: 'farmer', win: true }, true, true);
+  assert.equal(enabled.profile, 'expert'); assert.equal(enabled.challenge, 1); assert.equal(enabled.history.length, 0);
+});
+test('redraw settlement records actual random source rather than discarded initial pool label', async t => {
+  const f = await fixture(t);
+  const allocation = f.dealer.allocate(request());
+  const result = f.dealer.settle({ gameId: allocation.gameId, userId: 'test-user', landlordSeat: 0,
+    winnerSeat: 1, status: 'completed', compatible: true, dealRound: 3 });
+  assert.equal(result.actualSource, 'shuffle'); assert.equal(result.dealRound, 3);
+  assert.equal(f.dealer.state('test-user').history[0].dealSource, 'shuffle');
+});
 test('wrong keys, ciphertext and authenticated header tampering import no rows', async t => {
   const f = await fixture(t);
   const empty = new DealerStore(':memory:'); t.after(() => empty.close());
@@ -128,6 +145,35 @@ test('duplicate records and later malformed rows roll back staged imports', asyn
   await assert.rejects(empty.importPack(f.encrypted, f.key, true), /DUPLICATE_PACK_RECORD/);
   assert.equal(empty.health().available, 0);
   assert.equal(empty.db.prepare('SELECT count(*) AS n FROM candidates').get().n, 0);
+  const rows = Array.from({ length: 202 }, () => candidate());
+  rows.at(-1).hands[0][0] = 99;
+  writeFileSync(f.plaintext, rows.map(r => JSON.stringify(r)).join('\n') + '\n');
+  await encryptFile(f.plaintext, f.encrypted, header(rows.length), f.key);
+  await assert.rejects(empty.importPack(f.encrypted, f.key, true), /INVALID_RANK/);
+  assert.equal(empty.db.prepare('SELECT count(*) AS n FROM candidates').get().n, 0);
+  assert.equal(empty.db.prepare('SELECT count(*) AS n FROM batches').get().n, 0);
+});
+test('batch identity covers plaintext content and active backend version is bound', async t => {
+  const f = await fixture(t), empty = new DealerStore(':memory:'); t.after(() => empty.close());
+  const meta = header(1);
+  writeFileSync(f.plaintext, JSON.stringify(candidate()) + '\n');
+  await encryptFile(f.plaintext, f.encrypted, meta, f.key);
+  await empty.importPack(f.encrypted, f.key, true);
+  writeFileSync(f.plaintext, JSON.stringify(candidate()) + '\n');
+  await encryptFile(f.plaintext, f.encrypted, meta, f.key);
+  await assert.rejects(empty.importPack(f.encrypted, f.key, true), /BATCH_ID_CONFLICT/);
+  await encryptFile(f.plaintext, f.encrypted, header(1, { backendRevision: 'f'.repeat(40) }), f.key);
+  await assert.rejects(empty.importPack(f.encrypted, f.key, true), /BACKEND_REVISION_MISMATCH/);
+  assert.equal(empty.health().available, 1);
+});
+test('staging recovery cannot discard active batches', async t => {
+  const f = await fixture(t);
+  const id = randomUUID();
+  f.store.db.prepare('INSERT INTO batches(id,manifest_hash,header,status) VALUES(?,?,?,?)').run(id, 'x', '{}', 'staging');
+  assert.equal(f.store.discardStaging(id).discarded, id);
+  const active = f.store.db.prepare("SELECT id FROM batches WHERE status='active' LIMIT 1").get().id;
+  assert.throws(() => f.store.discardStaging(active), /STAGING_BATCH_NOT_FOUND/);
+  assert.equal(f.store.health().available, 15);
 });
 test('different batches cannot reissue the same point layout', async t => {
   const f = await fixture(t);

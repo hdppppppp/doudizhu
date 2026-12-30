@@ -42,13 +42,17 @@ curl --fail http://127.0.0.1:8010/v1/deals \
 | --- | --- | --- |
 | `POST /v1/deals` | `gameId,userId,humanSeat,mode,rulesVersion,computers,profile?` | 起手牌、底牌、首叫座位与服务器内部元数据 |
 | `POST /v1/policies` | `gameId,landlordSeat` | `human/rules/net` 三席策略；确定一次后固定 |
-| `POST /v1/results` | `gameId,userId,landlordSeat,winnerSeat,status,compatible` | 是否纳入统计、下一局挑战及冷却 |
+| `POST /v1/results` | `gameId,userId,landlordSeat,winnerSeat,status,compatible,dealRound?` | 是否纳入统计、下一局挑战及冷却 |
 
 `profile` 可为 `casual/standard/expert`，每个机器人对手在角色确定后分别以 25%/60%/100% 概率采用完整 Net，其余采用现有规则策略。这个接口输出策略指令；实际调用出牌模型由后续后端适配完成。真人为农民时，电脑农民队友固定 Net。地主身份冲突、游戏 ID 对应不同请求、结算对应不同结果均返回 409。
 
 `status` 为 `completed/aborted/fault`。只有正常、兼容、适用房间的结果更新统计；玩家作为农民时队友获胜也记为获胜。重复结算返回原结果。角色与机器人档位不匹配的旧局不污染新窗口。
 
+`dealRound` 默认 1；全不叫重发后，适配器必须提交实际的 2 或 3。模块会将这类结算的实际牌源记为随机洗牌，不能把被弃用首轮候选的标签当成最终手牌难度。
+
 `DEALER_AUTOMATIC_DIFFICULTY=1` 开启下一局调节。窗口最多 40 局，至少 12 局且两种角色各至少 4 局后才调节，每次 0.05、冷却 6 局。默认初始挑战 0.5，目标区间 45%–60% 是工程初值，不保证真人胜率达到这个区间。单独使用库时自动调节默认关闭，测试 Compose 显式开启。
+
+可选 `DEALER_AUTOMATIC_PROFILES=1` 允许挑战达到边界后、额外积累 12 局有效证据，再改变一个机器人档位。变档保留 challenge 数值，清空观察窗口，不在同一次更新中额外改变 challenge。测试 Compose 默认关闭自动变档，需完成联合难度校准后再启用。
 
 第一轮发牌保留 20% 普通洗牌；牌库缺货或领取失败退回随机洗牌。全不叫后的重发仍由将来的游戏适配器按原规则随机处理，本模块不会在局中换牌。两真人或三真人房间不参与自适应。
 

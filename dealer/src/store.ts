@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { DatabaseSync } from 'node:sqlite';
-import { decryptVerified, validateCandidate, validateHeader } from './pack.ts';
+import { decryptVerified, fileSha256, validateCandidate, validateHeader } from './pack.ts';
 import { check, digest, type Candidate, type Profile } from './types.ts';
 
 export class DealerStore {
@@ -44,6 +44,11 @@ export class DealerStore {
       return { discarded: poolVersion };
     });
   }
+  availableBuckets(profile: Profile, nearby: number[]): number[] {
+    check(['casual', 'standard', 'expert'].includes(profile), 'INVALID_PROFILE');
+    const query = this.db.prepare('SELECT 1 FROM candidates WHERE active=1 AND consumed_game IS NULL AND ' + profile + '=? LIMIT 1');
+    return nearby.filter(bucket => !!query.get(bucket));
+  }
   take(profile: Profile, bucket: number, gameId: string): { record: Candidate; poolVersion: string } | null {
     // Profile is a closed enum, never an untrusted column name.
     check(['casual', 'standard', 'expert'].includes(profile), 'INVALID_PROFILE');
@@ -62,7 +67,7 @@ export class DealerStore {
     let created = false;
     try {
       validateHeader(verified.header, allowDemo);
-      const header = verified.header, hash = digest(header);
+      const header = verified.header, hash = digest({ header, recordsSha256: await fileSha256(verified.path) });
       const existing = this.db.prepare('SELECT status,manifest_hash,imported FROM batches WHERE id=?').get(header.poolVersion);
       if (existing) {
         check(existing.status === 'active' && existing.manifest_hash === hash, 'BATCH_ID_CONFLICT', 409);

@@ -59,7 +59,8 @@ if (process.argv[1]?.endsWith('/server.js') || process.argv[1]?.endsWith('\\serv
   const database = process.env.DEALER_DATABASE ?? '/data/dealer.sqlite';
   mkdirSync(dirname(database), { recursive: true });
   const store = new DealerStore(database);
-  const dealer = new Dealer(store, { automaticDifficulty: process.env.DEALER_AUTOMATIC_DIFFICULTY === '1' });
+  const dealer = new Dealer(store, { automaticDifficulty: process.env.DEALER_AUTOMATIC_DIFFICULTY === '1',
+    automaticProfileChanges: process.env.DEALER_AUTOMATIC_PROFILES === '1' });
   const server = createDealerServer(dealer, readFileSync(tokenPath, 'utf8').trim());
   server.requestTimeout = 5000;
   server.headersTimeout = 5000;

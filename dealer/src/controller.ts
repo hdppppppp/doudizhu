@@ -1,9 +1,9 @@
-import { CONTROLLER_VERSION, type DifficultyState, type Observation, type Profile } from './types.ts';
+import { CONTROLLER_VERSION, PROFILES, type DifficultyState, type Observation, type Profile } from './types.ts';
 
 export function newDifficulty(profile: Profile = 'standard'): DifficultyState {
   return { version: CONTROLLER_VERSION, challenge: 0.5, profile, cooldown: 0, boundaryGames: 0, history: [] };
 }
-export function observe(previous: DifficultyState, result: Observation, automatic = true): DifficultyState {
+export function observe(previous: DifficultyState, result: Observation, automatic = true, automaticProfiles = false): DifficultyState {
   const state = structuredClone(previous);
   state.history.push(result);
   state.history = state.history.slice(-40);
@@ -28,7 +28,15 @@ export function observe(previous: DifficultyState, result: Observation, automati
     state.challenge = next;
     state.cooldown = 6;
     state.boundaryGames = 0;
-  } else if (step) state.boundaryGames++;
+  } else if (step) {
+    state.boundaryGames = Math.min(12, state.boundaryGames + 1);
+    if (automaticProfiles && state.boundaryGames >= 12) {
+      const index = PROFILES.indexOf(state.profile) + (step > 0 ? 1 : -1);
+      if (index >= 0 && index < PROFILES.length) {
+        return { ...newDifficulty(PROFILES[index]), challenge: state.challenge };
+      }
+    }
+  }
   else state.boundaryGames = 0;
   return state;
 }

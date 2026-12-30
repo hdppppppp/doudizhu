@@ -57,7 +57,7 @@ export interface PoolHeader {
   recordCount: number;
 }
 export interface PoolPack { header: PoolHeader; records: Candidate[]; }
-export interface Observation { gameId: string; role: 'landlord' | 'farmer'; win: boolean; }
+export interface Observation { gameId: string; role: 'landlord' | 'farmer'; win: boolean; dealSource?: 'pool' | 'shuffle'; dealRound?: number; }
 export interface DifficultyState {
   version: string;
   challenge: number;
@@ -103,4 +103,5 @@ export interface ResultRequest {
   winnerSeat: Seat;
   status: 'completed' | 'aborted' | 'fault';
   compatible: boolean;
+  dealRound: 1 | 2 | 3;
 }

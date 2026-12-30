@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import itertools
 import json
 import os
@@ -68,8 +69,23 @@ def main():
     engine = CpuEngine(os.environ["MODEL_PATH"], threads=1)
     bridge = Bridge()
     times, records, games = [], [], 0
-    coverage = {"landlord_seats": set(), "final_rob": 0, "redraw": 0, "spring": 0}
+    coverage = {"landlord_seats": set(), "final_rob": 0, "redraw": 0, "spring": 0, "informationSetChecks": 0}
     started = time.perf_counter()
+
+    def audit_observation(deal):
+        # Same own hand, kitty and public state; redistribute the two unseen hands.
+        body = {"request_id": "visibility-audit", "state_version": 0, "seat": 0,
+                "mode": "pure", "deal": {"first": deal["hands"][0], "second": deal["hands"][1],
+                                           "third": deal["hands"][2], "bottom": deal["bottom"]}}
+        changed = copy.deepcopy(body)
+        unseen = changed["deal"]["second"] + changed["deal"]["third"]
+        random.Random(73).shuffle(unseen)
+        changed["deal"]["second"], changed["deal"]["third"] = unseen[:17], unseen[17:]
+        first = engine._player(DecisionRequest.model_validate(body))._step_micro_greedy()[1]
+        second = engine._player(DecisionRequest.model_validate(changed))._step_micro_greedy()[1]
+        if not torch.equal(first, second):
+            raise RuntimeError("PRIVATE_HAND_DEPENDENCY")
+        coverage["informationSetChecks"] += 1
 
     def match(deals, proxy, net_opponents):
         nonlocal games
@@ -126,6 +142,8 @@ def main():
     try:
         for index in range(args.candidates):
             deals = [shuffled_deal(generator) for _ in range(3)]
+            if index < 5:
+                audit_observation(deals[0])
             scenarios = []
             for proxy in ("basic", "planner", "net", "holdout-cautious"):
                 bridge.call("reset", deals=deals, proxy=proxy)
