@@ -1,6 +1,6 @@
 import { Color, Label, Node, UIOpacity } from 'cc';
 import { bidName, factorName, factors, myTurn, revealedHands, usesCallAndRob } from './Live';
-import { actionY, amount } from './TablePresentation';
+import { actionY, amount, belowEntryMinimum } from './TablePresentation';
 import { kitty, recorder } from './CardLayout';
 import type { LiveAction, TableView } from './Live';
 
@@ -82,7 +82,7 @@ export class LiveHud {
         this.back = draw.button(1038, 44, 112, '暂离', '#123633', '#84ACD5', cream, () => run('temp'));
         this.back.fontSize = 23;
         this.leave = draw.button(1176, 44, 160, '离开房间', '#123633', '#84ACD5', cream, () => {
-            if (this.coin) return run('leave');
+            if (this.coin) return;
             if (Date.now() < this.leaveUntil) run('leave');
             else {
                 this.leaveUntil = Date.now() + 3500;
@@ -189,24 +189,26 @@ export class LiveHud {
         const economy = table.economy;
         const roomName = economy ? economy.name : classic ? '单机' : this.quick ? '经典' : '房间 ' + table.code;
         this.room.string = roomName + '    ' + (economy ? '底注 ' + economy.baseCoins : '底分 ' + (g.highBid || 1));
-        this.room.node.setPosition(0, 360 - (revealedHands(table, replay).length ? 112 : 148), 0);
+        this.room.node.setPosition(0, 360 - (replay ? 94 : revealedHands(table).length ? 112 : 148), 0);
         this.selfName.string = Array.from(table.seats[table.mySeat]?.username || '玩家').slice(0, 7).join('');
         this.wallet.node.parent!.active = !!economy;
         this.wallet.string = (this.walletHasIcon ? '' : '金豆 ') + amount(table.wallet?.balance ?? economy?.settlement?.balanceAfter ?? 0);
         if (!economy) this.walletDetails.active = false;
         this.walletInfo[0].string = '可用金豆  ' + amount(table.wallet?.available ?? 0);
         this.walletInfo[1].string = '本局锁定  ' + amount(economy?.lockedAmount ?? 0);
-        this.walletInfo[2].string = '本身份最多输  ' + amount(economy?.forfeitLoss ?? 0);
+        this.walletInfo[2].string = economy?.openingBalances ? '开局金豆  ' + amount(economy.openingBalances[table.mySeat]) :
+            '本局底注  ' + amount(economy?.baseCoins ?? 0);
         this.back.string = classic || (this.quick && settled) ? '大厅' : '暂离';
-        this.leave.node.parent!.active = !(classic || this.quick) || !settled;
-        this.next.string = classic || economy ? '再来一局' : this.quick ? '返回大厅选场' : '返回好友房';
+        this.leave.node.parent!.active = !this.coin && (!(classic || this.quick) || !settled);
+        this.next.string = belowEntryMinimum(table) ? '余额不足，回大厅' : classic || economy ? '再来一局' : this.quick ? '返回大厅选场' : '返回好友房';
         this.score.string = (this.multiplierHasIcon ? '' : '倍数  ') + amount(economy?.effectiveMultiplier ?? g.multiplier) +
-            (economy && g.multiplier >= economy.multiplierCap ? ' · 封顶' : '');
+            (economy?.multiplierCap !== undefined && g.multiplier >= economy.multiplierCap ? ' · 封顶' : '');
+        this.score.fontSize = this.score.string.length > 11 ? 15 : this.score.string.length > 8 ? 18 : 22;
         this.timer.node.active = this.timerFrame.active = !settled;
         this.role.string = (bidding ? '身份待定' : g.landlord === table.mySeat ? '地主' : '农民') + (revealed ? ' · 明牌' : '');
         if (this.landlordHat) this.landlordHat.active = !bidding && g.landlord === table.mySeat;
         if (this.farmerHat) this.farmerHat.active = !bidding && g.landlord !== table.mySeat;
-        this.status.node.active = bidding;
+        this.status.node.active = bidding && !replay;
         this.status.string = '底牌';
         this.summary.string = bidding && g.deal > 1 ? '重新发牌 · 第 ' + g.deal + ' 轮' : '';
         this.auction.forEach((label, i) => {
@@ -269,6 +271,6 @@ export class LiveHud {
 
     cancelLeave() {
         this.leaveUntil = 0;
-        this.leave.string = this.classic ? '重新开局' : this.coin ? '认输离桌' : this.quick ? '结束对局' : '离开房间';
+        this.leave.string = this.classic ? '重新开局' : this.quick ? '结束对局' : '离开房间';
     }
 }

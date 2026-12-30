@@ -7,7 +7,7 @@ import { AiService } from '../ai/ai.service';
 import { change, fail, newRoom, project, type Room, type Seat, seatOf } from './room';
 import { WalletService } from '../wallet/wallet.service';
 import { saveHistory } from './history';
-import { chooseTier, forfeitLoss, requestBody, type TierId } from '../wallet/economy';
+import { chooseTier, requestBody, type TierId } from '../wallet/economy';
 
 type StoredRoom = Omit<Room, 'seats'>;
 type Lookup = { id: string } | { code: string } | { userId: string };
@@ -109,7 +109,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
     if (!game) return;
     const version = game.version, settled = !!game.economy?.settlement;
     await this.ai.progress(game,now);
-    await this.wallets.settle(client,game,'normal',now);
+    await this.wallets.settle(client,game,now);
     await saveHistory(client,room,game);
     await this.ai.queue(client,game);
     if (version !== game.version || settled !== !!game.economy?.settlement) {
@@ -177,7 +177,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
     const coin = quick && !!body && typeof body === 'object' && 'economyVersion' in body;
     if (coin && !supported) fail('CLIENT_UPDATE_REQUIRED');
     const tier: TierId | null = coin ? chooseTier(body) : null;
-    const fingerprint = 'quick:' + tier;
+    const fingerprint = 'quick:2:' + tier;
     return this.db.withTransaction(async (client) => {
       if (coin) await this.wallets.requestLock(client,user.id,body);
       await client.query('SELECT id FROM users WHERE id = $1 FOR NO KEY UPDATE', [user.id]);
@@ -308,11 +308,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
         const input = requestBody(body);
         if (input.gameId !== coinGame.gameId || !Number.isInteger(input.version) || (input.version as number) < 1 ||
           (input.version as number) > coinGame.version) fail('STALE_GAME');
-        if (coinGame.phase !== 'settled') {
-          if (typeof input.confirmLoss !== 'number' || !Number.isSafeInteger(input.confirmLoss) ||
-            input.confirmLoss < forfeitLoss(coinGame) || input.confirmLoss > coinGame.economy!.reservedAmount) fail('FORFEIT_QUOTE_CHANGED');
-          await this.wallets.settle(client,coinGame,'forfeit',now);
-        }
+        if (coinGame.phase !== 'settled') fail('GAME_IN_PROGRESS');
       }
       const upgrading = action === 'next' && room.game?.quick && !!body && typeof body === 'object' && 'economyVersion' in body;
       if ((coinGame && action === 'next') || upgrading) {
@@ -325,7 +321,7 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
         await this.ai.prepare(room,Date.now());
         await this.startRecorders(client,room,Date.now());
       }
-      if (room.game) await this.wallets.settle(client,room.game,'normal',now);
+      if (room.game) await this.wallets.settle(client,room.game,now);
       await saveHistory(client,previousLineup,previousGame);
       if (room.game !== previousGame) await saveHistory(client,room,room.game);
       await this.ai.queue(client,previousGame,room.game?.gameId !== gameId);

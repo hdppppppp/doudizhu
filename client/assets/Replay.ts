@@ -8,7 +8,7 @@ type RecordSummary = {
     gameId: string, mySeat: number, mode: 'quick' | 'friends' | 'offline', roomCode?: string,
     players: TableView['seats'], scores: number[], winner: number | null, spring: OnlineGame['spring'],
     economy?: { tierId: string, name: string, baseCoins: number, multiplier: number, reason: string,
-        delta: number, balanceAfter: number },
+        delta: number, balanceAfter: number, economyVersion?: number, openingBalances?: number[], deltas?: number[] },
 };
 type Deal = { deal: number, at: number, hands: string[][], kitty: string[] };
 type Decision = LiveEvent | { action: 'takeover', seat: number, at: number };
@@ -107,11 +107,14 @@ function frames({ record, replay }: Archive): Frame[] {
         };
         const table: TableView = { game, mySeat: record.mySeat, seats, code: record.roomCode || '', quick: record.mode === 'quick' };
         const coins = record.economy;
+        const legacyCap = coins?.economyVersion === 2 ? undefined : 64;
         if (coins) table.economy = {
-            economyVersion: 1, tierId: coins.tierId, name: coins.name, baseCoins: coins.baseCoins,
-            multiplierCap: 64, effectiveMultiplier: settled ? coins.multiplier : Math.min(game.multiplier, 64),
-            reservedAmount: 0, lockedAmount: 0, forfeitLoss: 0,
-            settlement: settled ? { settlementId: record.gameId, reason: coins.reason, delta: coins.delta, balanceAfter: coins.balanceAfter } : undefined,
+            economyVersion: coins.economyVersion ?? 1, tierId: coins.tierId, name: coins.name, baseCoins: coins.baseCoins,
+            multiplierCap: legacyCap, openingBalances: coins.openingBalances,
+            effectiveMultiplier: settled ? coins.multiplier : Math.min(game.multiplier, legacyCap ?? game.multiplier),
+            reservedAmount: 0, lockedAmount: 0,
+            settlement: settled ? { settlementId: record.gameId, reason: coins.reason, delta: coins.delta,
+                deltas: coins.deltas, balanceAfter: coins.balanceAfter } : undefined,
         };
         result.push({ table, event, at, redealt });
     }

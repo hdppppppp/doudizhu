@@ -292,6 +292,8 @@ internal class HistoryView(
         label(subtitle, 358, 198, 840, 45, 24, muted)
         val players = record.getJSONArray("players")
         val scores = record.getJSONArray("scores")
+        val deltas = coins?.optJSONArray("deltas")
+        val opening = coins?.optJSONArray("openingBalances")
         val me = record.getInt("mySeat")
         for ((row, seat) in listOf(me, (me + 2) % 3, (me + 1) % 3).withIndex()) {
             val player = players.getJSONObject(seat)
@@ -302,10 +304,26 @@ internal class HistoryView(
             if (row == 0) place(View(context).apply { background = shape(0xffdaecfc.toInt(), radius = 12f) }, 365, y, 820, 68)
             art(if (seat == me) R.drawable.lobby_user else if (player.optBoolean("computer")) R.drawable.room_seat_bot
                 else R.drawable.room_seat_bunny, 399, y + 4, 60, 60)
-            label(who, 480, y, 285, 68, 26, ink, true).gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
-            label(role(record, seat), 776, y, 121, 68, 26, muted, true)
-            val points = scores.getLong(seat)
-            label(if (coins == null) signed(points)+" 分" else "娱乐分 "+signed(points), 913, y, 237, 68, 26,
+            val initial = opening?.optLong(seat)
+            val delta = deltas?.optLong(seat)
+            label(who, 480, y, 285, if (initial == null) 68 else 38, 26, ink, true)
+                .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+            if (initial != null) label("开局 $initial 豆", 480, y + 37, 285, 29, 20, muted)
+                .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
+            val flag = when {
+                initial == null || delta == null -> ""
+                delta == initial -> " · 封顶"
+                delta == -initial -> " · 破产"
+                else -> ""
+            }
+            label(role(record, seat) + flag, 742, y, 175, 68, 24, muted, true)
+            val points = delta ?: scores.getLong(seat)
+            val value = when {
+                delta != null -> signed(delta) + " 金豆"
+                coins == null -> signed(points) + " 分"
+                else -> "娱乐分 " + signed(points)
+            }
+            label(value, 920, y, 246, 68, if (value.length > 12) 20 else 26,
                 if (points > 0) win else link, true)
         }
         val spring = when (record.optString("spring")) {

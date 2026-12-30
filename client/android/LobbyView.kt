@@ -34,6 +34,7 @@ internal class LobbyView(
     }
     private val header = View(context).apply { setBackgroundColor(0x94255399.toInt()) }
     private val account: FrameLayout
+    private val avatar: ImageView
     private val username: TextView
     private val accountAction: TextView
     private val beans: TextView
@@ -64,7 +65,7 @@ internal class LobbyView(
             insets
         }
         account = button("登录或注册", 40, 0, 344, 96) { onMode(RoomActivity.ACCOUNT) }
-        art(account, R.drawable.lobby_user, 6, 9, 78, 78)
+        avatar = art(account, R.drawable.lobby_user, 6, 9, 78, 78)
         username = label(account, "游客", 96, 4, 234, 48, 29, Gravity.START)
         accountAction = label(account, "", 96, 50, 146, 34, 20)
         accountAction.setTextColor(0xffffedaf.toInt())
@@ -91,9 +92,8 @@ internal class LobbyView(
         val bonus = button("每日补给", 366, 108, 268, 54) { onMode(RoomActivity.WALLET) }
         bonus.background = round(0xc71a446e.toInt(), 18f)
         supply = label(bonus, "每日补给", 8, 0, 252, 54, 23)
-        val shop = button("商城", 653, 108, 230, 54) { onMode(RoomActivity.SHOP) }
-        shop.background = round(0xc71a446e.toInt(), 18f)
-        label(shop, "记牌器商城 ›", 8, 0, 214, 54, 23)
+        val shop = button("商城", 648, 96, 100, 76) { onMode(RoomActivity.SHOP) }
+        art(shop, R.drawable.shop_icon, 6, 7, 88, 61)
 
         val history = button("战绩", 1084, 640, 150, 66, onHistory)
         place(history, View(context).apply { background = GameSettings.entryBackground() }, 0, 0, 150, 62)
@@ -123,6 +123,7 @@ internal class LobbyView(
         accountAction.text = if (name == null) "登录 / 注册 ›" else "账号管理 ›"
         account.contentDescription = if (name == null) "登录或注册" else "$name，管理账号"
         val wallet = RoomApi.wallet
+        avatar.setImageResource(shopAvatar(wallet))
         beans.text = if (name == null) "登录后查看金豆" else wallet?.let {
             "金豆  " + String.format(java.util.Locale.US, "%,d", it.getLong("balance")) +
                 if (RoomApi.walletSynced) "" else " · 未同步"

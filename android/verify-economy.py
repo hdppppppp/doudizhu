@@ -30,7 +30,7 @@ token = None
 def call(path, body=None):
     request = urllib.request.Request(base + path, method='POST' if body is not None else 'GET',
         data=None if body is None else json.dumps(body).encode(), headers={
-            'Content-Type':'application/json', 'X-Rongxia-Economy':'1',
+            'Content-Type':'application/json', 'X-Rongxia-Economy':'2',
             **({'Authorization':'Bearer ' + token} if token else {})})
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=8) as response:
         return json.load(response)
@@ -120,7 +120,11 @@ try:
     device.wait_for('[Rongxia] live ')
     first=call('/v1/rooms/current')
     assert first['economy']['tierId']=='casual'
-    assert wait_wallet(lambda w:w['reserved']==1280)['balance']==11950
+    assert first['economy']['economyVersion']==2
+    opening=first['economy']['openingBalances']
+    assert opening[0]==11950 and all(2000<=n<=20000 for n in opening[1:])
+    reserved=min(opening[0],sum(opening[1:]))
+    assert wait_wallet(lambda w:w['reserved']==reserved)['balance']==11950
     device.screen('04-coins-table')
     recorded=call('/v1/rooms/current')['game']
     assert recorded['props']['recorderActive'] and recorded['props']['recorder']==0
@@ -137,51 +141,55 @@ try:
     device.table_tap(1038,44)
     device.lobby_controls()
     assert call('/v1/rooms/current')['game']['gameId']==first['game']['gameId']
-    assert call('/v1/wallet')['reserved']==1280
+    assert call('/v1/wallet')['reserved']==reserved
     restart()
     device.lobby_tap('经典斗地主')
     device.wait_for('[Rongxia] live ')
     assert call('/v1/rooms/current')['game']['gameId']==first['game']['gameId']
     device.screen('05-cold-resume')
-    device.table_tap(1176,44)
-    find('认输并离桌？')
-    device.screen('06-forfeit-confirm')
-    press('继续对局')
+    current=call('/v1/rooms/current')
+    assert current['economy']['openingBalances']==opening
+    assert 'forfeitLoss' not in current['economy']
+    try:
+        call('/v1/rooms/'+current['roomId']+'/leave',{'gameId':current['game']['gameId'],
+            'version':current['game']['version'],'confirmLoss':reserved,'requestId':'removed_forfeit'})
+        raise AssertionError('Active paid hand allowed a permanent exit')
+    except urllib.error.HTTPError as error:
+        assert json.load(error)['error']=='GAME_IN_PROGRESS'
     assert call('/v1/wallet')['balance']==11950
-    device.table_tap(1176,44)
-    press('认输离桌 · -[0-9,]+')
-    after_forfeit=wait_wallet(lambda w:w['reserved']==0)
-    assert after_forfeit['balance'] in (10670,11310)
-    device.lobby_controls()
-    device.lobby_tap('经典斗地主')
-    find('经典斗地主 · 金豆场')
-    press('开始休闲场')
-    device.wait_for('[Rongxia] live ')
-    second=call('/v1/rooms/current')
-    assert second['game']['gameId']!=first['game']['gameId']
     device.play_live(stay=True)
     result=call('/v1/rooms/current')
     assert result['game']['phase']=='settled'
     settlement=result['economy']['settlement']
+    assert settlement['effectiveMultiplier']==result['game']['multiplier']
+    assert sum(settlement['deltas'])==0 and settlement['deltas'][0]==settlement['delta']
+    assert all(abs(d)<=balance for d,balance in zip(settlement['deltas'],opening))
     wallet=call('/v1/wallet')
     assert wallet['reserved']==0
-    assert wallet['balance']==after_forfeit['balance']+settlement['delta']==settlement['balanceAfter']
+    assert wallet['balance']==opening[0]+settlement['delta']==settlement['balanceAfter']
     device.screen('07-coins-settlement')
     device.table_tap(472,622)
     device.screen('07-inspect-table')
     device.table_tap(480,416)
     device.screen('07-result-reopened')
+    if wallet['balance'] < 2000:
+        wallet=call('/v1/wallet/claims/relief',{'requestId':'rematch_relief'})
+        time.sleep(1)  # Allow the wallet push to update the rematch button.
     device.table_tap(808,622)
-    next_game=call('/v1/rooms/current')
-    assert next_game['game']['gameId']!=second['game']['gameId']
-    assert call('/v1/wallet')['reserved']==1280
+    deadline=time.monotonic()+15
+    while time.monotonic()<deadline:
+        next_game=call('/v1/rooms/current')
+        if next_game['game']['gameId']!=first['game']['gameId']:
+            break
+        time.sleep(.2)
+    else:
+        raise AssertionError('Rematch did not start')
+    assert next_game['economy']['openingBalances'][0]==wallet['balance']
+    assert call('/v1/wallet')['reserved']==next_game['economy']['reservedAmount']>0
     device.screen('08-rematch-reserved')
-    current=call('/v1/rooms/current')
-    call('/v1/rooms/'+current['roomId']+'/leave',{'gameId':current['game']['gameId'],
-        'version':current['game']['version'],'confirmLoss':current['economy']['forfeitLoss'],
-        'requestId':'device_cleanup_'+secrets.token_hex(8)})
+    device.play_live(stay=True)
     wait_wallet(lambda w:w['reserved']==0)
-    time.sleep(1)
+    device.table_tap(112,44)
     device.lobby_controls()
     device.lobby_tap('金豆余额')
     find('我的金豆')
@@ -190,8 +198,8 @@ try:
     entries=call('/v1/wallet/entries')['items']
     assert sum(e['kind']=='welcome' for e in entries)==1
     assert sum(e['kind']=='daily' for e in entries)==1
-    assert sum(e['kind']=='normal' for e in entries)==1
-    assert sum(e['kind']=='forfeit' for e in entries)==2
+    assert sum(e['kind']=='normal' for e in entries)==2
+    assert sum(e['kind']=='forfeit' for e in entries)==0
     before_friend=call('/v1/wallet')['balance']
     friend=call('/v1/rooms',{})
     for _ in range(2):
@@ -204,10 +212,10 @@ try:
     assert call('/v1/wallet')['reserved']==0
     device.screen('10-wallet-during-friend-game')
     call('/v1/rooms/'+friend['roomId']+'/leave',{})
-    report={'account':username,'firstGame':first['game']['gameId'],'settledGame':second['game']['gameId'],
+    report={'account':username,'firstGame':first['game']['gameId'],'rematch':next_game['game']['gameId'],
         'settlementDelta':settlement['delta'],'wallet':call('/v1/wallet'),'checks':[
         'initial grant','daily supply','disabled unaffordable tier','reserve before dealing',
-        'temporary leave','cold restore','cancel forfeit','confirmed forfeit','normal settlement',
+        'temporary leave','cold restore','reject active leave','balance caps','normal settlement',
         'single rematch reservation','ledger events','wallet during friend game']}
     (args.output/'result.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
     device.save_events('economy')

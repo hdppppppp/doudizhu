@@ -22,7 +22,7 @@ after(async () => {
 async function http(path: string, player?: Player, body?: unknown): Promise<Json> {
   const response = await fetch(url + '/v1/' + path,{ method: body === undefined ? 'GET' : 'POST',
     headers: { ...(player ? {Authorization:'Bearer ' + player.token} : {}),
-      'Content-Type':'application/json', 'X-Rongxia-Economy':'1' },
+      'Content-Type':'application/json', 'X-Rongxia-Economy':'2' },
     body: body === undefined ? undefined : JSON.stringify(body), signal: AbortSignal.timeout(10000) });
   const data = await response.json() as Json;
   if (!response.ok) throw Object.assign(new Error(data.error),{status:response.status});
@@ -39,9 +39,13 @@ const use = (p: Player, requestId = randomUUID()) => http('wallet/recorder/start
 const move = (p: Player, room: Json, action: string, extra: Json = {}) => http('rooms/' + room.roomId + '/' + action,p,
   {gameId:room.game.gameId,version:room.game.version,...extra});
 async function open(p: Player, requestId = randomUUID(), tierId = 'casual') {
-  const room = await http('rooms/quick',p,{economyVersion:1,tierId,requestId}); rooms.add(room.roomId); return room;
+  const room = await http('rooms/quick',p,{economyVersion:2,tierId,requestId}); rooms.add(room.roomId); return room;
 }
-async function close(p: Player, room: Json) { await move(p,room,'leave',{requestId:randomUUID(),confirmLoss:room.economy.forfeitLoss}); }
+async function close(p: Player, room: Json) {
+  const result={phase:'settled',landlord:0,winner:0,scores:[2,-1,-1],multiplier:1,deadline:0};
+  await db().query('UPDATE rooms SET game=game || $1::jsonb WHERE id=$2',[result,room.roomId]);
+  await move(p,room,'leave',{requestId:randomUUID()});
+}
 
 test('recorder priority uses exact server expiry and falls back to rounds only after expiry',() => {
   assert.equal(recorderSource(5,1001,1000),'day');
@@ -65,6 +69,59 @@ test('shop authenticates, sells individual units and bulk quantities at server-o
   assert.equal(entries[0].metadata.quantity,12);
   const sums = (await db().query('SELECT sum(n.delta)::text AS sum FROM wallet_entries n JOIN wallet_events e ON e.id=n.event_id WHERE e.user_id=$1 AND e.kind=$2',[p.user.id,'purchase'])).rows;
   assert.equal(sums[0].sum,'0');
+});
+
+test('permanent frames are account-owned, auto-equipped, switchable for free and separate from recorders', async () => {
+  const p = await player(), other = await player();
+  const equip = (productId: string | null) => http('wallet/avatar-frame',p,{productId});
+  const initial = await purchase(p,3);
+  assert.deepEqual(initial.avatarFrames.products.map((x:Json) => [x.id,x.price]),
+    [['frame-lotus',1200],['frame-neon',1800],['frame-bunny',2000]]);
+  assert.deepEqual(initial.avatarFrames.owned,[]);
+  assert.equal(initial.avatarFrames.equipped,null);
+  await reject(http('wallet/avatar-frame',undefined,{productId:null}),'LOGIN_REQUIRED');
+  await reject(equip('frame-lotus'),'FRAME_NOT_OWNED');
+  await reject(http('wallet/avatar-frame',p,{}),'BAD_REQUEST');
+  await reject(http('wallet/avatar-frame',p,{productId:null,userId:other.user.id}),'BAD_REQUEST');
+  await reject(purchase(p,2,'frame-lotus'),'INVALID_SHOP_PURCHASE');
+  const first = await purchase(p,1,'frame-lotus');
+  assert.equal(first.balance,initial.balance-1200);
+  assert.deepEqual(first.recorder,initial.recorder);
+  assert.deepEqual(first.avatarFrames.owned,['frame-lotus']);
+  assert.equal(first.avatarFrames.equipped,'frame-lotus');
+  const second = await purchase(p,1,'frame-neon');
+  assert.equal(second.avatarFrames.equipped,'frame-neon');
+  const changed = await equip('frame-lotus');
+  assert.equal(changed.avatarFrames.equipped,'frame-lotus');
+  assert.equal(changed.version,second.version+1);
+  assert.deepEqual((await http('wallet',p)).avatarFrames,changed.avatarFrames);
+  assert.equal((await equip('frame-lotus')).version,changed.version);
+  const removed = await equip(null);
+  assert.equal(removed.avatarFrames.equipped,null);
+  assert.deepEqual(removed.avatarFrames.owned,['frame-lotus','frame-neon']);
+  assert.equal(removed.balance,second.balance);
+  assert.deepEqual((await http('wallet',other)).avatarFrames,initial.avatarFrames);
+});
+
+test('racing purchases, retries and reserved beans cannot double-charge a frame or bypass its price', async () => {
+  const p = await player(), id = randomUUID();
+  await db().query('UPDATE wallets SET reserved=8001 WHERE user_id=$1',[p.user.id]);
+  await reject(purchase(p,1,'frame-bunny',id),'INSUFFICIENT_BEANS');
+  await db().query('UPDATE wallets SET reserved=8000 WHERE user_id=$1',[p.user.id]);
+  const first = await Promise.all([purchase(p,1,'frame-bunny',id),purchase(p,1,'frame-bunny',id)]);
+  assert.deepEqual(first[0],first[1]);
+  assert.equal(first[0].available,0);
+  await reject(purchase(p,1,'frame-bunny'),'FRAME_ALREADY_OWNED');
+  await reject(purchase(p,1,'recorder-round',id),'REQUEST_CONFLICT');
+  await db().query('UPDATE wallets SET reserved=0 WHERE user_id=$1',[p.user.id]);
+  const race = await Promise.allSettled([purchase(p,1,'frame-lotus'),purchase(p,1,'frame-lotus')]);
+  assert.equal(race.filter(x => x.status === 'fulfilled').length,1);
+  assert.equal((race.find(x => x.status === 'rejected') as PromiseRejectedResult).reason.message,'FRAME_ALREADY_OWNED');
+  const wallet = await http('wallet',p);
+  assert.equal(wallet.balance,6800);
+  assert.deepEqual(wallet.avatarFrames.owned,['frame-bunny','frame-lotus']);
+  const entries = (await http('wallet/entries',p)).items.filter((x:Json) => x.kind === 'purchase');
+  assert.deepEqual(entries.map((x:Json) => x.delta).sort((a:number,b:number) => a-b),[-2000,-1200]);
 });
 
 test('forged price, inventory, owner, time, invalid quantities and unknown products cannot mutate balances',async () => {
@@ -149,7 +206,7 @@ test('next game and failed entry share atomic inventory updates with their game 
   Object.assign(stored,{phase:'settled',landlord:0,winner:0,scores:[2,-1,-1],deadline:0});
   await db().query('UPDATE rooms SET game=$2 WHERE id=$1',[room.roomId,stored]);
   room = await http('rooms/current',p);
-  const request = {economyVersion:1,tierId:'casual',requestId:randomUUID()};
+  const request = {economyVersion:2,tierId:'casual',requestId:randomUUID()};
   const [a,b] = await Promise.all([move(p,room,'next',request),move(p,room,'next',request)]);
   assert.equal(a.game.gameId,b.game.gameId); assert.notEqual(a.game.gameId,room.game.gameId);
   assert.equal(a.wallet.recorder.rounds,0); assert.equal(a.game.props.recorderActive,true);
@@ -164,11 +221,12 @@ test('purchases cannot spend reserved beans and checked inventory limits do not 
   const p = await player();
   const room = await open(p);
   const before = await http('wallet',p);
-  assert.equal(before.balance,10000); assert.equal(before.available,8720);
-  await reject(purchase(p,180),'INSUFFICIENT_BEANS'); // 9,000 fits total, exceeds available.
+  assert.equal(before.balance,10000); assert.equal(before.available,10000-room.economy.reservedAmount);
+  await reject(purchase(p,Math.floor(before.available/50)+1),'INSUFFICIENT_BEANS');
   assert.equal((await http('wallet',p)).balance,10000);
-  const bought = await purchase(p,174);
-  assert.equal(bought.balance,1300); assert.equal(bought.reserved,1280); assert.equal(bought.available,20);
+  await http('wallet/claims/daily',p,{requestId:randomUUID()});
+  const bought = await purchase(p,40);
+  assert.equal(bought.balance,10000); assert.equal(bought.reserved,before.reserved); assert.equal(bought.available,before.available);
   assert.equal((await http('rooms/current',p)).game.props.recorderActive,false,'mid-game purchase applies next game');
   await close(p,room);
   await db().query('UPDATE wallets SET balance=100000,recorder_rounds=9007199254740991 WHERE user_id=$1',[p.user.id]);

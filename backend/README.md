@@ -113,17 +113,18 @@ npm start
 
 新局的 `game.props` 仅包含本席的 `{recorder:0,superDouble:1,recorderActive,recorderSource}`。服务端在新牌局保存的同一事务内检查账号库存，先用 `day`（有效期严格大于服务端开局时间），再用 `round` 并扣 1 局，没有则为 `none` 且不启用。电脑不使用账号权益。使用状态随牌局持久化，天数在局中到期不撤销或补扣；重发牌、刷新与重连不重扣，下一局重新检查。启用后 `recorder` 为 15 个数字，顺序是大王、小王、2、A、K、Q、J、10 至 3。计算只读取本席手牌及本轮公开出牌；叫牌阶段将未分配底牌计入外部余牌。其他席的手牌和道具库存不会返回。收起记牌器仅是客户端显示操作。
 
-### 记牌器商城
+### 商城
 
-- `GET /v1/wallet` 和激活响应增加 `products`（服务端商品目录）及 `recorder: {rounds,expiresAt,dayActive}`，时间单位为 Unix 毫秒。局数不过期。
-- `POST /v1/wallet/purchases` 只接受 `{requestId,productId,quantity}`。商品为 `recorder-round`（50 金豆 / 局）和 `recorder-day`（1,000 金豆 / 24 小时），数量为 1–999 的整数。按天购买从 `max(服务端当前时间,原到期时间)` 续加，批量价格等于单价乘数量。额外字段、未知商品、非整数、超限数量均拒绝；客户端不能传价格、余额、库存、用户或时间。
+- `GET /v1/wallet` 和激活响应保留 `products`（旧客户端使用的记牌器目录）及 `recorder: {rounds,expiresAt,dayActive}`。时间单位为 Unix 毫秒。局数不过期。新增 `avatarFrames: {products,owned,equipped}`，包含头像框目录、已拥有的商品 ID 列表和当前佩戴的 ID 或 `null`。迁移 `005-avatar-frames` 在钱包中保存归属和佩戴状态。
+- `POST /v1/wallet/purchases` 只接受 `{requestId,productId,quantity}`。记牌器 `recorder-round`（50 金豆 / 局）和 `recorder-day`（1,000 金豆 / 24 小时）可购买 1–999 份。按天购买从 `max(服务端当前时间,原到期时间)` 续加，批量价格等于单价乘数量。额外字段、未知商品、非整数、超限数量均拒绝。
+- 永久头像框 `frame-lotus`、`frame-neon`、`frame-bunny` 走同一购买接口，数量只能为 1。购买后自动佩戴。重复购买返回 `FRAME_ALREADY_OWNED`。调用 `POST /v1/wallet/avatar-frame`，传 `{productId}` 免费切换或传 `{productId:null}` 卸下。未拥有时返回 `FRAME_NOT_OWNED`。切换只更新钱包版本并推送，不写金豆流水。商城每日赠豆复用 `POST /v1/wallet/claims/daily`。
 - 购买在同一事务锁定钱包、检查可用余额、记双边流水并入库；不花费锁定金豆。请求编号按账号跨动作唯一，相同商品数量的重试返回原结果，改参数重用编号返回 `REQUEST_CONFLICT`。错误包括 `INVALID_SHOP_PURCHASE`、`INSUFFICIENT_BEANS`、`INVENTORY_LIMIT`。流水类型为 `purchase`，记录商品、数量、单价。
 - `POST /v1/wallet/recorder/start` 只接受 `{requestId}`，供单机开局确认权益。服务端仅使用鉴权账号，给本地局号加 `offline:` 命名空间并幂等记录使用来源，不接受客户端库存、使用来源、他人账号或到期时间。响应为 `{source,wallet}`，与在线开局共享库存锁。此接口不创建金豆对局、不认可单机输赢；离线客户端本身不是可信裁判。
 - 迁移 `004-recorder-shop` 增加钱包库存字段和 `recorder_uses`，后者按账号和局号唯一。现有库存默认 0，已保存的旧局保留原状态。
 
 用道具增加牌局 `version` 并保存一条 `use-prop` 事件；调用需携带当前版本。超级加倍通过 `double` 原子扣减次数，普通加倍与真人超时不消耗卡。`PROP_EMPTY` 表示次数不足，`PROP_ALREADY_USED` 表示记牌器已启用，`PROP_UNAVAILABLE` 表示旧存档不支持道具，`INVALID_PROP` 表示道具无效。旧存档缺少 `props` 时保留原来的超级加倍规则。
 
-新局的 `revealed` 为三个席位的明牌标记，`revealedHands` 对应实时余牌，未明牌席位为 `null`。`canReveal` 表示本席能否明牌，`revealFactor` 为服务端确定的当前档位：无人叫地主且本席尚未叫或不叫时为 3，地主确定后且本席尚未确认加倍时为 2，其余为 0。确认加倍后锁定，`play` 阶段始终禁止明牌。成功增加 `version`、保存带实际 `factor` 的 `reveal` 事件，总倍率乘以对应档位，不重置倒计时。多个玩家各自明牌时倍率累乘，金豆局仍按原场次上限结算。早期明牌的地主获得底牌后，其底牌也进入公开手牌。重连与电脑接管保留状态；全不叫重发、新局均重置明牌与倍率。`ALREADY_REVEALED`、`REVEAL_CLOSED`、`REVEAL_UNAVAILABLE` 分别表示已明牌、选择已锁定、旧存档不支持。未入座的预览不返回手牌。
+新局的 `revealed` 为三个席位的明牌标记，`revealedHands` 对应实时余牌，未明牌席位为 `null`。`canReveal` 表示本席能否明牌，`revealFactor` 为服务端确定的当前档位：无人叫地主且本席尚未叫或不叫时为 3，地主确定后且本席尚未确认加倍时为 2，其余为 0。确认加倍后锁定，`play` 阶段始终禁止明牌。成功增加 `version`、保存带实际 `factor` 的 `reveal` 事件，总倍率乘以对应档位，不重置倒计时。多个玩家各自明牌时倍率累乘，金豆局按各家开局余额结算。早期明牌的地主获得底牌后，其底牌也进入公开手牌。重连与电脑接管保留状态；全不叫重发、新局均重置明牌与倍率。`ALREADY_REVEALED`、`REVEAL_CLOSED`、`REVEAL_UNAVAILABLE` 分别表示已明牌、选择已锁定、旧存档不支持。未入座的预览不返回手牌。
 
 ### WebSocket 通信
 
@@ -147,13 +148,13 @@ Android 1.0.9 起，房间与牌局通过同源的 /v1/live WebSocket 长连接�
 
 `GET /v1/rooms/history?mode=quick` 查看经典局，`mode=friends` 查看好友房。需要登录，只能读取本人战绩。返回 `records`（每页最多 5 局）、`next`（下一页游标或 `null`）和 `summary`（对应模式的 `total`、`wins`、`score`）。翻页传 `before=<next>`。记录含 `gameId`、`completedAt`（Unix 毫秒）、`mySeat`、公开玩家名称、`landlord`、`winner`、三家 `scores`、`baseScore`、`multiplier`、`bombs`、`spring` 和好友房 `roomCode`，不含手牌、出牌明细或账号 ID。
 
-金豆局的记录另含 `economy`：场次、底注、封顶后的结算倍率、结算原因、实际金豆 `delta` 与 `balanceAfter`。对应模式有金豆战绩时，汇总另含 `coinGames` 和 `beans`；`score` 仍为娱乐分。主动认输记入战绩并计为失利，作废局不计入。
+金豆局的记录另含 `economy`：场次、底注、实际倍率、三席开局金豆和实际变化、结算原因、实际金豆 `delta` 与 `balanceAfter`。对应模式有金豆战绩时，汇总另含 `coinGames` 和 `beans`；`score` 仍为娱乐分。历史认输记录保留，作废局不计入。
 
 启动时自动创建 `match_history` 表；每局结算与房间状态、金豆记账在同一事务提交，按账号和对局 ID 去重。新局保存原参与者，即使真人中途由电脑接管，最终结算仍记入原账号；免费局全员退出且尚未结算的对局不记。房间删除不影响历史，账号删除会清理所属战绩。旧版本未归档的已结束对局无法恢复。
 
 战绩和回放均以云端数据库为准，不接受客户端上传战绩。`GET /v1/rooms/history/{gameId}/replay` 返回本人的 `{record,replay}`，只有已经归档的参与账号能读取；进行中、无权限、不存在或旧局未采集回放统一返回 `404 REPLAY_NOT_FOUND`。摘要的 `replayAvailable` 表示是否可回看，列表不返回暗牌或回放正文。
 
-回放格式 `version: 1`：`deals` 保存每次发牌的三家初始手牌、底牌和时间，`steps` 保存每次原始操作，以及该步完成后的 `deal`、`phase`、`landlord`、`multiplier`。操作包含 `takeover` 以标明电脑接管；其他操作保留 `auto` 与时间。客户端按记录重建各步手牌，不重新调用电脑策略。新开对局才开始采集，旧局继续按原规则完成且标为无回放；认输保存截至离桌的步骤，作废局不归档。`003-match-replays` 迁移增加独立 JSONB 列，和个人战绩在同一事务中写入、按账号和对局去重，并随所属账号删除；房间删除不影响回放。
+回放格式 `version: 1`：`deals` 保存每次发牌的三家初始手牌、底牌和时间，`steps` 保存每次原始操作，以及该步完成后的 `deal`、`phase`、`landlord`、`multiplier`。操作包含 `takeover` 以标明电脑接管；其他操作保留 `auto` 与时间。客户端按记录重建各步手牌，不重新调用电脑策略。新开对局才开始采集，旧局继续按原规则完成且标为无回放；作废局不归档。`003-match-replays` 迁移增加独立 JSONB 列，和个人战绩在同一事务中写入、按账号和对局去重，并随所属账号删除；房间删除不影响回放。
 
 上述两个 GET 接口返回 `Cache-Control: private, no-cache` 和以响应原始 UTF-8 JSON 字节计算的 SHA-256 强 `ETag`。客户端缓存原始正文及该标签，下次发送 `If-None-Match`；一致时返回无正文的 `304`，变化时返回 `200` 和新内容。两种响应都会先鉴权。Android 缓存以服务地址、账号 ID、完整查询路径为键，读盘及下载时校验哈希；只保留最近使用的 64 个下载资源，缓存缺失、损坏或淘汰后重新从云端获取，不改变云端记录的留存。离线网络错误显示重试，401 要求重新登录，不把旧缓存冒充云端确认结果。
 
@@ -202,7 +203,7 @@ Android 1.0.9 起，房间与牌局通过同源的 /v1/live WebSocket 长连接�
 
 ## 金豆钱包与经典场次
 
-Android 1.0.16 起支持金豆。HTTP 请求及 WS 握手增加 `X-Rongxia-Economy: 1`。没有此声明的旧客户端仍可使用免费经典局和好友房，但不能读取或操作同账号已开的金豆局，会收到 `CLIENT_UPDATE_REQUIRED`。好友房和单机不改变钱包。
+HTTP 请求及 WS 握手使用 X-Rongxia-Economy 版本 2。旧客户端操作金豆局会收到 CLIENT_UPDATE_REQUIRED。升级后旧局仍按已保存的版本 1 配置结算，新开局使用版本 2。免费经典局、好友房和单机沿用原规则。
 
 | 接口 | 说明 |
 | --- | --- |
@@ -212,21 +213,23 @@ Android 1.0.16 起支持金豆。HTTP 请求及 WS 握手增加 `X-Rongxia-Econo
 | `POST /v1/wallet/claims/daily` | 每日领取 2,000，请求体带稳定 `requestId` |
 | `POST /v1/wallet/claims/relief` | 总余额低于 2,000、无活动金豆局时补到 3,000，每日最多两次，带稳定 `requestId` |
 
-每日按服务端 UTC+8 的 00:00 重置。钱包金额是安全整数，`available = balance - reserved`。发牌前按地主最高损失锁定额度，锁定不扣总余额。休闲场 `casual` 底注 10、2,000 起、锁定 1,280；标准场 `standard` 底注 100、20,000 起、锁定 12,800。两档统一先把规则倍率截断至 64，再按地主两份、农民一份计算金豆，规则 `scores` 保留原值。
+每日按服务端 UTC+8 的 00:00 重置。钱包金额是安全整数，`available = balance - reserved`。休闲场底注 10、2,000 起，电脑随机携带 2,000～20,000。标准场底注 100、20,000 起，电脑随机携带 20,000～200,000。金额均为整数，包含两个端点。玩家和两名电脑的开局金豆固定在 economy.openingBalances，锁定额取玩家余额和两名电脑余额之和中较小者。
 
-金豆 `quick` 与 `next` 带 `economyVersion: 1`、`tierId` 和稳定 `requestId`。例如 WS 命令：
+牌局倍率保留原值，每位农民与地主单独按底注乘倍率结算，输赢最多为各自的开局金豆。地主的金额不足时优先均分，一方封顶后剩余部分分给另一方，仍受其自身余额和应结金额限制。均分多出的 1 豆由地主下家结算。结果与战绩按座位保存 deltas，三席合计为零。规则分数独立保存。
+
+金豆 `quick` 与 `next` 带 `economyVersion: 2`、`tierId` 和稳定 `requestId`。例如 WS 命令：
 
 ~~~json
-{"id":"start1","action":"quick","body":{"economyVersion":1,"tierId":"casual","requestId":"new-deal-1"}}
+{"id":"start1","action":"quick","body":{"economyVersion":2,"tierId":"casual","requestId":"new-deal-1"}}
 ~~~
 
 房间快照增加 `economy` 和本人 `wallet`，`economy.settlement` 含唯一 `settlementId`、原因、实际 `delta` 与记账后的 `balanceAfter`。原房间编号和规则动作继续使用。结算后的 `next` 仍需 `gameId`、`version`。同一 `requestId` 重试返回原结果，更换动作或参数返回 `REQUEST_CONFLICT`。
 
-金豆局中途 `leave` 是认输，需要 `gameId`、`version`、`confirmLoss` 与 `requestId`，最多扣已确认金额；身份未定时按地主最高损失，已确定为农民时按一份损失。其他人正常出牌不会使同局且足额的认输确认失效。结算后离开只需本局身份信息与请求编号，不再扣款。服务端先补算到请求时间，已自然结束时按真实结果结算。
+金豆局只支持暂离和超时代出。服务端先推进对局，若仍未结算，离桌请求返回 GAME_IN_PROGRESS，旧认输参数无效。结算后离开需要 gameId、version 与 requestId，不再扣款。
 
 余额变动通过 WS `type: wallet` 消息同步，不包含他人的钱包。钱包、独立对局记录与流水在同一事务落库，每个余额事件都有对应系统账户分录。后台每 30 秒分批补算无人在线的金豆局，按上次扫描时间轮换；确认丢失房间的孤立对局作废释放锁定。已有免费牌局不会追溯扣豆。
 
-启动时在事务和迁移锁中应用 `schema_migrations` 的版本化迁移，应用角色仍需创建表、索引和修改表权限。钱包表、业务幂等请求、独立金豆局记录与账本不会随房间删除。启用金豆前需升级全部后端实例，旧服务进程不能与金豆版本混跑；回滚前先停开新局并处理未结算金豆局，不能让旧服务直接读写金豆局。常见业务错误包括 `WALLET_NOT_ACTIVE`、`INSUFFICIENT_BEANS`、`DAILY_ALREADY_CLAIMED`、`RELIEF_NOT_ELIGIBLE`、`RELIEF_EXHAUSTED`、`FORFEIT_QUOTE_CHANGED`、`REQUEST_CONFLICT`。
+启动时在事务和迁移锁中应用 `schema_migrations` 的版本化迁移，应用角色仍需创建表、索引和修改表权限。钱包表、业务幂等请求、独立金豆局记录与账本不会随房间删除。启用金豆前需升级全部后端实例，旧服务进程不能与金豆版本混跑；回滚前先停开新局并处理未结算金豆局，不能让旧服务直接读写金豆局。常见业务错误包括 `WALLET_NOT_ACTIVE`、`INSUFFICIENT_BEANS`、`DAILY_ALREADY_CLAIMED`、`RELIEF_NOT_ELIGIBLE`、`RELIEF_EXHAUSTED`、`GAME_IN_PROGRESS`、`REQUEST_CONFLICT`。
 
 ## 数据与部署
 

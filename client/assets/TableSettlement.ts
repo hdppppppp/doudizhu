@@ -1,6 +1,6 @@
 import { Color, Label, Node, UIOpacity } from 'cc';
 import { player } from './Live';
-import { amount, settlementRows } from './TablePresentation';
+import { amount, belowEntryMinimum, settlementRows } from './TablePresentation';
 import type { TableView } from './Live';
 import type { Control, Draw } from './LiveHud';
 
@@ -19,7 +19,7 @@ export class TableSettlement {
     private balance: Label;
     private columns: Label[];
     private rows: Label[][];
-    private rowRoles: { landlord?: Node, farmer?: Node, capped?: Node }[];
+    private rowRoles: { landlord?: Node, farmer?: Node, capped?: Node, status: Label }[];
     private note: Label;
     private next: Label;
     private gameId = '';
@@ -49,7 +49,8 @@ export class TableSettlement {
             this.rowRoles.push({
                 landlord: draw.image?.('landlordHat', 470, y, 32, 27),
                 farmer: draw.image?.('farmerHat', 470, y, 28, 32),
-                capped: draw.image?.('capped', 835, y, 38, 24),
+                capped: draw.image?.('capped', 1112, y, 44, 28),
+                status: draw.text('', 1112, y, 19, '#B35216'),
             });
             return [336, 568, 756, 984].map(x => draw.text('', x, y, 25, ink));
         });
@@ -90,7 +91,7 @@ export class TableSettlement {
         this.change.fontSize = Math.abs(delta) >= 100000000 ? 30 : 42;
         this.balance.string = economy ? '结算后 ' + amount(economy.settlement?.balanceAfter ?? table.wallet?.balance ?? 0) : '免费对局 · 不扣金豆';
         this.balance.fontSize = economy && this.balance.string.length > 18 ? 16 : 20;
-        this.columns[1].string = economy ? '底注' : '底分';
+        this.columns[1].string = economy?.openingBalances ? '开局金豆' : economy ? '底注' : '底分';
         this.columns[3].string = economy ? '本局金豆' : '本局得分';
         settlementRows(table).forEach((row, i) => {
             const self = row.seat === table.mySeat;
@@ -98,21 +99,24 @@ export class TableSettlement {
             const art = this.rowRoles[i];
             if (art.landlord) art.landlord.active = row.landlord;
             if (art.farmer) art.farmer.active = !row.landlord;
-            const capped = !!economy && g.multiplier >= economy.multiplierCap;
-            if (art.capped) art.capped.active = capped;
+            if (art.capped) art.capped.active = row.capped;
+            art.status.string = row.bankrupt ? '破产' : row.capped && !art.capped ? '封顶' : '';
+            art.status.color = new Color().fromHEX(row.bankrupt ? '#A13130' : '#B35216');
             labels[0].string = player(table, row.seat) + ' · ' + (row.landlord ? '地主' : '农民');
             labels[0].fontSize = labels[0].string.length > 9 ? 20 : 23;
-            labels[1].string = amount(row.base);
-            labels[2].string = amount(row.multiplier) + (capped && !art.capped ? ' 封顶' : '');
+            labels[1].string = amount(row.opening ?? row.base);
+            labels[1].fontSize = labels[1].string.length > 15 ? 12 : labels[1].string.length > 9 ? 17 : 25;
+            labels[2].string = amount(row.multiplier);
             labels[2].fontSize = labels[2].string.length > 9 ? 20 : 25;
             labels[3].string = amount(row.delta, true);
             labels[3].fontSize = labels[3].string.length > 11 ? 20 : 28;
             labels.forEach(label => label.color = new Color().fromHEX(self ? '#204D85' : ink));
             labels[3].color = new Color().fromHEX(row.delta > 0 ? '#B35216' : '#315C9A');
         });
-        this.note.string = economy ?
-            (g.multiplier > economy.multiplierCap ? '原始 ' + amount(g.multiplier) + ' 倍，按 ' + economy.multiplierCap + ' 倍封顶结算。' : '') +
+        this.note.string = economy?.openingBalances ?
+            '底注 ' + amount(economy.baseCoins) + ' 金豆 · 地主计两份 · 赢满开局金豆显示封顶，输光显示破产' : economy ?
+            (economy.multiplierCap !== undefined && g.multiplier > economy.multiplierCap ? '原始 ' + amount(g.multiplier) + ' 倍，按 ' + economy.multiplierCap + ' 倍封顶结算。' : '') +
             '地主计双份；电脑展示对应输赢，仅本人金豆入账。' : '地主计双份；本页得分为对局积分，不兑换金豆。';
-        this.next.string = classic || economy ? '再来一局' : table.quick ? '返回大厅选场' : '返回好友房';
+        this.next.string = belowEntryMinimum(table) ? '余额不足，回大厅' : classic || economy ? '再来一局' : table.quick ? '返回大厅选场' : '返回好友房';
     }
 }

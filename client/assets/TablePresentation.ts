@@ -7,13 +7,29 @@ export function amount(value: number, signed = false): string {
     return (value < 0 ? '−' : signed && value > 0 ? '+' : '') + digits;
 }
 
-export function settlementRows(table: TableView) {
+export function belowEntryMinimum(table: TableView) {
+    const minimum = table.economy?.entryMinimum;
+    const balance = table.wallet?.balance ?? table.economy?.settlement?.balanceAfter;
+    return minimum !== undefined && balance !== undefined && balance < minimum;
+}
+
+export function settlementRow(table: TableView, seat: number) {
     const { game: g, economy, mySeat } = table;
-    return [mySeat, (mySeat + 2) % 3, (mySeat + 1) % 3].map(seat => {
-        const role = seat === g.landlord ? 2 : 1;
-        const multiplier = (economy?.effectiveMultiplier ?? g.multiplier) * role;
-        const delta = economy ? seat === mySeat && economy.settlement ? economy.settlement.delta :
-            Math.sign(g.scores[seat]) * economy.baseCoins * multiplier : g.scores[seat];
-        return { seat, landlord: seat === g.landlord, base: economy?.baseCoins ?? g.highBid, multiplier, delta };
-    });
+    const landlord = seat === g.landlord;
+    const opening = economy?.openingBalances?.[seat];
+    const result = economy?.settlement;
+    // A v2 landlord settles two separate amounts, never an extra multiplier.
+    const multiplier = economy?.economyVersion === 2 ? g.multiplier :
+        (economy?.effectiveMultiplier ?? g.multiplier) * (landlord ? 2 : 1);
+    const delta = !economy ? g.scores[seat] : seat === mySeat && result ? result.delta :
+        result?.deltas?.[seat] ?? (economy.economyVersion === 2 ? 0 : Math.sign(g.scores[seat]) * economy.baseCoins * multiplier);
+    const capped = opening !== undefined ? delta === opening :
+        economy?.multiplierCap !== undefined && g.multiplier >= economy.multiplierCap;
+    const bankrupt = opening !== undefined && delta === -opening;
+    return { seat, landlord, base: economy?.baseCoins ?? g.highBid, opening, multiplier, delta, capped, bankrupt };
+}
+
+export function settlementRows(table: TableView) {
+    const mine = table.mySeat;
+    return [mine, (mine + 2) % 3, (mine + 1) % 3].map(seat => settlementRow(table, seat));
 }

@@ -352,3 +352,38 @@ test('offline reveal uses shared validation and leaves the double choice and cou
   assert.equal(confirmed.game.canReveal, false);
   assert.deepEqual(new Classic().table().game.revealed, [false, false, false]);
 });
+
+test('paid games show uncapped table multiples, no surrender and per-seat settlement flags', () => {
+  const active={ ...table({multiplier:384}),quick:true,economy:{economyVersion:2,baseCoins:10,name:'休闲场',
+    effectiveMultiplier:384,openingBalances:[5000,2000,8000],lockedAmount:5000} };
+  const {hud,buttons,labels,calls}=screen(LiveHud,true);
+  hud.show(active,false);
+  const leave=buttons.find(b=>b.title==='离开房间');
+  assert.equal(leave.label.node.parent.active,false);
+  leave.run();
+  assert.deepEqual(calls,[]);
+  assert.ok(labels.some(l=>l.string==='384'));
+  assert.ok(labels.some(l=>l.string==='开局金豆  5,000'));
+  buttons.find(b=>b.title==='暂离').run();
+  assert.deepEqual(calls,[['temp']]);
+  const result=screen(TableSettlement,true);
+  active.game.phase='settled';active.game.winner=2;active.game.scores=[-768,384,384];
+  active.economy.settlement={delta:-5000,deltas:[-5000,2000,3000],balanceAfter:0};
+  result.hud.show(active,false);
+  assert.deepEqual(result.images.filter(i=>i.key==='capped').map(i=>i.node.active),[false,false,true]);
+  assert.equal(result.labels.filter(l=>l.string==='384').length,3);
+  assert.ok(result.labels.some(l=>l.y===344&&l.string==='破产'));
+  assert.ok(result.labels.some(l=>l.y===416&&l.string==='+3,000'));
+  assert.ok(result.labels.some(l=>l.y===488&&l.string==='+2,000'));
+  active.economy.entryMinimum=2000;
+  result.hud.show(active,false);
+  const next=result.buttons.find(b=>b.title==='再来一局').label;
+  assert.equal(next.string,'余额不足，回大厅');
+  result.hud.show({...active,wallet:{balance:3000}},false);
+  assert.equal(next.string,'再来一局');
+  assert.ok(result.labels.some(l=>l.string==='结算后 0'));
+  result.hud.show({...active,economy:undefined},false);
+  assert.ok(result.labels.every(l=>l.string!=='破产'));
+  hud.show(table(),false);
+  assert.equal(leave.label.node.parent.active,true);
+});

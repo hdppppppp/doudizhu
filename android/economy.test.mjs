@@ -42,13 +42,33 @@ test('wallet-only updates replace the wallet without replaying the settled hand'
   assert.equal(live.table.economy.settlement.balanceAfter,11280);
 });
 
-test('insufficient coins preserve the result and return path; stale forfeit quotes require resync',()=>{
+test('insufficient coins preserve the result and return path; active paid hands allow only temporary leave',()=>{
   const live=new LiveSession(true);live.accept(table(),1000);
   assert.ok(live.command('next'));
   live.finishRequest({action:'next',error:'INSUFFICIENT_BEANS'},1100);
   assert.equal(live.canInteract(true),true);
   assert.equal(live.table.game.phase,'settled');
   assert.match(liveError('INSUFFICIENT_BEANS'),/补给/);
-  live.finishRequest({action:'leave',error:'FORFEIT_QUOTE_CHANGED'},1200);
-  assert.equal(live.offline,true);assert.equal(live.shouldRefresh(1200),true);
+  assert.ok(live.command('leave'));
+  const current = new LiveSession(true), active = table();
+  active.game.phase = 'play';
+  delete active.economy.settlement;
+  current.accept(active,1200);
+  assert.equal(current.command('leave'),null);
+  assert.equal(current.sending,false);
+  assert.equal(current.canInteract(true),true);
+});
+
+test('balance settlement keeps the true multiplier, two unequal payments and individual flags',()=>{
+  const paid=table();
+  paid.game.multiplier=400;
+  paid.game.winner=1;
+  paid.game.scores=[-800,400,400];
+  paid.economy={economyVersion:2,baseCoins:10,effectiveMultiplier:400,openingBalances:[5000,2000,8000],
+    settlement:{delta:-5000,deltas:[-5000,2000,3000],balanceAfter:0}};
+  assert.deepEqual(settlementRows(paid).map(r=>[r.seat,r.multiplier,r.delta,r.capped,r.bankrupt]),
+    [[0,400,-5000,false,true],[2,400,3000,false,false],[1,400,2000,true,false]]);
+  paid.mySeat=1;
+  paid.economy.settlement.delta=2000;
+  assert.deepEqual(settlementRows(paid).map(r=>r.delta),[2000,-5000,3000]);
 });

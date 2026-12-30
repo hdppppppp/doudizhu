@@ -61,7 +61,7 @@ export class RoomsLive implements OnApplicationBootstrap, OnModuleDestroy {
       if ([...this.peers].filter(p => p.session.user.id === session.user.id).length >= 4) return reject(429);
       this.server.handleUpgrade(request, socket, head, ws => {
         const peer: Peer = { ws, authorization, session, roomId: null, alive: true,
-          busy: 0, window: Date.now(), count: 0, fingerprint: '', seq: 0, economy: request.headers['x-rongxia-economy'] === '1' };
+          busy: 0, window: Date.now(), count: 0, fingerprint: '', seq: 0, economy: request.headers['x-rongxia-economy'] === '2' };
         this.peers.add(peer);
         // One chain per connection preserves command/reply order. Limit queued
         // frames before adding work, including while the database is slow.

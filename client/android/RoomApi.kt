@@ -120,7 +120,7 @@ internal object RoomApi {
             connection.connectTimeout = 3000
             connection.readTimeout = 4000
             connection.useCaches = false
-            connection.setRequestProperty("X-Rongxia-Economy", "1")
+            connection.setRequestProperty("X-Rongxia-Economy", "2")
             if (entry != null) connection.setRequestProperty("If-None-Match", entry.tag)
             if (path != "auth/login" && path != "auth/register") {
                 val session = bearer ?: throw RoomError("LOGIN_REQUIRED")
@@ -142,6 +142,7 @@ internal object RoomApi {
                 forget()
                 throw RoomError("LOGIN_REQUIRED")
             }
+            if (cached && status in 502..504) throw IOException("History service unavailable")
             val stream = if (status in 200..299) connection.inputStream else connection.errorStream
             val raw = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: throw IOException("Empty response")
             val json = JSONObject(raw)
@@ -203,12 +204,21 @@ internal object RoomApi {
     fun history(mode: String, before: String?): JSONObject {
         require(mode == "quick" || mode == "friends")
         require(before == null || before.matches(Regex("[1-9][0-9]{0,18}")))
-        return call("rooms/history?mode=$mode" + (before?.let { "&before=$it" } ?: ""), "GET", cached = true)
+        return readHistory("rooms/history?mode=$mode" + (before?.let { "&before=$it" } ?: ""))
     }
 
     fun replay(gameId: String): JSONObject {
         require(gameId.matches(Regex("[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}")))
-        return call("rooms/history/$gameId/replay", "GET", cached = true)
+        return readHistory("rooms/history/$gameId/replay")
+    }
+
+    // Retry a dropped connection once, only for these two idempotent reads.
+    // A rejected session or missing archive must never fall back to disk.
+    private fun readHistory(path: String): JSONObject = try {
+        call(path, "GET", cached = true)
+    } catch (e: IOException) {
+        if (e is RoomError || e is javax.net.ssl.SSLException) throw e
+        call(path, "GET", cached = true)
     }
 
     private fun forget() {
@@ -265,6 +275,10 @@ internal object RoomApi {
             .put("quantity", quantity).put("requestId", requestId)))
     }
 
+    fun equipFrame(productId: String?) {
+        acceptWallet(call("wallet/avatar-frame", body = JSONObject().put("productId", productId ?: JSONObject.NULL)))
+    }
+
     fun startOfflineRecorder(gameId: String): String {
         if (username == null) return "none"
         val response = call("wallet/recorder/start", body = JSONObject().put("requestId", gameId))
@@ -279,7 +293,7 @@ internal object RoomApi {
                 val game = JSONObject(previous.game)
                 val result = JSONObject(body?.toString() ?: "{}")
                     .put("requestId", action + "_" + game.getString("gameId"))
-                if (action == "next" && previous.economy != null) result.put("economyVersion", 1)
+                if (action == "next" && previous.economy != null) result.put("economyVersion", 2)
                     .put("tierId", JSONObject(previous.economy).getString("tierId"))
                 result
             } else body

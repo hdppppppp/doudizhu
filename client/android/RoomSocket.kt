@@ -63,7 +63,7 @@ internal object RoomSocket {
         ready = false
         val url = API_BASE.replaceFirst("https://", "wss://").replaceFirst("http://", "ws://") + "live"
         val request = Request.Builder().url(url).header("Authorization", "Bearer $token")
-            .header("X-Rongxia-Economy", "1").build()
+            .header("X-Rongxia-Economy", "2").build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onMessage(webSocket: WebSocket, text: String) {
                 if (text.length > 256 * 1024) { webSocket.close(1009, "Snapshot too large"); return }
