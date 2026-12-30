@@ -1,6 +1,8 @@
 # HyperDou 发牌与难度设计 v1
 
-日期：2026-12-30。状态：设计完成，尚未实现、接入或发布。开发分支：`feature/hyperdou-dealing-design`。
+日期：2026-12-30。本文为设计原稿，当前实现状态见下方更新。开发分支：`feature/hyperdou-dealing-design`。
+
+更新：独立功能已实现并在云端验证、发布 Docker 测试包；详见 [实现与交付记录](dealer/VALIDATION.md)。本文保留设计阶段的原始决策和目标。独立版先使用 SQLite 完成持久化，接入现有 PostgreSQL 房间事务和游戏出牌流程尚未进行。
 
 本方案细化此前的开源 AI 选型：复用 HyperDou-Net v1.0 的预训练权重，在 GitHub Actions 中评估候选牌局；NestJS 在线消费已分档的牌局，并调整下一局挑战。无需人工采集牌谱、训练新网络或在本地安装依赖。
 
@@ -312,4 +314,4 @@ PostgreSQL 18 SELECT（SKIP LOCKED）:
 https://www.postgresql.org/docs/18/sql-select.html
 ```
 
-本次交付只有设计与参数草案，未安装依赖、下载模型、启动新训练、运行新一轮对战、改动现有游戏行为或更新 Docker。后续报告必须区分“待实现”“云端验证通过”“已打包”“已部署”。
+设计阶段提交 `a838962` 只交付了设计与参数草案，当时未运行新一轮对战或更新 Docker。后续独立实现的测试与发布记录见 [实现与交付记录](dealer/VALIDATION.md)；游戏后端尚未接入。报告继续区分“待实现”“云端验证通过”“已打包”“已部署”。
