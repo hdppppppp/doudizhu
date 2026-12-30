@@ -1,8 +1,9 @@
 package com.cocos.game
 
 import android.content.Context
-import android.content.res.ColorStateList
+import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.Paint
 import android.widget.Button
 import android.widget.SeekBar
 import android.widget.TextView
@@ -24,11 +25,8 @@ internal class ReplayControls(context: Context, motion: Boolean, send: (String) 
         board.back("返回战绩") { send("exit") }
         board.label("对局回放", 212, 10, 152, 70, 27, 0xffffde89.toInt(), true)
         step = board.label("", 365, 10, 165, 70, 24, Color.WHITE, true)
-        progress = board.place(SeekBar(context).apply {
+        progress = board.place(ReplaySeekBar(context).apply {
             contentDescription = "回放进度"
-            progressTintList = ColorStateList.valueOf(0xffffcc4e.toInt())
-            progressBackgroundTintList = ColorStateList.valueOf(0xff9dbada.toInt())
-            thumbTintList = ColorStateList.valueOf(0xffffe492.toInt())
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onStartTrackingTouch(bar: SeekBar) {
                     dragging = true
@@ -64,5 +62,44 @@ internal class ReplayControls(context: Context, motion: Boolean, send: (String) 
         next.isEnabled = position < last
         for (button in listOf(previous, next)) button.alpha = if (button.isEnabled) 1f else .5f
         speed.text = "倍速 ×$rate"
+    }
+}
+
+// Keep native touch, keyboard and accessibility seeking, with a slim track
+// sized to the table instead of the system theme's density-dependent thumb.
+private class ReplaySeekBar(context: Context) : SeekBar(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
+
+    init {
+        layoutDirection = LAYOUT_DIRECTION_LTR
+        background = null
+        splitTrack = false
+    }
+
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        setPadding(h / 3, 0, h / 3, 0)
+    }
+
+    override fun onDraw(canvas: Canvas) {
+        val y = height * .5f
+        val start = paddingLeft.toFloat()
+        val end = (width - paddingRight).toFloat()
+        val x = start + (end - start) * progress / max.coerceAtLeast(1)
+        paint.color = 0xff183762.toInt()
+        paint.strokeWidth = y * .53f
+        canvas.drawLine(start, y, end, y, paint)
+        paint.color = 0xff91b4dc.toInt()
+        paint.strokeWidth = y * .37f
+        canvas.drawLine(start, y, end, y, paint)
+        paint.color = 0xffffc13c.toInt()
+        canvas.drawLine(start, y, x, y, paint)
+        val radius = y * (if (isPressed || isFocused) .54f else .44f)
+        paint.color = 0xff9a500a.toInt()
+        canvas.drawCircle(x, y + y * .05f, radius + y * .055f, paint)
+        paint.color = 0xfffff2ba.toInt()
+        canvas.drawCircle(x, y, radius, paint)
+        paint.color = 0xffffb327.toInt()
+        canvas.drawCircle(x, y, radius * .74f, paint)
     }
 }

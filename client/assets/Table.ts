@@ -1359,6 +1359,9 @@ export class Table extends Component {
         this.revealedLayer.active = hands.length > 0;
         this.previous.node.setPosition(0, 360 - (hands.length ? 338 : 198), 0);
         if (!hands.length) { this.revealedKey = ''; return; }
+        // The replay has no recorder. Use the free headroom to leave a gap
+        // between both trays and even a full-width trick on the table.
+        this.revealedLayer.setPosition(0, this.playback ? 16 : 0, 0);
         const key = table.game.gameId + ':' + table.game.deal + ':' + table.mySeat + ':' +
             hands.map(hand => hand.seat + '=' + hand.cards.join('/')).join('|');
         if (key === this.revealedKey) return;
@@ -1370,10 +1373,12 @@ export class Table extends Component {
                 10, '#172F60', '#FFCE67');
             this.text(this.revealedLayer, '明牌',
                 x, revealedTray.titleY, 18, gold);
+            if (!cards.length) this.text(this.revealedLayer, '已出完', x, 191, 22, cream);
             const positions = revealedPositions(cards.length, side);
+            const offset = cards.length <= 10 ? 20 : 0;
             cards.forEach((id, i) => {
                 const holder = this.layer(this.revealedLayer, 'RevealedCard', positions[i].x - center,
-                    360 - positions[i].y, kitty.width, kitty.height);
+                    360 - positions[i].y - offset, kitty.width, kitty.height);
                 holder.setScale(revealedTray.scale, revealedTray.scale, 1);
                 this.card(holder, id, center, 360, 'kitty');
             });

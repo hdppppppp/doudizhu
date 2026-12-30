@@ -189,7 +189,7 @@ export class LiveHud {
         const economy = table.economy;
         const roomName = economy ? economy.name : classic ? '单机' : this.quick ? '经典' : '房间 ' + table.code;
         this.room.string = roomName + '    ' + (economy ? '底注 ' + economy.baseCoins : '底分 ' + (g.highBid || 1));
-        this.room.node.setPosition(0, 360 - (revealedHands(table, replay).length ? 112 : 148), 0);
+        this.room.node.setPosition(0, 360 - (replay ? 94 : revealedHands(table).length ? 112 : 148), 0);
         this.selfName.string = Array.from(table.seats[table.mySeat]?.username || '玩家').slice(0, 7).join('');
         this.wallet.node.parent!.active = !!economy;
         this.wallet.string = (this.walletHasIcon ? '' : '金豆 ') + amount(table.wallet?.balance ?? economy?.settlement?.balanceAfter ?? 0);
@@ -208,7 +208,7 @@ export class LiveHud {
         this.role.string = (bidding ? '身份待定' : g.landlord === table.mySeat ? '地主' : '农民') + (revealed ? ' · 明牌' : '');
         if (this.landlordHat) this.landlordHat.active = !bidding && g.landlord === table.mySeat;
         if (this.farmerHat) this.farmerHat.active = !bidding && g.landlord !== table.mySeat;
-        this.status.node.active = bidding;
+        this.status.node.active = bidding && !replay;
         this.status.string = '底牌';
         this.summary.string = bidding && g.deal > 1 ? '重新发牌 · 第 ' + g.deal + ' 轮' : '';
         this.auction.forEach((label, i) => {
