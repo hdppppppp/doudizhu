@@ -1,0 +1,96 @@
+name: Backend AI integration
+on:
+  push:
+    branches: [feature/backend-ai-integration]
+    paths: ['backend/**', '.github/workflows/backend-ai.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_DB: rongxia_test
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: ci_only
+        ports: ['5432:5432']
+        options: --health-cmd 'pg_isready -U test -d rongxia_test' --health-interval 3s --health-timeout 3s --health-retries 15
+    env:
+      DATABASE_URL: postgresql://test:ci_only@127.0.0.1:5432/rongxia_test
+      AI_ENABLED: '0'
+    defaults:
+      run:
+        shell: bash
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Cloud compile and full backend regression suite
+        env:
+          GAME_SIMULATIONS: '10000'
+        run: |
+          set -euo pipefail
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          mkdir -p out
+          npm test | tee out/tests.txt
+      - name: Load released full AI image, with weights already included
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release download ai-full-b504fe3-1 --repo hdppppppp/doudizhu --pattern rongxia-ai-full-linux-amd64.tar.gz --dir /tmp/ai-image
+          printf '%s  %s\n' 04d31b05085daedb21e93115307e3c09875398df4ce25f453aad0633c8b052b4 /tmp/ai-image/rongxia-ai-full-linux-amd64.tar.gz | sha256sum -c -
+          gzip -dc /tmp/ai-image/rongxia-ai-full-linux-amd64.tar.gz | docker load
+          docker run -d --name backend-ai-test --init --cpus 2 --memory 1g --memory-swap 1g \
+            -p 127.0.0.1:8000:8000 -e AI_ALLOW_DEMO_POOL=1 rongxia-ai:latest
+          for attempt in $(seq 1 90); do
+            if curl --silent --fail http://127.0.0.1:8000/healthz > /dev/null; then break; fi
+            sleep 1
+          done
+          curl --fail http://127.0.0.1:8000/healthz
+          ai_key=$(docker exec backend-ai-test cat /data/api-key)
+          echo "::add-mask::$ai_key"
+          echo "AI_API_KEY=$ai_key" >> "$GITHUB_ENV"
+      - name: Real-model HTTP game, concurrent polling, settlement, rematch and outage
+        env:
+          AI_ENABLED: '1'
+          AI_BASE_URL: http://127.0.0.1:8000
+          AI_PROFILE: expert
+          AI_TIMEOUT_MS: '1500'
+        run: node ai-smoke.mjs
+      - name: Package validated backend
+        run: |
+          set -euo pipefail
+          zip -qr out/rongxia-nestjs-ai.zip dist package.json package-lock.json README.md AI_INTEGRATION.md .env.example
+          cd out
+          sha256sum rongxia-nestjs-ai.zip > SHA256SUMS
+      - name: Publish validated backend package
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "backend-ai-${GITHUB_SHA:0:7}-$GITHUB_RUN_NUMBER" --target "$GITHUB_SHA" --latest=false \
+            --title 'NestJS backend with local AI integration' --notes-file AI_INTEGRATION.md \
+            out/rongxia-nestjs-ai.zip out/SHA256SUMS out/ai-integration.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: rongxia-nestjs-ai
+          path: backend/out/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Cloud failure logs
+        if: failure()
+        run: docker logs backend-ai-test 2>&1 || true
+      - name: Clean cloud model
+        if: always()
+        run: docker rm -f backend-ai-test 2>/dev/null || true

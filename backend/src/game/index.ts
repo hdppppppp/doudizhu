@@ -3,6 +3,7 @@ import { chooseBid, suggest } from './bot';
 import { beats, deck, identify, rankOf, sorted, type Combo, type Pattern } from './cards';
 import { chooseCall, chooseDouble, choosePlay } from './strategy';
 import { newProps, unseenCounts, type PropId, type SeatProps } from './props';
+import type { AiMatch } from '../ai/contracts';
 
 export class GameError extends Error {
   readonly code: string;
@@ -69,6 +70,9 @@ export interface GameState {
   // Absent on older saved games, which finish with their original rules.
   props?: SeatProps[];
   revealed?: boolean[];
+  // Private server metadata, intentionally omitted by view().
+  externalBots?: true;
+  ai?: AiMatch;
 }
 
 function checkSeat(seat: number) {
@@ -346,6 +350,7 @@ export function advance(game: GameState, now: number): void {
     const seat = game.turn;
     const hand = game.hands[seat];
     const computer = game.computers[seat];
+    if (game.phase === 'play' && computer && game.externalBots) return;
     if (game.phase === 'bid') {
       const value = !computer ? 0 : game.rulesVersion === 3
         ? chooseCall(hand, game.highBid > 0, !!game.finalRob) : chooseBid(hand, game.highBid);
@@ -355,6 +360,23 @@ export function advance(game: GameState, now: number): void {
       apply(game, cards.length ? 'play' : 'pass', { cards }, game.deadline, true);
     }
   }
+}
+
+export function applyBotDecision(game: GameState, expected: { gameId: string; version: number; seat: number; deal: number },
+  cards: string[] | undefined, now: number): { applied: boolean; fallback: boolean } {
+  if (game.gameId !== expected.gameId || game.version !== expected.version || game.deal !== expected.deal
+    || game.turn !== expected.seat || game.phase !== 'play' || !game.computers[expected.seat] || game.deadline > now) {
+    return { applied: false, fallback: false };
+  }
+  if (cards !== undefined) {
+    try {
+      apply(game, cards.length ? 'play' : 'pass', { cards }, now, true);
+      return { applied: true, fallback: false };
+    } catch (error) { if (!(error instanceof GameError)) throw error; }
+  }
+  const fallback = botPlay(game, expected.seat);
+  apply(game, fallback.length ? 'play' : 'pass', { cards: fallback }, now, true);
+  return { applied: true, fallback: cards !== undefined };
 }
 
 export function takeOver(game: GameState, seat: number, now: number): void {

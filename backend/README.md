@@ -26,6 +26,13 @@ CREATE DATABASE rongxia OWNER rongxia;
 | `DATABASE_URL` | 必填，形如 `postgresql://rongxia:REPLACE_WITH_URL_ENCODED_PASSWORD@127.0.0.1:5432/rongxia` |
 | `HOST` | 默认 `127.0.0.1`，仅本机可访问 |
 | `PORT` | 默认 `8080`，取值 1 至 65535 |
+| `AI_BASE_URL` | 默认 `http://127.0.0.1:8000`，由业务后端访问 |
+| `AI_API_KEY` / `AI_API_KEY_FILE` | AI 密钥或后端可读的密钥文件路径；未配置时使用原规则策略 |
+| `AI_PROFILE` | `casual`、`standard`（默认）或 `expert`，对局开始时固定 |
+| `AI_TIMEOUT_MS` | 单次 AI 请求超时，默认 1500 ms |
+| `AI_ENABLED` | 设为 `0` 关闭远程 AI |
+
+AI 服务接入及部署说明见 [AI_INTEGRATION.md](AI_INTEGRATION.md)。填写真实密钥并重启后，新对局将接入 AI 发牌、出牌和异步结算。
 
 ### 选一种启动方式
 
