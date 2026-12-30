@@ -95,6 +95,7 @@ npm start
 | `bid` | `{"gameId":"<uuid>","version":1,"bid":1}` | 首轮按座位顺序，每人一次。0 表示不叫或不抢，1 表示叫地主或抢地主。有人抢过，首叫者有一次最终抢回机会 |
 | `double` | `{"gameId":"<uuid>","version":4,"factor":4}` | 三家同时选择，1 表示不加倍，2 表示加倍，4 表示使用超级加倍卡。每席一次，成功选 4 倍时消耗一张 |
 | `use-prop` | `{"gameId":"<uuid>","version":7,"prop":"recorder"}` | 未结算时可启用记牌器，不限当前行动席。成功消耗一次，不改变轮次、倍数或截止时间 |
+| `reveal` | `{"gameId":"<uuid>","version":7}` | 刚发牌、无人叫地主且本人未叫或不叫时 ×3；确定地主后、本人确认加倍前 ×2。公开手牌，每席一轮发牌一次，不改变轮次或截止时间 |
 | `play` | `{"gameId":"<uuid>","version":7,"cards":["2S","2H"]}` | 必须使用手牌中的实际牌 ID，如黑桃 2 与红桃 2 |
 | `pass` | `{"gameId":"<uuid>","version":8}` | 跟牌时过牌，首出不能过牌 |
 | `next` | `{"gameId":"<uuid>","version":40}` | 仅在结算后可用。经典斗地主同桌开新局，好友房确认本局分数并返回等待房 |
@@ -106,6 +107,8 @@ npm start
 新局的 `game.props` 仅包含本席的 `{recorder:1,superDouble:1,recorderActive:false}`，本版为每局各一次试用，尚无获取或账号库存。启用记牌器后 `recorder` 为 15 个数字，顺序是大王、小王、2、A、K、Q、J、10 至 3。计算只读取本席手牌及本轮公开出牌；叫牌阶段将未分配底牌计入外部余牌。其他席的手牌和道具库存不会返回。收起记牌器仅是客户端显示操作。重新发牌保留次数和启用状态，新一局重置。
 
 用道具增加牌局 `version` 并保存一条 `use-prop` 事件；调用需携带当前版本。超级加倍通过 `double` 原子扣减次数，普通加倍与真人超时不消耗卡。`PROP_EMPTY` 表示次数不足，`PROP_ALREADY_USED` 表示记牌器已启用，`PROP_UNAVAILABLE` 表示旧存档不支持道具，`INVALID_PROP` 表示道具无效。旧存档缺少 `props` 时保留原来的超级加倍规则。
+
+新局的 `revealed` 为三个席位的明牌标记，`revealedHands` 对应实时余牌，未明牌席位为 `null`。`canReveal` 表示本席能否明牌，`revealFactor` 为服务端确定的当前档位：无人叫地主且本席尚未叫或不叫时为 3，地主确定后且本席尚未确认加倍时为 2，其余为 0。确认加倍后锁定，`play` 阶段始终禁止明牌。成功增加 `version`、保存带实际 `factor` 的 `reveal` 事件，总倍率乘以对应档位，不重置倒计时。多个玩家各自明牌时倍率累乘，金豆局仍按原场次上限结算。早期明牌的地主获得底牌后，其底牌也进入公开手牌。重连与电脑接管保留状态；全不叫重发、新局均重置明牌与倍率。`ALREADY_REVEALED`、`REVEAL_CLOSED`、`REVEAL_UNAVAILABLE` 分别表示已明牌、选择已锁定、旧存档不支持。未入座的预览不返回手牌。
 
 ### WebSocket 通信
 

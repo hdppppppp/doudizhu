@@ -150,7 +150,7 @@ export function change(room: Room, user: User, action: string, body: unknown, no
     return resetLobby(room);
   }
   if (pending) fail('GAME_IN_PROGRESS');
-  if (action === 'bid' || action === 'double' || action === 'pass' || action === 'play' || action === 'use-prop') {
+  if (action === 'bid' || action === 'double' || action === 'pass' || action === 'play' || action === 'use-prop' || action === 'reveal') {
     return play(room, seat, action, body, now);
   }
   if (room.game) fail('GAME_IN_PROGRESS');
