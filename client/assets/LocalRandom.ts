@@ -1,5 +1,6 @@
-// Used only by the offline build of the rules. A hand ID must be unique
-// within this Cocos session so the renderer can distinguish a new deal.
+// Offline history survives app restarts, so hand IDs must outlive a Cocos session.
+// The counter also separates games started within the same millisecond.
+const session = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 12);
 let sequence = 0;
-export function randomUUID() { return 'classic-' + ++sequence; }
+export function randomUUID() { return 'classic-' + session + '-' + ++sequence; }
 export function randomInt(limit: number) { return Math.floor(Math.random() * limit); }

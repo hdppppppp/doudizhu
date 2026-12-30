@@ -28,6 +28,20 @@ const { Classic } = await import('../client/assets/Classic.ts');
 const { act, newGame, view } = await import('local:rules');
 hook.deregister();
 
+test('offline history IDs stay distinct after a process restart even within the same clock tick', async t => {
+  t.mock.method(Date, 'now', () => 1798614000000);
+  t.mock.method(Math, 'random', () => .25);
+  const first = await import('../client/assets/LocalRandom.ts?process=first');
+  t.mock.method(Math, 'random', () => .75);
+  const restarted = await import('../client/assets/LocalRandom.ts?process=restarted');
+  const ids = [first, restarted].flatMap(process => Array.from({ length: 20 }, () => process.randomUUID()));
+  assert.equal(new Set(ids).size, 40, 'a fresh process cannot overwrite an earlier hand');
+  for (const id of ids) {
+    assert.notEqual(id, 'classic-1', 'legacy history records remain separate');
+    assert.ok(id.length <= 80, 'native history accepts every generated ID');
+  }
+});
+
 test('both farmers and the landlord see the same played kitty after two passes', () => {
   const game = newGame([false, false, false], 0);
   const landlord = game.turn;
