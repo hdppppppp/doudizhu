@@ -132,6 +132,11 @@ test('forfeit quotes cover unknown, landlord and farmer roles, survive deleted r
     assert.equal(history.records[0].economy.delta,-loss);
     assert.equal(history.records[0].economy.balanceAfter,wallet.balance);
     assert.ok(!/ownerId|userId|participants|token/.test(JSON.stringify(history)));
+    assert.equal(history.records[0].replayAvailable,true);
+    const archive=await http('rooms/history/'+game.gameId+'/replay',p);
+    assert.equal(archive.record.economy.reason,'forfeit');
+    assert.equal(archive.replay.version,1);
+    assert.equal(archive.replay.deals.length,1);
 
   }
 });
@@ -191,6 +196,7 @@ test('natural completion wins a race with forfeit, sweeper settles unseen deals 
   assert.equal((await http('wallet',o)).balance,10000); assert.equal((await http('wallet',o)).reserved,0);
   assert.equal((await http('wallet/entries',o)).items.filter((e:Json)=>e.kind==='void').length,1);
   assert.equal((await http('rooms/history?mode=quick',o)).summary.total,0);
+  await reject(http('rooms/history/'+orphan.game.gameId+'/replay',o),'REPLAY_NOT_FOUND');
 });
 
 test('legacy classic and friend rooms do not change coins; every balance event is balanced',async()=>{

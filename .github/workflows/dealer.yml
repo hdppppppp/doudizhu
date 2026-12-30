@@ -2,8 +2,10 @@ name: Standalone AI dealer
 
 on:
   push:
-    branches: [feature/hyperdou-dealing-design]
-    paths: ['dealer/**', '.github/workflows/dealer.yml']
+    branches: [main, feature/hyperdou-dealing-design]
+    paths: ['backend/**', 'dealer/**', '.github/workflows/dealer.yml']
+  pull_request:
+    paths: ['backend/**', 'dealer/**', '.github/workflows/dealer.yml']
   workflow_dispatch:
 
 permissions:

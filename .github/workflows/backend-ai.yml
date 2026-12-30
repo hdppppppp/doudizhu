@@ -1,8 +1,10 @@
 name: Backend AI integration
 on:
   push:
-    branches: [feature/backend-ai-integration]
-    paths: ['backend/**', '.github/workflows/backend-ai.yml']
+    branches: [main, feature/backend-ai-integration]
+    paths: ['backend/**', 'dealer/**', 'suite/**', '.github/workflows/backend-ai.yml']
+  pull_request:
+    paths: ['backend/**', 'dealer/**', 'suite/**', '.github/workflows/backend-ai.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -78,6 +80,7 @@ jobs:
           cd out
           sha256sum rongxia-nestjs-ai.zip > SHA256SUMS
       - name: Publish validated backend package
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

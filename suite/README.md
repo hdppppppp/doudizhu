@@ -78,4 +78,4 @@ Compose 默认限制整个容器为 2 CPU、1 GiB、无 swap，并采用只读�
 node dealer/dist/cli.js import --file /private/deal-pool.enc --key-file /private/pool.key --database /data/dealer.sqlite
 ```
 
-本包尚未接入游戏业务后端，不包含不洗牌、癞子、组合连炸规则。保留上游 HyperDou 的许可证要求；原始模型与服务位于 `hdppppppp/HyperDou`。
+游戏业务后端已通过 [AI 接入层](../backend/AI_INTEGRATION.md) 调用本包的发牌、策略、出牌和结算接口。业务后端继续负责明牌、道具、金豆和云端战绩回放，不包含不洗牌、癞子、组合连炸规则。保留上游 HyperDou 的许可证要求；原始模型与服务位于 `hdppppppp/HyperDou`。

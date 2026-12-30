@@ -1,8 +1,9 @@
 import type { PoolClient } from 'pg';
 import type { Room } from './room';
 
-// Only final results and public player names are archived. Room deletion and
-// confirmation of a settlement never remove a player's account history.
+// Summaries stay small; private replay data lives in a separate column and is
+// readable only through the participant's completed history. Both are committed
+// with settlement, so room deletion and rematches cannot discard the archive.
 export async function saveHistory(client: PoolClient, room: Pick<Room, 'code' | 'seats'>, game: Room['game']) {
   if (!game) return;
   const coins = game.economy?.settlement;
@@ -18,6 +19,7 @@ export async function saveHistory(client: PoolClient, room: Pick<Room, 'code' | 
       roomCode: game.quick ? null : room.code,
       landlord: game.landlord, winner: game.winner, scores: game.scores,
       multiplier: game.multiplier, baseScore: game.highBid, bombs: game.bombs, spring: game.spring,
+      replayAvailable: !!game.replay,
       economy: coins && game.economy ? {
         tierId: game.economy.tierId, name: game.economy.name, baseCoins: game.economy.baseCoins,
         multiplier: coins.effectiveMultiplier, reason: coins.reason, delta: coins.delta,
@@ -25,8 +27,8 @@ export async function saveHistory(client: PoolClient, room: Pick<Room, 'code' | 
       } : undefined,
     };
     await client.query(`
-      INSERT INTO match_history (user_id, game_id, mode, score, record)
-      VALUES ($1, $2, $3, $4, $5) ON CONFLICT (user_id, game_id) DO NOTHING`,
-    [seat.userId, game.gameId, mode, game.scores[mySeat], record]);
+      INSERT INTO match_history (user_id, game_id, mode, score, record, replay)
+      VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (user_id, game_id) DO NOTHING`,
+    [seat.userId, game.gameId, mode, game.scores[mySeat], record, game.replay ?? null]);
   }
 }

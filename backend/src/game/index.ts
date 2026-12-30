@@ -34,6 +34,16 @@ export interface GameEvent extends Payload {
   at: number;
 }
 
+// Private archive data. Never include this in an active player's view().
+export interface GameReplay {
+  version: 1;
+  deals: { deal: number; hands: string[][]; kitty: string[]; at: number }[];
+  steps: {
+    event: GameEvent | { action: 'takeover'; seat: number; at: number };
+    deal: number; phase: GameState['phase']; landlord: number | null; multiplier: number;
+  }[];
+}
+
 interface Target extends Pattern {
   seat: number;
   cards: string[];
@@ -67,6 +77,7 @@ export interface GameState {
   winner: number | null;
   scores: number[];
   events: GameEvent[];
+  replay?: GameReplay;
   // Absent on older saved games, which finish with their original rules.
   props?: SeatProps[];
   revealed?: boolean[];
@@ -79,7 +90,7 @@ function checkSeat(seat: number) {
   if (!Number.isInteger(seat) || seat < 0 || seat > 2) throw new GameError('INVALID_SEAT');
 }
 
-function deal(game: GameState) {
+function deal(game: GameState, now: number) {
   const cards = [...deck];
   for (let i = cards.length - 1; i > 0; i--) {
     const j = randomInt(i + 1);
@@ -93,6 +104,14 @@ function deal(game: GameState) {
   game.doubles = [null, null, null];
   game.revealed?.fill(false);
   game.multiplier = 1;
+  game.replay?.deals.push({ deal: game.deal, hands: game.hands.map(hand => [...hand]),
+    kitty: [...game.kitty], at: now });
+}
+
+function recordStep(game: GameState, event: GameReplay['steps'][number]['event']) {
+  const captured = 'cards' in event && event.cards ? { ...event, cards: [...event.cards] } : { ...event };
+  game.replay?.steps.push({ event: captured, deal: game.deal, phase: game.phase,
+    landlord: game.landlord, multiplier: game.multiplier });
 }
 
 function turnDuration(game: GameState): number {
@@ -122,8 +141,9 @@ export function newGame(computers: boolean[], now: number): GameState {
     bombs: 0, multiplier: 1, spring: null, winner: null, scores: [0, 0, 0], events: [],
     props: computers.map(() => newProps()),
     revealed: [false, false, false],
+    replay: { version: 1, deals: [], steps: [] },
   };
-  deal(game);
+  deal(game, now);
   game.deadline = now + turnDuration(game);
   return game;
 }
@@ -149,7 +169,7 @@ function bid(game: GameState, seat: number, value: number | undefined, now: numb
   game.turn = (seat + 1) % 3;
   if (value !== 3 && game.bids.includes(null)) return;
   if (!game.highBid && game.deal < 3) {
-    deal(game);
+    deal(game, now);
     return;
   }
   // After a full lap, turn points to the opener. Skip earlier non-callers
@@ -268,6 +288,7 @@ function apply(game: GameState, action: Action, payload: Payload, now: number, a
   }
   game.version++;
   game.events.push(event);
+  recordStep(game, event);
   // Wake for each bot independently without shortening the human countdown.
   game.deadline = game.phase === 'double' ? Math.min(...pendingDeadlines(game)) :
     game.turn === -1 ? 0 : now + turnDuration(game);
@@ -295,6 +316,7 @@ export function act(game: GameState, seat: number, action: Action, payload: Payl
     game.version++;
     game.events.push({ version: game.version, deal: game.deal, seat, action, factor,
       remaining: game.hands[seat].length, auto: false, at: now });
+    recordStep(game, game.events[game.events.length - 1]);
     // Revealing is independent of bidding/doubling choices and never extends a turn.
     return;
   }
@@ -310,6 +332,7 @@ export function act(game: GameState, seat: number, action: Action, payload: Payl
     game.version++;
     game.events.push({ version: game.version, deal: game.deal, seat, action, prop: 'recorder',
       remaining: game.hands[seat].length, auto: false, at: now });
+    recordStep(game, game.events[game.events.length - 1]);
     // Prop use never changes the current turn, target, multiplier or deadline.
     return;
   }
@@ -385,6 +408,7 @@ export function takeOver(game: GameState, seat: number, now: number): void {
   if (game.phase === 'settled' || game.computers[seat]) return;
   game.computers[seat] = true;
   game.version++;
+  recordStep(game, { action: 'takeover', seat, at: now });
   if (game.doubling && game.doubles[seat] === null) {
     game.doubling.due[seat] = Math.min(game.doubling.due[seat], now + 1200);
     game.deadline = Math.min(...pendingDeadlines(game));

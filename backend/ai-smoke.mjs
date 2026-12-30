@@ -56,6 +56,8 @@ try {
   let room = await call('POST', '/v1/rooms/quick'); rooms.push(room.roomId);
   const gameId = room.game.gameId, allocated = await stored(room);
   assert.equal(allocated.ai.allocated, true); assert.equal(allocated.externalBots, true);
+  assert.deepEqual(allocated.replay.deals[0].hands, allocated.hands);
+  assert.deepEqual(allocated.replay.deals[0].kitty, allocated.kitty);
   assert.equal('ai' in room.game, false); assert.equal('externalBots' in room.game, false);
   assert.equal('hands' in room.game, false);
   if (room.game.canReveal) room = await call('POST', '/v1/rooms/' + room.roomId + '/reveal', { gameId, version: room.game.version });
@@ -64,6 +66,10 @@ try {
   assert.equal(room.game.phase, 'settled');
   const final = await stored(room);
   assert.ok(final.ai.modelActions > 0); assert.equal(final.ai.fallbacks, 0); assert.equal(final.ai.degraded, false);
+  const archive = await call('GET', '/v1/rooms/history/' + gameId + '/replay');
+  assert.deepEqual(archive.replay, final.replay);
+  assert.ok(archive.replay.steps.some(step => step.event.action === 'reveal'));
+  assert.equal('ai' in archive.record, false);
   assert.ok(concurrentVersionCheck);
   let delivered;
   for (let i = 0; i < 100; i++) {

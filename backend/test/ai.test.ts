@@ -58,16 +58,21 @@ test('AI defaults to the local service and remains inactive until a key is confi
 
 test('allocation replaces the entire deck before projection and survives JSON restore privately', async t => {
   const room = newRoom('room', '123456', user, true, Date.now()), cards = structuredClone(room.game!);
+  cards.hands = [cards.hands[1], cards.hands[2], cards.hands[0]];
   let calls = 0;
   const client = await remote(t, (_path, body) => { calls++; return { ...body, dealRound: 1,
     cards: { hands: cards.hands, kitty: cards.kitty, openingSeat: 1 } }; });
   const ai = new GameAi(client); await ai.prepare(room, Date.now());
   assert.equal(room.game!.ai!.allocated, true); assert.equal(room.game!.externalBots, true);
   assert.deepEqual(room.game!.hands, cards.hands); assert.equal(room.game!.turn, 1);
+  assert.deepEqual(room.game!.replay!.deals[0].hands, cards.hands);
+  assert.deepEqual(room.game!.replay!.deals[0].kitty, cards.kitty);
+  assert.notEqual(room.game!.replay!.deals[0].hands[0], room.game!.hands[0]);
   const restored = JSON.parse(JSON.stringify(room)); await ai.prepare(restored, Date.now());
   assert.equal(calls, 1);
   const projected = project(restored, user, Date.now()).game!;
   assert.equal('ai' in projected, false); assert.equal('externalBots' in projected, false);
+  assert.equal('replay' in projected, false);
   assert.equal('hands' in projected, false); assert.equal(JSON.stringify(projected).includes(token), false);
 });
 

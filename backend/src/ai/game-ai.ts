@@ -46,6 +46,11 @@ export class GameAi {
         || answer.dealRound !== 1 || !validDeck(answer.cards?.hands, answer.cards?.kitty)) throw new Error('INVALID_ALLOCATION');
       game.hands = answer.cards.hands.map((hand: string[]) => sorted(hand));
       game.kitty = [...answer.cards.kitty];
+      const replayDeal = game.replay?.deals.find(deal => deal.deal === game.deal);
+      if (replayDeal) {
+        replayDeal.hands = game.hands.map(hand => [...hand]);
+        replayDeal.kitty = [...game.kitty];
+      }
       if (Number.isInteger(answer.cards.openingSeat) && answer.cards.openingSeat >= 0 && answer.cards.openingSeat <= 2) {
         game.turn = answer.cards.openingSeat;
       }

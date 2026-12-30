@@ -2,8 +2,10 @@ name: Unified AI Docker
 
 on:
   push:
-    branches: [feature/hyperdou-dealing-design]
-    paths: ['suite/**', '.github/workflows/ai-suite.yml', 'dealer/src/server.ts']
+    branches: [main, feature/hyperdou-dealing-design]
+    paths: ['backend/**', 'dealer/**', 'suite/**', '.github/workflows/ai-suite.yml']
+  pull_request:
+    paths: ['backend/**', 'dealer/**', 'suite/**', '.github/workflows/ai-suite.yml']
   workflow_dispatch:
 
 permissions:
@@ -113,6 +115,7 @@ jobs:
           retention-days: 14
           compression-level: 0
       - name: Publish complete AI bundle
+        if: github.event_name != 'pull_request'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

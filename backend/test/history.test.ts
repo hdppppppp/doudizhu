@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { after, before, test } from 'node:test';
 import type { INestApplication } from '@nestjs/common';
 import { createApp } from '../src/app';
 import { DatabaseService } from '../src/database/database.service';
 import { RoomsService } from '../src/rooms/rooms.service';
 import type { project } from '../src/rooms/room';
+import type { GameReplay } from '../src/game';
 
 type Room = ReturnType<typeof project>;
 type History = { records: { gameId: string; mySeat: number; scores: number[]; players: unknown[] }[];
@@ -150,5 +151,56 @@ test('friend history follows original seats including a player replaced by a bot
     assert.equal(data.records[0].mySeat, seat);
     assert.deepEqual(data.records[0].scores, game.scores);
     assert.deepEqual(data.records[0].players, [owner, guest, friend].map(p => ({ username: p.username, computer: false })));
+    const archived = await request<{ replay: GameReplay }>('rooms/history/' + id + '/replay', player);
+    assert.equal(archived.replay.steps.at(-1)!.phase, 'settled');
+    assert.equal(archived.replay.steps.some(step => step.event.action === 'takeover' && step.event.seat === 1), true);
   }
+});
+
+test('cloud history uses content hashes, revalidates caches and keeps replay access private after room deletion', async () => {
+  const me = players[0];
+  const raw = (path: string, player?: Player, tag?: string) => fetch(url + '/v1/' + path, {
+    headers: { ...(player ? { Authorization: 'Bearer ' + player.token } : {}), ...(tag ? { 'If-None-Match': tag } : {}) },
+  });
+  const path = 'rooms/history?mode=quick';
+  const first = await raw(path, me);
+  assert.equal(first.status, 200);
+  const tag = first.headers.get('etag')!;
+  const body = await first.text();
+  assert.equal(tag, '"' + createHash('sha256').update(body).digest('hex') + '"');
+  assert.equal(first.headers.get('cache-control'), 'private, no-cache');
+  const unchanged = await raw(path, me, tag);
+  assert.equal(unchanged.status, 304);
+  assert.equal(await unchanged.text(), '');
+  assert.equal((await raw(path, undefined, tag)).status, 401);
+  assert.equal((await raw(path, players[3], tag)).status, 200);
+  const weak = await raw(path, me, '"unrelated", W/' + tag);
+  assert.equal(weak.status, 304);
+
+  const active = await quick(me);
+  assert.ok(active.game && 'gameId' in active.game);
+  const gameId = active.game.gameId;
+  const replayPath = 'rooms/history/' + gameId + '/replay';
+  assert.equal((await raw(replayPath, me)).status, 404, 'an unfinished game cannot expose private cards');
+  await overdue(active);
+  await command(active, me, 'leave');
+  const changed = await raw(path, me, tag);
+  assert.equal(changed.status, 200);
+  assert.notEqual(changed.headers.get('etag'), tag);
+  assert.ok((await changed.json() as History).records[0]);
+  const archived = await raw(replayPath, me);
+  assert.equal(archived.status, 200);
+  const replayTag = archived.headers.get('etag')!;
+  const replayBody = await archived.text();
+  assert.equal(replayTag, '"' + createHash('sha256').update(replayBody).digest('hex') + '"');
+  assert.ok(!/userId|ownerId|password|token|balanceAfter/.test(replayBody));
+  const data = JSON.parse(replayBody) as { replay: GameReplay };
+  assert.equal(data.replay.steps.at(-1)!.phase, 'settled');
+  assert.equal((await raw(replayPath, me, replayTag)).status, 304);
+  assert.equal((await raw(replayPath, players[3], replayTag)).status, 404);
+  assert.equal((await raw(replayPath, undefined, replayTag)).status, 401);
+  for (const id of [randomUUID(), 'invalid']) assert.equal((await raw('rooms/history/' + id + '/replay', me)).status, 404);
+  await app.close();
+  await start();
+  assert.equal((await raw(replayPath, me, replayTag)).status, 304, 'replay hash is stable across service restarts');
 });

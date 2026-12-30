@@ -53,6 +53,12 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
         );
         CREATE INDEX IF NOT EXISTS ai_result_pending ON ai_result_outbox(next_attempt_at) WHERE delivered_at IS NULL;
       `);
+      if (!(await client.query("SELECT 1 FROM schema_migrations WHERE version = '003-match-replays'")).rowCount) {
+        await client.query(`
+          ALTER TABLE match_history ADD COLUMN IF NOT EXISTS replay jsonb;
+          INSERT INTO schema_migrations(version) VALUES ('003-match-replays');
+        `);
+      }
     });
     this.ai.start();
     this.sweepTimer = setInterval(() => {
@@ -235,6 +241,14 @@ export class RoomsService implements OnApplicationBootstrap, OnModuleDestroy {
         summary: coinGames ? { ...points, coinGames, beans } : points,
       };
     });
+  }
+
+  async replay(user: User, gameId: string) {
+    if (!/^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/.test(gameId)) fail('REPLAY_NOT_FOUND', 404);
+    const row = (await this.db.query<{ record: Record<string, unknown>; replay: unknown }>(
+      'SELECT record, replay FROM match_history WHERE user_id = $1 AND game_id = $2', [user.id, gameId])).rows[0];
+    if (!row?.replay) fail('REPLAY_NOT_FOUND', 404);
+    return { record: row.record, replay: row.replay };
   }
 
   command(user: User, id: string, action: string, body: unknown, supported = false) {
