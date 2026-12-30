@@ -592,7 +592,7 @@ class RoomActivity : Activity() {
         // actions in order and the newest foreground request owns the UI.
         if (action == "refresh") polling = true else busy = true
         val previous = room
-        val walletFeedback = entry == WALLET && form == null && action != "refresh"
+        val walletFeedback = entry == WALLET && walletProgress != null && action != "refresh"
         val started = SystemClock.uptimeMillis()
         if (action != "refresh") {
             hideKeyboard()
