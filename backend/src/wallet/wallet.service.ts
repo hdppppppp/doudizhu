@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import type { User } from '../auth/auth.guard';
 import { DatabaseService } from '../database/database.service';
-import { coinDay, coinDelta, forfeitLoss, requestBody, requestId, TIERS, walletError, type CoinGame, type Economy, type Settlement, type TierId } from './economy';
+import { coinDay, coinDeltas, coinMultiplier, openEconomy, requestBody, requestId, TIERS, walletError, type CoinGame, type Economy, type Settlement, type TierId } from './economy';
 import { RECORDER_DAY, RECORDER_PRODUCTS, recorderPurchase, recorderSource, type RecorderSource } from './recorder';
 
 type Wallet = { balance: string; reserved: string; version: string; recorder_rounds: string; recorder_expires_at: string };
@@ -214,30 +214,32 @@ export class WalletService implements OnModuleInit {
 
   async open(client: PoolClient, userId: string, roomId: string, gameId: string, tierId: TierId): Promise<Economy> {
     const wallet = await this.lock(client,userId), tier = TIERS[tierId];
-    if (Number(wallet.balance) < tier.entryMinimum || Number(wallet.balance)-Number(wallet.reserved) < tier.reservedAmount) walletError('INSUFFICIENT_BEANS');
+    if (Number(wallet.balance) < tier.entryMinimum) walletError('INSUFFICIENT_BEANS');
     if ((await client.query("SELECT 1 FROM coin_games WHERE user_id=$1 AND status='active'",[userId])).rowCount) walletError('COIN_GAME_ACTIVE');
-    const economy: Economy = { economyVersion: 1, ...tier, ownerId: userId };
+    const economy = openEconomy(tierId, userId, Number(wallet.balance));
+    if (Number(wallet.balance) - Number(wallet.reserved) < economy.reservedAmount) walletError('INSUFFICIENT_BEANS');
     await client.query('INSERT INTO coin_games(game_id,user_id,room_id,config,reserved) VALUES ($1,$2,$3,$4,$5)',
-      [gameId,userId,roomId,economy,tier.reservedAmount]);
-    await this.event(client,userId,'reserve:' + gameId,'reserve',0,tier.reservedAmount,'system:bot',{ gameId,tierId });
+      [gameId,userId,roomId,economy,economy.reservedAmount]);
+    await this.event(client,userId,'reserve:' + gameId,'reserve',0,economy.reservedAmount,'system:bot',{ gameId,tierId });
     return economy;
   }
 
-  async settle(client: PoolClient, game: CoinGame, reason: Settlement['reason'] = 'normal', now = Date.now()) {
+  async settle(client: PoolClient, game: CoinGame, now = Date.now()) {
     const economy = game.economy;
-    if (!economy || economy.settlement || (reason === 'normal' && game.phase !== 'settled')) return;
+    if (!economy || economy.settlement || game.phase !== 'settled') return;
     await this.lock(client,economy.ownerId);
     const row = (await client.query<{ status: string; result: Settlement }>('SELECT status,result FROM coin_games WHERE game_id=$1', [game.gameId])).rows[0];
     if (!row) walletError('COIN_GAME_MISSING');
     if (row.status !== 'active') { economy.settlement = row.result; return; }
-    const delta = reason === 'void' ? 0 : reason === 'forfeit' ? -forfeitLoss(game) : coinDelta(game);
-    if (Math.abs(delta) > economy.reservedAmount) walletError('INVALID_COIN_SETTLEMENT');
-    const balanceAfter = await this.event(client,economy.ownerId,'settle:' + game.gameId,reason,delta,-economy.reservedAmount,
+    if (game.landlord === null || game.winner === null) walletError('INVALID_COIN_SETTLEMENT');
+    const deltas = coinDeltas(economy, game.multiplier, game.landlord, game.winner);
+    const delta = deltas[0];
+    if (!Number.isSafeInteger(delta) || Math.abs(delta) > economy.reservedAmount) walletError('INVALID_COIN_SETTLEMENT');
+    const balanceAfter = await this.event(client,economy.ownerId,'settle:' + game.gameId,'normal',delta,-economy.reservedAmount,
       'system:bot',{ gameId:game.gameId,tierId:economy.tierId });
-    const result: Settlement = { settlementId: game.gameId,reason,delta,balanceAfter,rawMultiplier:game.multiplier,
-      effectiveMultiplier: Math.min(game.multiplier,economy.multiplierCap),at:now };
-    await client.query('UPDATE coin_games SET status=$2,result=$3,settled_at=now() WHERE game_id=$1',
-      [game.gameId,reason === 'void' ? 'void' : 'settled',result]);
+    const result: Settlement = { settlementId: game.gameId,reason:'normal',delta,deltas,balanceAfter,rawMultiplier:game.multiplier,
+      effectiveMultiplier: coinMultiplier(economy,game.multiplier),at:now };
+    await client.query("UPDATE coin_games SET status='settled',result=$2,settled_at=now() WHERE game_id=$1",[game.gameId,result]);
     economy.settlement = result;
   }
 

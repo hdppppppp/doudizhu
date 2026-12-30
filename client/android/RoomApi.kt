@@ -115,7 +115,7 @@ internal object RoomApi {
             connection.connectTimeout = 3000
             connection.readTimeout = 4000
             connection.useCaches = false
-            connection.setRequestProperty("X-Rongxia-Economy", "1")
+            connection.setRequestProperty("X-Rongxia-Economy", "2")
             if (path != "auth/login" && path != "auth/register") {
                 val session = bearer ?: throw RoomError("LOGIN_REQUIRED")
                 connection.setRequestProperty("Authorization", "Bearer $session")
@@ -252,7 +252,7 @@ internal object RoomApi {
                 val game = JSONObject(previous.game)
                 val result = JSONObject(body?.toString() ?: "{}")
                     .put("requestId", action + "_" + game.getString("gameId"))
-                if (action == "next" && previous.economy != null) result.put("economyVersion", 1)
+                if (action == "next" && previous.economy != null) result.put("economyVersion", 2)
                     .put("tierId", JSONObject(previous.economy).getString("tierId"))
                 result
             } else body

@@ -24,9 +24,9 @@ export type OnlineGame = {
 export type TableView = {
     code: string, quick?: boolean, mySeat: number, seats: { computer: boolean, username: string | null }[],
     game: OnlineGame,
-    economy?: { economyVersion: number, tierId: string, name: string, baseCoins: number, multiplierCap: number,
-        reservedAmount: number, lockedAmount: number, effectiveMultiplier: number, forfeitLoss: number,
-        settlement?: { settlementId: string, reason: string, delta: number, balanceAfter: number } },
+    economy?: { economyVersion: number, tierId: string, name: string, baseCoins: number, entryMinimum?: number, multiplierCap?: number,
+        reservedAmount: number, lockedAmount: number, effectiveMultiplier: number, openingBalances?: number[],
+        settlement?: { settlementId: string, reason: string, delta: number, deltas?: number[], balanceAfter: number } },
     wallet?: { balance: number, reserved: number, available: number, version: number },
 };
 export type Reply = { action: Action, table?: TableView, error?: string, done?: boolean, resync?: boolean };
@@ -133,7 +133,7 @@ export function liveError(code: string) {
         TOO_MANY_REQUESTS: '操作过于频繁，稍后自动同步…',
         INSUFFICIENT_BEANS: '金豆不足，可回大厅领取补给或选择休闲场',
         CLIENT_UPDATE_REQUIRED: '本局需要更新客户端，请返回大厅',
-        FORFEIT_QUOTE_CHANGED: '离桌扣除金额已变化，请同步后重新确认',
+        GAME_IN_PROGRESS: '本局还未结束，可暂离后继续',
     };
     return messages[code] ?? '操作未完成，正在同步牌桌';
 }
@@ -183,7 +183,7 @@ export class LiveSession {
             // target used for swipe assistance. Request a snapshot immediately.
             this.offline = this.offline || retryLater ||
                 ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER', 'ALREADY_DOUBLED',
-                    'FORFEIT_QUOTE_CHANGED', 'PROP_EMPTY', 'PROP_ALREADY_USED', 'ALREADY_REVEALED', 'REVEAL_CLOSED'].includes(reply.error);
+                    'GAME_IN_PROGRESS', 'PROP_EMPTY', 'PROP_ALREADY_USED', 'ALREADY_REVEALED', 'REVEAL_CLOSED'].includes(reply.error);
             this.nextRefresh = now + (retryLater ? this.retryDelay : 0);
             if (retryLater) this.retryDelay = Math.min(8000, this.retryDelay * 2);
         }
@@ -231,7 +231,7 @@ export class LiveSession {
     command(action: LiveAction, data: { bid?: number, factor?: number, cards?: string[], prop?: 'recorder' } = {}) {
         if (!this.table || !this.canInteract()) return null;
         const g = this.table.game;
-        if (action === 'next' && g.phase !== 'settled') return null;
+        if (g.phase !== 'settled' && (action === 'next' || (action === 'leave' && this.table.economy))) return null;
         if (action === 'reveal') {
             if (!g.canReveal || g.revealed?.[this.table.mySeat]) return null;
         } else if (action === 'use-prop') {

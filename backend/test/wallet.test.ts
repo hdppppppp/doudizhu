@@ -6,7 +6,7 @@ import { createApp } from '../src/app';
 import { DatabaseService } from '../src/database/database.service';
 import { RoomsService } from '../src/rooms/rooms.service';
 import { WalletService } from '../src/wallet/wallet.service';
-import { coinDay, coinDelta, TIERS } from '../src/wallet/economy';
+import { coinDay, coinDeltas, openEconomy, TIERS, type Economy, type SeatAmounts } from '../src/wallet/economy';
 import type { GameState } from '../src/game';
 import { WebSocket } from 'ws';
 
@@ -25,7 +25,7 @@ after(async () => {
 });
 async function http(path:string, player?:Player, body?:unknown, legacy=false):Promise<Json> {
   const response = await fetch(url+'/v1/'+path,{method:body===undefined?'GET':'POST',headers:{
-    ...(player?{Authorization:'Bearer '+player.token}:{}),...(!legacy?{'X-Rongxia-Economy':'1'}:{}),'Content-Type':'application/json'},
+    ...(player?{Authorization:'Bearer '+player.token}:{}),...(!legacy?{'X-Rongxia-Economy':'2'}:{}),'Content-Type':'application/json'},
     body:body===undefined?undefined:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
   const data = await response.json() as Json;
   if (!response.ok) throw Object.assign(new Error(data.error),{status:response.status});
@@ -36,7 +36,7 @@ async function player() {
   players.push(p); await http('wallet/activate',p,{}); return p;
 }
 const key = () => randomUUID();
-async function open(p:Player, body:Json={economyVersion:1,tierId:'casual',requestId:key()}) {
+async function open(p:Player, body:Json={economyVersion:2,tierId:'casual',requestId:key()}) {
   const room=await http('rooms/quick',p,body); rooms.add(room.roomId); return room;
 }
 const move=(p:Player,r:Json,action:string,body:unknown,legacy=false)=>http('rooms/'+r.roomId+'/'+action,p,body,legacy);
@@ -48,13 +48,37 @@ async function fixture(room:Json, patch:Partial<GameState>) {
 }
 const reject=(promise:Promise<unknown>,message:string)=>assert.rejects(promise,{message});
 
-test('coin formula caps the common multiplier, preserves all seats and covers the largest loss',()=>{
-  for(const tier of Object.values(TIERS)) for(const multiplier of [1,8,64,256,1048576]) for(const landlord of [0,1,2]) for(const winner of [0,1,2]) {
-    const game={multiplier,landlord,winner,economy:{...tier,economyVersion:1,ownerId:'fixture'}};
-    const delta=coinDelta(game as Parameters<typeof coinDelta>[0]);
-    assert.ok(Math.abs(delta)<=tier.reservedAmount); assert.ok(tier.entryMinimum+delta>=0);
-    const u=tier.baseCoins*Math.min(multiplier,tier.multiplierCap);
-    assert.equal(delta,landlord===0?(winner===landlord?2*u:-2*u):(winner===landlord?-u:u));
+test('opening balances cap wins and losses independently and split scarce landlord funds fairly',()=>{
+  const payout = (openingBalances: SeatAmounts, multiplier: number, winner: number, landlord=0) =>
+    coinDeltas({...TIERS.casual, economyVersion:2, openingBalances, ownerId:'fixture', reservedAmount:openingBalances[0]},multiplier,landlord,winner);
+  assert.deepEqual(payout([2000,6000,6000],128,0), [2000,-1000,-1000]);
+  assert.deepEqual(payout([2000,6000,6000],128,1), [-2000,1000,1000]);
+  assert.deepEqual(payout([10000,2000,2000],300,1), [-4000,2000,2000]);
+  assert.deepEqual(payout([10000,2000,6000],300,0), [5000,-2000,-3000]);
+  assert.deepEqual(payout([5000,2000,8000],400,1), [-5000,2000,3000]);
+  assert.deepEqual(payout([5000,8000,2000],400,1), [-5000,3000,2000]);
+  assert.deepEqual(payout([6000,2001,6000],128,0,1), [1000,-2001,1001]);
+  assert.deepEqual(payout([6000,6000,2001],128,0,2), [1001,1000,-2001]);
+  assert.deepEqual(payout([6000,6000,6000],128,0), [2560,-1280,-1280]);
+  const old: Economy = {...TIERS.casual, economyVersion:1, multiplierCap:64, ownerId:'fixture', reservedAmount:1280};
+  assert.deepEqual(coinDeltas(old,256,0,1),[-1280,640,640]);
+  for(const tier of Object.values(TIERS)) for(const opening of [tier.entryMinimum,10000*tier.entryMinimum]) {
+    const economy=openEconomy(tier.tierId,'fixture',opening);
+    assert.equal(economy.economyVersion,2);
+    const balances=economy.openingBalances;
+    assert.equal(balances[0],opening);
+    assert.ok(balances.slice(1).every(n=>Number.isInteger(n)&&n>=tier.entryMinimum&&n<=tier.botMaximum));
+    assert.equal(economy.reservedAmount,Math.min(opening,balances[1]+balances[2]));
+    for(const multiplier of [1,8,64,256,1048576]) for(const landlord of [0,1,2]) for(const winner of [0,1,2]) {
+      const deltas=coinDeltas(economy,multiplier,landlord,winner);
+      assert.equal(deltas.reduce((total,n)=>total+n,0),0);
+      assert.ok(Math.abs(deltas[0])<=economy.reservedAmount);
+      deltas.forEach((n,i)=>{
+        assert.ok(Number.isSafeInteger(n)&&Math.abs(n)<=balances[i]);
+        assert.equal(n>0,(i===landlord)===(winner===landlord));
+        if(i!==landlord) assert.ok(Math.abs(n)<=tier.baseCoins*multiplier);
+      });
+    }
   }
   assert.equal(coinDay(Date.parse('2026-01-01T15:59:59Z')),'2026-01-01');
   assert.equal(coinDay(Date.parse('2026-01-01T16:00:00Z')),'2026-01-02');
@@ -95,13 +119,18 @@ test('low-balance grants use total funds, top up only the gap and enforce two cl
 
 test('opening reserves once, rejects unaffordable tiers and blocks every legacy room path',async()=>{
   const p=await player();
-  await reject(open(p,{economyVersion:1,tierId:'standard',requestId:key()}),'INSUFFICIENT_BEANS');
+  await reject(open(p,{economyVersion:2,tierId:'standard',requestId:key()}),'INSUFFICIENT_BEANS');
   assert.equal((await http('wallet',p)).reserved,0);
   await reject(http('rooms/current',p),'ROOM_NOT_FOUND');
-  const request={economyVersion:1,tierId:'casual',requestId:key()};
+  const request={economyVersion:2,tierId:'casual',requestId:key()};
   const [a,b]=await Promise.all([open(p,request),open(p,request)]);
   assert.equal(a.game.gameId,b.game.gameId);
-  assert.equal(a.wallet.balance,10000); assert.equal(a.wallet.reserved,1280); assert.equal(a.wallet.available,8720);
+  const balances=a.economy.openingBalances;
+  assert.deepEqual(b.economy.openingBalances,balances);
+  assert.equal(balances[0],10000);
+  assert.equal(a.wallet.balance,10000); assert.equal(a.wallet.reserved,Math.min(10000,balances[1]+balances[2]));
+  assert.equal(a.wallet.available,10000-a.wallet.reserved);
+  assert.ok(!('forfeitLoss' in a.economy) && !('multiplierCap' in a.economy));
   await reject(http('rooms/current',p,undefined,true),'CLIENT_UPDATE_REQUIRED');
   await reject(http('rooms/'+a.code,p,undefined,true),'CLIENT_UPDATE_REQUIRED');
   await reject(move(p,a,'leave',{},true),'CLIENT_UPDATE_REQUIRED');
@@ -111,34 +140,44 @@ test('opening reserves once, rejects unaffordable tiers and blocks every legacy 
   await reject(http('wallet/claims/relief',p,{requestId:key()}),'RELIEF_NOT_ELIGIBLE');
 });
 
-test('forfeit quotes cover unknown, landlord and farmer roles, survive deleted rooms and cannot double-charge',async()=>{
+test('a paid hand cannot be forfeited or discarded, even via an old confirmed leave request',async()=>{
+  const p=await player(),r=await open(p);
   for(const landlord of [null,0,1]) {
-    const p=await player(), r=await open(p);
     const game=await fixture(r,{landlord,deadline:Date.now()+60000});
-    const loss=landlord===1?640:1280;
-    const body={gameId:game.gameId,version:game.version,confirmLoss:loss,requestId:key()};
-    await reject(move(p,r,'leave',{...body,confirmLoss:1,requestId:key()}),'FORFEIT_QUOTE_CHANGED');
-    await move(p,r,'leave',body); await move(p,r,'leave',body);
-    const wallet=await http('wallet',p); assert.equal(wallet.balance,10000-loss); assert.equal(wallet.reserved,0);
-    const result=(await db().query('SELECT result FROM coin_games WHERE game_id=$1',[game.gameId])).rows[0].result;
-    assert.equal(result.reason,'forfeit'); assert.equal(result.delta,-loss);
-    assert.equal((await http('wallet/entries',p)).items.filter((e:Json)=>e.kind==='forfeit').length,1);
-    const history=await http('rooms/history?mode=quick',p);
-    assert.equal(history.summary.total,1); assert.equal(history.summary.wins,0);
-    assert.equal(history.summary.beans,-loss); assert.equal(history.summary.coinGames,1);
-    assert.equal(history.records[0].gameId,game.gameId);
-    assert.equal(history.records[0].landlord,landlord);
-    assert.equal(history.records[0].economy.reason,'forfeit');
-    assert.equal(history.records[0].economy.delta,-loss);
-    assert.equal(history.records[0].economy.balanceAfter,wallet.balance);
-    assert.ok(!/ownerId|userId|participants|token/.test(JSON.stringify(history)));
-    assert.equal(history.records[0].replayAvailable,true);
-    const archive=await http('rooms/history/'+game.gameId+'/replay',p);
-    assert.equal(archive.record.economy.reason,'forfeit');
-    assert.equal(archive.replay.version,1);
-    assert.equal(archive.replay.deals.length,1);
-
+    await reject(move(p,r,'leave',{gameId:game.gameId,version:game.version,confirmLoss:10000,requestId:key()}),'GAME_IN_PROGRESS');
+    const current=await http('rooms/current',p);
+    assert.equal(current.game.gameId,game.gameId);
+    assert.equal(current.wallet.reserved,r.wallet.reserved);
+    assert.equal(current.wallet.balance,10000);
+    assert.deepEqual(current.economy.openingBalances,r.economy.openingBalances);
   }
+  assert.equal((await http('rooms/history?mode=quick',p)).summary.total,0);
+  assert.ok(!(await http('wallet/entries',p)).items.some((e:Json)=>e.kind==='forfeit'));
+});
+
+test('a daily grant during a hand cannot raise the cap, and rematches use the new wallet balance',async()=>{
+  const p=await player();
+  await db().query('UPDATE wallets SET balance=2000 WHERE user_id=$1',[p.user.id]);
+  const room=await open(p);
+  await http('wallet/claims/daily',p,{requestId:key()});
+  await fixture(room,{phase:'settled',landlord:0,winner:1,highBid:1,multiplier:128,scores:[-256,128,128],deadline:0});
+  const result=await http('rooms/current',p);
+  assert.deepEqual(result.economy.settlement.deltas,[-2000,1000,1000]);
+  assert.equal(result.wallet.balance,2000);
+  assert.equal(result.wallet.reserved,0);
+  const next=await move(p,result,'next',{gameId:result.game.gameId,version:result.game.version,economyVersion:2,tierId:'casual',requestId:key()});
+  assert.equal(next.economy.openingBalances[0],2000);
+});
+
+test('legacy snapshots settle under their stored cap and release the original reservation',async()=>{
+  const p=await player(),room=await open(p);
+  const config={economyVersion:1,tierId:'casual',name:'休闲场',baseCoins:10,entryMinimum:2000,ownerId:p.user.id,reservedAmount:1280,multiplierCap:64};
+  await db().query('UPDATE wallets SET reserved=1280 WHERE user_id=$1',[p.user.id]);
+  await db().query('UPDATE coin_games SET config=$1,reserved=1280 WHERE game_id=$2',[config,room.game.gameId]);
+  await db().query("UPDATE rooms SET game=game || $1::jsonb WHERE id=$2",[{economy:config,phase:'settled',landlord:0,winner:0,multiplier:256,scores:[512,-256,-256]},room.roomId]);
+  const result=await http('rooms/current',p);
+  assert.equal(result.wallet.balance,11280); assert.equal(result.wallet.reserved,0);
+  assert.equal(result.economy.settlement.effectiveMultiplier,64);
 });
 
 test('last play settles capped coins with the board, replayed next opens exactly one new deal',async()=>{
@@ -147,34 +186,32 @@ test('last play settles capped coins with the board, replayed next opens exactly
     highBid:1,multiplier:256,target:null,deadline:Date.now()+60000});
   const settled=await move(p,r,'play',{gameId:game.gameId,version:game.version,cards:['3H']});
   assert.equal(settled.game.phase,'settled'); assert.equal(settled.game.scores[0],512);
-  assert.equal(settled.economy.settlement.delta,1280); assert.equal(settled.wallet.balance,11280); assert.equal(settled.wallet.reserved,0);
+  const [_,aStart,bStart]=r.economy.openingBalances;
+  const gain=Math.min(2560,aStart)+Math.min(2560,bStart);
+  assert.deepEqual(settled.economy.settlement.deltas,[gain,-Math.min(2560,aStart),-Math.min(2560,bStart)]);
+  assert.equal(settled.economy.settlement.delta,gain); assert.equal(settled.wallet.balance,10000+gain); assert.equal(settled.wallet.reserved,0);
   await app.get(RoomsService).realtime(r.roomId); await http('rooms/current',p);
-  assert.equal((await http('wallet',p)).balance,11280);
-  const body={gameId:game.gameId,version:settled.game.version,economyVersion:1,tierId:'casual',requestId:key()};
+  assert.equal((await http('wallet',p)).balance,10000+gain);
+  const body={gameId:game.gameId,version:settled.game.version,economyVersion:2,tierId:'casual',requestId:key()};
   const [a,b]=await Promise.all([move(p,r,'next',body),move(p,r,'next',body)]);
   assert.equal(a.game.gameId,b.game.gameId); assert.notEqual(a.game.gameId,game.gameId);
-  assert.equal((await http('wallet',p)).reserved,1280);
+  assert.equal((await http('wallet',p)).reserved,a.economy.reservedAmount);
+  assert.equal(a.economy.openingBalances[0],10000+gain);
   assert.equal((await http('wallet/entries',p)).items.filter((e:Json)=>e.kind==='normal').length,1);
   const history=await http('rooms/history?mode=quick',p);
   assert.equal(history.summary.total,1); assert.equal(history.summary.coinGames,1);
-  assert.equal(history.summary.score,512); assert.equal(history.summary.beans,1280);
+  assert.equal(history.summary.score,512); assert.equal(history.summary.beans,gain);
   assert.equal(history.records[0].gameId,game.gameId);
-  assert.equal(history.records[0].economy.multiplier,64);
+  assert.equal(history.records[0].economy.multiplier,256);
   assert.equal(history.records[0].economy.reason,'normal');
-  assert.equal(history.records[0].economy.delta,1280);
-  assert.equal(history.records[0].economy.balanceAfter,11280);
+  assert.equal(history.records[0].economy.delta,gain);
+  assert.equal(history.records[0].economy.balanceAfter,10000+gain);
+  assert.deepEqual(history.records[0].economy.deltas,settled.economy.settlement.deltas);
+  assert.deepEqual(history.records[0].economy.openingBalances,r.economy.openingBalances);
 
 });
 
-test('forfeit accepts intervening moves and a lower final quote, never a different game',async()=>{
-  const p=await player(),r=await open(p),old=r.game;
-  await fixture(r,{landlord:1,version:old.version+3,deadline:Date.now()+60000});
-  await reject(move(p,r,'leave',{gameId:key(),version:old.version,confirmLoss:1280,requestId:key()}),'STALE_GAME');
-  await move(p,r,'leave',{gameId:old.gameId,version:old.version,confirmLoss:1280,requestId:key()});
-  assert.equal((await http('wallet',p)).balance,9360);
-});
-
-test('natural completion wins a race with forfeit, sweeper settles unseen deals and voids proven orphan rooms',async()=>{
+test('natural completion permits a pending leave, sweeper settles unseen deals and voids proven orphan rooms',async()=>{
   const p=await player(), r=await open(p);
   const game=await fixture(r,{phase:'play',landlord:0,turn:0,hands:[['3H'],['4D'],['5C']],plays:[1,1,1],
     highBid:1,multiplier:1,target:null,deadline:1});
@@ -225,13 +262,30 @@ test('thresholds, insufficient rematch and cross-action request reuse leave cons
   await fixture(r,{phase:'play',landlord:1,turn:1,hands:[['3H'],['4D'],['5C']],plays:[1,1,1],highBid:1,multiplier:1,target:null,deadline:1});
   const result=await http('rooms/current',p);
   assert.equal(result.wallet.balance,1990);assert.equal(result.wallet.reserved,0);
-  await reject(move(p,r,'next',{gameId:result.game.gameId,version:result.game.version,economyVersion:1,tierId:'casual',requestId:key()}),'INSUFFICIENT_BEANS');
+  await reject(move(p,r,'next',{gameId:result.game.gameId,version:result.game.version,economyVersion:2,tierId:'casual',requestId:key()}),'INSUFFICIENT_BEANS');
   assert.equal((await http('rooms/current',p)).game.gameId,result.game.gameId);
   assert.equal((await http('wallet',p)).reserved,0);
   const q=await player(), id=key();
-  const actions=await Promise.allSettled([http('wallet/claims/daily',q,{requestId:id}),open(q,{economyVersion:1,tierId:'casual',requestId:id})]);
+  const actions=await Promise.allSettled([http('wallet/claims/daily',q,{requestId:id}),open(q,{economyVersion:2,tierId:'casual',requestId:id})]);
   assert.equal(actions.filter(x=>x.status==='fulfilled').length,1);
   assert.equal((actions.find(x=>x.status==='rejected') as PromiseRejectedResult).reason.message,'REQUEST_CONFLICT');
+});
+
+test('standard games retain opening amounts and settle an uncapped high multiple for a human farmer',async()=>{
+  const p=await player();
+  await db().query('UPDATE wallets SET balance=20000 WHERE user_id=$1',[p.user.id]);
+  const r=await open(p,{economyVersion:2,tierId:'standard',requestId:key(),openingBalances:[1,1,1]});
+  const balances=r.economy.openingBalances;
+  assert.equal(balances[0],20000);
+  assert.ok(balances.slice(1).every((n:number)=>n>=20000&&n<=200000));
+  assert.equal(r.wallet.reserved,20000);
+  await fixture(r,{phase:'settled',landlord:2,winner:2,multiplier:128,highBid:1,scores:[-128,-128,256],deadline:0});
+  const result=await http('rooms/current',p);
+  const total=Math.min(balances[2],25600);
+  assert.deepEqual(result.economy.settlement.deltas,[-Math.ceil(total/2),-Math.floor(total/2),total]);
+  assert.equal(result.wallet.balance,20000-Math.ceil(total/2));
+  assert.equal(result.economy.effectiveMultiplier,128);
+  assert.equal(result.wallet.reserved,0);
 });
 
 test('ledger pagination keeps microsecond ordering and isolates accounts',async()=>{
@@ -248,7 +302,7 @@ test('ledger pagination keeps microsecond ordering and isolates accounts',async(
 
 test('WebSocket coin commands and wallet pushes retain private room ownership across restart',async()=>{
   const p=await player();
-  const ws=new WebSocket(url.replace('http:','ws:')+'/v1/live',{headers:{Authorization:'Bearer '+p.token,'X-Rongxia-Economy':'1'}});
+  const ws=new WebSocket(url.replace('http:','ws:')+'/v1/live',{headers:{Authorization:'Bearer '+p.token,'X-Rongxia-Economy':'2'}});
   const queue:Json[]=[],listeners=new Set<()=>void>();
   ws.on('error',()=>{});ws.on('message',data=>{queue.push(JSON.parse(data.toString()));for(const listener of listeners)listener();});
   function next(predicate:(f:Json)=>boolean):Promise<Json>{return new Promise((resolve,reject)=>{
@@ -258,14 +312,18 @@ test('WebSocket coin commands and wallet pushes retain private room ownership ac
   });}
   try {
     await next(f=>f.type==='ready');
-    ws.send(JSON.stringify({id:'bean_open',action:'quick',body:{economyVersion:1,tierId:'casual',requestId:key()}}));
+    ws.send(JSON.stringify({id:'bean_open',action:'quick',body:{economyVersion:2,tierId:'casual',requestId:key()}}));
     const response=await next(f=>f.id==='bean_open');assert.equal(response.error,undefined);
-    const r=response.room;rooms.add(r.roomId);assert.equal(r.wallet.reserved,1280);
+    const r=response.room;rooms.add(r.roomId);assert.equal(r.wallet.reserved,r.economy.reservedAmount);
+    ws.send(JSON.stringify({id:'no_surrender',action:'leave',roomId:r.roomId,
+      body:{gameId:r.game.gameId,version:r.game.version,requestId:key(),confirmLoss:r.wallet.reserved}}));
+    assert.equal((await next(f=>f.id==='no_surrender')).error,'GAME_IN_PROGRESS');
     await http('wallet/claims/daily',p,{requestId:key()});
-    const pushed=await next(f=>f.type==='wallet'&&f.wallet.balance===12000);assert.equal(pushed.wallet.reserved,1280);
+    const pushed=await next(f=>f.type==='wallet'&&f.wallet.balance===12000);assert.equal(pushed.wallet.reserved,r.wallet.reserved);
     ws.terminate();
     await app.close();app=await createApp();await app.listen(0,'127.0.0.1');url=await app.getUrl();
     const resumed=await http('rooms/current',p);assert.equal(resumed.game.gameId,r.game.gameId);
-    assert.equal(resumed.wallet.balance,12000);assert.equal(resumed.wallet.reserved,1280);
+    assert.equal(resumed.wallet.balance,12000);assert.equal(resumed.wallet.reserved,r.wallet.reserved);
+    assert.deepEqual(resumed.economy.openingBalances,r.economy.openingBalances);
   } finally {ws.terminate();}
 });

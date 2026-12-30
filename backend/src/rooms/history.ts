@@ -23,7 +23,8 @@ export async function saveHistory(client: PoolClient, room: Pick<Room, 'code' | 
       economy: coins && game.economy ? {
         tierId: game.economy.tierId, name: game.economy.name, baseCoins: game.economy.baseCoins,
         multiplier: coins.effectiveMultiplier, reason: coins.reason, delta: coins.delta,
-        balanceAfter: coins.balanceAfter,
+        balanceAfter: coins.balanceAfter, economyVersion: game.economy.economyVersion,
+        ...(game.economy.economyVersion === 2 ? { openingBalances: game.economy.openingBalances, deltas: coins.deltas } : {}),
       } : undefined,
     };
     await client.query(`

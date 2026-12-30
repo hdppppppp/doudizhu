@@ -209,23 +209,37 @@ internal class HistoryView(
             83, 276, 1114, 48, 25, board.muted)
         val players = record.getJSONArray("players")
         val scores = record.getJSONArray("scores")
+        val coins = record.optJSONObject("economy")
+        val deltas = coins?.optJSONArray("deltas")
+        val opening = coins?.optJSONArray("openingBalances")
         for (i in 0..2) {
             val player = players.getJSONObject(i)
             val who = if (i == record.getInt("mySeat")) "我"
                 else if (player.optBoolean("computer")) "电脑 ${i + 1}" else player.optString("username", "牌友")
             val landlord = record.optInt("landlord", -1)
             val identity = if (landlord < 0) "待定" else if (i == landlord) "地主" else "农民"
-            board.label("$who    ·    $identity", 130, 342 + i * 66, 750, 58, 28, board.ink, true)
-            val pointsLabel = if (record.optJSONObject("economy") == null) "${signed(scores.getLong(i))} 分"
-                else "娱乐分 ${signed(scores.getLong(i))}"
-            board.label(pointsLabel, 900, 342 + i * 66, 260, 58, 29, board.link, true)
+            val initial = opening?.optLong(i)
+            val delta = deltas?.optLong(i)
+            val flag = when {
+                initial == null || delta == null -> ""
+                delta == initial -> "    ·    封顶"
+                delta == -initial -> "    ·    破产"
+                else -> ""
+            }
+            val stake = initial?.let { "    ·    开局 $it 豆" } ?: ""
+            board.label("$who    ·    $identity$stake$flag", 110, 342 + i * 66, 750, 58, 25, board.ink, true)
+            val pointsLabel = when {
+                delta != null -> "${signed(delta)} 金豆"
+                coins == null -> "${signed(scores.getLong(i))} 分"
+                else -> "娱乐分 ${signed(scores.getLong(i))}"
+            }
+            board.label(pointsLabel, 865, 342 + i * 66, 306, 58, 27, board.link, true)
         }
         val spring = when (record.optString("spring")) {
             "spring" -> "    ·    春天"
             "reverse" -> "    ·    反春天"
             else -> ""
         }
-        val coins = record.optJSONObject("economy")
         val stake = if (coins == null) "底分 ${record.getInt("baseScore")}    ·    ${record.getInt("multiplier")} 倍"
             else "底注 ${coins.getInt("baseCoins")} 金豆    ·    结算 ${coins.getInt("multiplier")} 倍"
         board.label(stake + "    ·    炸弹 ${record.getInt("bombs")} 次$spring",

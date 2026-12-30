@@ -26,18 +26,18 @@ export class RoomsController {
   @Post()
   @HttpCode(200)
   create(@CurrentUser() user: User, @Headers('x-rongxia-economy') version?: string) {
-    return this.rooms.create(user,false,undefined,version === '1');
+    return this.rooms.create(user,false,undefined,version === '2');
   }
 
   @Post('quick')
   @HttpCode(200)
   quick(@CurrentUser() user: User, @Body() body: unknown, @Headers('x-rongxia-economy') version?: string) {
-    return this.rooms.create(user, true, body, version === '1');
+    return this.rooms.create(user, true, body, version === '2');
   }
 
   @Get('current')
   current(@CurrentUser() user: User, @Headers('x-rongxia-economy') version?: string) {
-    return this.rooms.read(user,undefined,version === '1');
+    return this.rooms.read(user,undefined,version === '2');
   }
 
   @Get('history')
@@ -54,7 +54,7 @@ export class RoomsController {
 
   @Get(':code')
   preview(@CurrentUser() user: User, @Param('code') code: string, @Headers('x-rongxia-economy') version?: string) {
-    return this.rooms.read(user, code,version === '1');
+    return this.rooms.read(user, code,version === '2');
   }
 
   @Post(':id/:action')
@@ -63,6 +63,6 @@ export class RoomsController {
     @CurrentUser() user: User, @Param('id') id: string, @Param('action') action: string,
     @Body() body: unknown, @Headers('x-rongxia-economy') version?: string,
   ) {
-    return this.rooms.command(user, id, action, body,version === '1');
+    return this.rooms.command(user, id, action, body,version === '2');
   }
 }

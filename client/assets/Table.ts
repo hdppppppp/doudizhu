@@ -17,7 +17,7 @@ import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, my
 import type { Play, Reply, TableView, LiveEvent } from './Live';
 import { LiveHud } from './LiveHud';
 import { TableSettlement } from './TableSettlement';
-import { actionY } from './TablePresentation';
+import { actionY, amount, belowEntryMinimum, settlementRow } from './TablePresentation';
 import type { Control } from './LiveHud';
 import { captionDelay, center, dealCard, dealDuration, dealtCount, dealSeat, dealStart, dealTiming, flight, handX, handY, impact, mix, MotionClock, out, pickupCard, pickupDuration, pose,
     seatY, smooth, stagger, tableX, tableY, travel, unit } from './Motion';
@@ -921,6 +921,8 @@ export class Table extends Component {
         this.count.fontSize = 20;
         this.leftRemaining.string = this.rightRemaining.string = '';
         this.seatArt.forEach(parts => Object.values(parts).forEach(node => { if (node) node.active = false; }));
+        this.leftName.fontSize = this.rightName.fontSize = 23;
+        this.opponentCount.fontSize = this.otherCount.fontSize = 19;
         this.leftName.string = '阿橘';
         this.rightName.string = '白团';
         this.leftName.color = this.rightName.color = tint(cream);
@@ -1122,12 +1124,8 @@ export class Table extends Component {
             return this.returnToLobby();
         }
         if (this.classic && (action === 'leave' || action === 'next')) return this.startClassic();
+        if (action === 'next' && belowEntryMinimum(table)) return this.choose('temp');
         if (action === 'next' && table.quick && !table.economy) return this.choose('leave');
-        if (action === 'leave' && table.economy && table.game.phase !== 'settled') {
-            const payload = JSON.stringify({ gameId: table.game.gameId, version: table.game.version, confirmLoss: table.economy.forfeitLoss });
-            native.reflection.callStaticMethod(activity, 'confirmCoinLeave', '(Ljava/lang/String;)V', payload);
-            return;
-        }
         if (action === 'reset') return this.select(new Set(), this.tip());
         if (action === 'hint') {
             const ids = table.game.hint.map(card => this.deck.indexOf(card));
@@ -1180,21 +1178,26 @@ export class Table extends Component {
             this.classic ?
             this.won ? '本局已结算，可以再来一局' : '单机对局，超时由系统代出' :
             this.won ? '本局已结算，回房后可再开一局' : '暂离会保留座位，超时由系统代出';
-        if (table.economy && this.won) this.guide.string = '底注 ' + table.economy.baseCoins + ' × ' + table.economy.effectiveMultiplier +
-            ' 倍 × ' + (g.landlord === mine ? '地主系数 2' : '农民系数 1') +
-            (g.multiplier > table.economy.multiplierCap ? ' · 原始 ' + g.multiplier + ' 倍，金豆已封顶' : '');
+        if (table.economy && this.won) {
+            const row = settlementRow(table, mine);
+            this.guide.string = '底注 ' + row.base + ' · ' + amount(g.multiplier) + ' 倍 · ' + (row.landlord ? '地主两份' : '农民一份') +
+                (row.bankrupt ? ' · 破产' : row.capped ? ' · 封顶' : '');
+        }
         const other = (seat: number, name: Label, status: Label) => {
             const landlord = g.landlord === seat;
             const bid = g.events.find(e => e.deal === g.deal && e.seat === seat && e.action === 'bid');
-            name.string = player(table, seat);
+            const row = settlementRow(table, seat);
+            name.string = player(table, seat) + (row.opening !== undefined ? ' · ' + amount(row.opening) + ' 豆' : '');
+            name.fontSize = row.opening !== undefined ? 18 : 23;
             name.color = tint(g.turn === seat ? gold : cream);
-            const score = table.economy ? Math.sign(g.scores[seat]) * (landlord ? 2 : 1) *
-                table.economy.baseCoins * table.economy.effectiveMultiplier : g.scores[seat];
+            const score = row.delta;
             const choice = g.doubles?.[seat];
             status.string = g.phase === 'bid' ? bid ? bidName(bid.bid!, bid.rob) : '' :
                 g.phase === 'double' ? choice ? factorName[choice] : '…' :
-                this.won ? (score > 0 ? '+' : '') + score + (table.economy ? ' 豆' : ' 分') :
+                this.won ? amount(score, true) + (table.economy ? ' 豆' : ' 分') +
+                    (row.bankrupt ? ' · 破产' : row.capped ? ' · 封顶' : '') :
                 !this.art ? landlord ? '地主' : '农民' : '';
+            status.fontSize = status.string.length > 12 ? 16 : 19;
             status.color = tint(this.won ? score > 0 ? gold : '#C6EAD1' :
                 g.counts[seat] <= 2 || landlord ? gold : '#C6EAD1');
         };

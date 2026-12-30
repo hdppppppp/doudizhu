@@ -424,7 +424,7 @@ class RoomActivity : Activity() {
             }
             val base = if (index == 0) 10 else 100
             page.label("底注 $base 金豆 · " + amount(if (index == 0) 2000 else 20000) + " 起", x+15, 335, 500, 45, 27)
-            page.label("最高 64 倍 · 地主最多输 " + amount(if (index == 0) 1280 else 12800), x+10, 389, 510, 43, 24, page.muted)
+            page.label("电脑带豆 " + if (index == 0) "2,000～20,000" else "20,000～200,000", x+10, 389, 510, 43, 24, page.muted)
         }
         val minimum = if (selectedTier == "casual") 2000 else 20000
         page.action(if (selectedTier == "casual") "开始休闲场" else "开始标准场", 420, 496, 440, 91, 32) { send("quick") }
@@ -432,7 +432,7 @@ class RoomActivity : Activity() {
         page.linkButton("金豆福利与明细", 94, 506, 300, 75, 25) { if (!busy) { entry = WALLET; showPage(); send("wallet") } }
         page.linkButton("刷新余额", 913, 506, 274, 75, 25) { send("wallet") }
         note = page.label(if (balance < minimum) "金豆不够啦，领些免费金豆再来玩吧"
-            else "对手为电脑；认输按身份封顶扣豆，暂离保留牌局", 86, 592, 1108, 52, 23, page.muted, lines = 2)
+            else "倍数不限，最多赢或输自己的开局金豆。暂离后对局继续，超时自动出牌。", 86, 592, 1108, 52, 23, page.muted, lines = 2)
     }
 
     private fun showWallet() {
@@ -719,7 +719,7 @@ class RoomActivity : Activity() {
                     }
                     "entries" -> { entries = RoomApi.loadEntries(code); RoomApi.current }
                     "daily", "relief" -> { RoomApi.claim(action); entries = RoomApi.loadEntries(); RoomApi.current }
-                    "quick" -> RoomApi.request(action, previous, body = JSONObject().put("economyVersion", 1)
+                    "quick" -> RoomApi.request(action, previous, body = JSONObject().put("economyVersion", 2)
                         .put("tierId", requestedTier).put("requestId", requestedStart))
                     else -> RoomApi.request(action, previous, code)
                 }
