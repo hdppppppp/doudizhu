@@ -1,5 +1,5 @@
 import { Color, Label, Node, UIOpacity } from 'cc';
-import { bidName, factorName, factors, myTurn, usesCallAndRob } from './Live';
+import { bidName, factorName, factors, myTurn, revealedHands, usesCallAndRob } from './Live';
 import { actionY, amount } from './TablePresentation';
 import { kitty, recorder } from './CardLayout';
 import type { LiveAction, TableView } from './Live';
@@ -32,9 +32,9 @@ export class LiveHud {
     private doubling: Label[];
     private doubleOpacity: UIOpacity[];
     private doubleCost: Label;
+    private revealButton: Label;
     private recorderButton: Label;
     private recorderOpacity: UIOpacity;
-    private recorderHelp: Label;
     private recorderIcon?: Node;
     private recorderFrame: Node;
     private recorderCells: { rank: Label, count: Label }[];
@@ -70,12 +70,15 @@ export class LiveHud {
         this.recorderButton.fontSize = 18;
         if (this.recorderIcon) this.recorderButton.node.setPosition(32, 0, 0);
         this.recorderOpacity = this.recorderButton.node.parent!.addComponent(UIOpacity);
-        this.recorderHelp = draw.text('', 104, 92, 14, '#D7E7FC');
         this.recorderFrame = draw.box(recorder.x, recorder.y, recorder.width, recorder.height, 8, '#E2ECFA', '#B4CDEE');
         this.recorderCells = ['大', '小', '2', 'A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3']
             .map((rank, i) => ({ rank: draw.text(rank, recorder.firstX + i * recorder.step, recorder.rankY, 18, i === 0 ? '#B53330' : '#24456E'),
                 count: draw.text('', recorder.firstX + i * recorder.step, recorder.countY, 22, '#B04424') }));
         this.status = draw.text('', kitty.x, 94, 16, '#D7E7FC');
+        this.revealButton = draw.button(208, actionY, 224, '明牌 ×2', '#FFCE5B', '#FFF3A7', '#733413', () => {
+            if (this.table?.game.canReveal) run('reveal');
+        });
+        this.revealButton.fontSize = 27;
         this.back = draw.button(1038, 44, 112, '暂离', '#123633', '#84ACD5', cream, () => run('temp'));
         this.back.fontSize = 23;
         this.leave = draw.button(1176, 44, 160, '离开房间', '#123633', '#84ACD5', cream, () => {
@@ -89,9 +92,12 @@ export class LiveHud {
         this.leave.fontSize = 23;
         this.room = draw.text('', 640, 148, 21, '#BBD3F0');
         this.summary = draw.text('', 640, 264, 28, gold);
-        const clock = draw.image?.('clock', 640, actionY - 3, 88, 88);
+        const clockY = actionY - 3;
+        const clock = draw.image?.('clock', 640, clockY, 88, 88);
         this.timerFrame = clock ?? draw.box(640, actionY, 64, 64, 32, '#FFD36A', '#FFF3B9');
-        this.timer = draw.text('', 640, actionY + (clock ? 6 : 0), 33, '#743805');
+        // Centre the digits on the dial, independently of the bells and feet.
+        this.timer = draw.text('', 640, clock ? clockY : actionY, 32, '#743805');
+        this.timer.lineHeight = 32;
 
         draw.box(640, 696, 1280, 48, 0, '#163461', '#163461').addComponent(UIOpacity).opacity = 208;
         draw.image?.('footer', 640, 694, 1280, 52);
@@ -169,6 +175,9 @@ export class LiveHud {
             this.walletDetails.active = false;
         }
         this.showRecorder(table);
+        const revealed = !!g.revealed?.[table.mySeat];
+        this.revealButton.node.parent!.active = !settled && !!g.canReveal && !revealed;
+        this.revealButton.string = '明牌 ×' + (g.revealFactor || 2);
         this.bidding = bidding;
         const coinChanged = this.coin !== !!table.economy;
         this.coin = !!table.economy;
@@ -178,8 +187,9 @@ export class LiveHud {
             this.cancelLeave();
         }
         const economy = table.economy;
-        const roomName = economy ? economy.name + ' · 电脑对局' : classic ? '单机斗地主' : this.quick ? '免费经典局' : '好友房 · ' + table.code;
+        const roomName = economy ? economy.name : classic ? '单机' : this.quick ? '经典' : '房间 ' + table.code;
         this.room.string = roomName + '    ' + (economy ? '底注 ' + economy.baseCoins : '底分 ' + (g.highBid || 1));
+        this.room.node.setPosition(0, 360 - (revealedHands(table).length ? 112 : 148), 0);
         this.selfName.string = Array.from(table.seats[table.mySeat]?.username || '玩家').slice(0, 7).join('');
         this.wallet.node.parent!.active = !!economy;
         this.wallet.string = (this.walletHasIcon ? '' : '金豆 ') + amount(table.wallet?.balance ?? economy?.settlement?.balanceAfter ?? 0);
@@ -193,12 +203,12 @@ export class LiveHud {
         this.score.string = (this.multiplierHasIcon ? '' : '倍数  ') + amount(economy?.effectiveMultiplier ?? g.multiplier) +
             (economy && g.multiplier >= economy.multiplierCap ? ' · 封顶' : '');
         this.timer.node.active = this.timerFrame.active = !settled;
-        this.role.string = bidding ? '身份待定' : g.landlord === table.mySeat ? '地主' : '农民';
+        this.role.string = (bidding ? '身份待定' : g.landlord === table.mySeat ? '地主' : '农民') + (revealed ? ' · 明牌' : '');
         if (this.landlordHat) this.landlordHat.active = !bidding && g.landlord === table.mySeat;
         if (this.farmerHat) this.farmerHat.active = !bidding && g.landlord !== table.mySeat;
-        this.status.string = bidding ? '底牌 · 待揭晓' : '本局底牌';
-        this.summary.string = bidding && g.finalRob ? '最后一次抢地主' :
-            bidding && g.deal > 1 ? '重新发牌 · 第 ' + g.deal + ' 轮' : '';
+        this.status.node.active = bidding;
+        this.status.string = '底牌';
+        this.summary.string = bidding && g.deal > 1 ? '重新发牌 · 第 ' + g.deal + ' 轮' : '';
         this.auction.forEach((label, i) => {
             label.node.parent!.active = calling && mine;
             label.string = bidName(i, !!g.highBid);
@@ -209,7 +219,7 @@ export class LiveHud {
             if (i === 2) label.string = '超级加倍 ×4';
         });
         this.doubleCost.node.active = doubling && mine && !!g.props;
-        this.doubleCost.string = g.props?.superDouble ? '超级加倍卡 · 剩余 ' + g.props.superDouble + ' 张' : '超级加倍卡已用完';
+        this.doubleCost.string = g.props?.superDouble ? '余 ' + g.props.superDouble + ' 张' : '卡已用完';
         this.choices.forEach((label, i) => {
             label.node.parent!.active = !settled && !calling && !doubling;
             label.string = bidding ? (i ? i + ' 分' : '不叫') : ['不出', '重选', '提示', '出牌'][i];
@@ -230,8 +240,6 @@ export class LiveHud {
         this.recorderButton.string = props?.recorderActive ? '记牌器 ' + (this.recorderOpen ? '‹' : '›') :
             '记牌器 ×' + (props?.recorder ?? 0);
         if (this.recorderIcon) this.recorderButton.string = props?.recorderActive ? this.recorderOpen ? '收起' : '展开' : '×' + (props?.recorder ?? 0);
-        this.recorderHelp.node.active = available && !props!.recorderActive;
-        this.recorderHelp.string = props?.recorder ? '点击启用 · 本局有效' : '本局次数已用完';
         this.recorderFrame.active = visible;
         this.recorderCells.forEach(({ rank, count }, i) => {
             rank.node.active = count.node.active = visible;

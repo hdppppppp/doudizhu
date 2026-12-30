@@ -16,6 +16,7 @@ internal class HistoryView(
     context: Context, motion: Boolean, private val dismiss: () -> Unit, private val login: () -> Unit
 ) : FrameLayout(context) {
     private val board = RoomBoard(context, motion)
+    private val progress = UiLoading(context)
     private val modes = listOf("quick" to "经典斗地主", "friends" to "好友房", "offline" to "单机斗地主")
     private var mode = if (RoomApi.username == null) "offline" else "quick"
     private val cursors = mutableListOf<String?>(null)
@@ -36,6 +37,7 @@ internal class HistoryView(
             insets
         }
         addView(board, LayoutParams(-1, -1))
+        addView(progress, LayoutParams(-2, -2, Gravity.CENTER))
     }
 
     override fun onAttachedToWindow() {
@@ -60,6 +62,7 @@ internal class HistoryView(
         val selected = mode
         val before = cursors.last()
         loading = true
+        progress.show("读取战绩")
         error = null
         detail = null
         draw()
@@ -75,6 +78,7 @@ internal class HistoryView(
             post {
                 if (!isAttachedToWindow || ticket != request) return@post
                 loading = false
+                progress.hide()
                 response = result.getOrNull()
                 error = result.exceptionOrNull()?.let { (it as? RoomError)?.reason ?: "NETWORK_ERROR" }
                 draw()
@@ -125,7 +129,7 @@ internal class HistoryView(
         val record = detail
         if (record != null) return drawDetail(record)
         val message = when {
-            loading -> "正在读取战绩…"
+            loading && response == null -> ""
             error == "LOGIN_REQUIRED" -> "登录后可查看账号的经典局和好友房战绩"
             error != null -> "战绩暂时读取失败，请稍后重试"
             else -> null

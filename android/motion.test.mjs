@@ -2,9 +2,58 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cards, check, exercises, gap, start, cardWidth, cardHeight } from '../client/assets/Hand.ts';
 import { kitty, trickWidth, trickHeight } from '../client/assets/CardLayout.ts';
-import { center, flight, handX, handY, impact, MotionClock, pose, projectile, seatY, stagger, tableX, tableY, travel } from '../client/assets/Motion.ts';
+import { center, dealCard, dealDuration, dealtCount, dealSeat, dealStart, dealTiming, flight, handX, handY, impact, MotionClock, pickupCard, pickupDuration, pose, projectile, seatY, stagger, tableX, tableY, travel } from '../client/assets/Motion.ts';
 
 const close = (a, b) => assert.ok(Math.abs(a - b) < 1e-6, a + ' != ' + b);
+
+test('deals reach every hand slot at 30/60/120 Hz with a separate final spread', () => {
+  for (const count of [1, 6, 17, 20]) for (const distance of [54, 64]) {
+    assert.ok(dealDuration(count) < 1.5);
+    for (let i = 0; i < count; i++) {
+      const p = pose();
+      dealCard(p, i, count, distance, dealStart(i));
+      close(p.x, center); close(p.y, tableY); close(p.face, 0);
+      for (const hz of [30, 60, 120]) {
+        for (let seconds = dealStart(i); seconds < dealDuration(count); seconds += 1 / hz) {
+          dealCard(p, i, count, distance, seconds);
+          assert.ok(p.x >= 0 && p.x <= 1280 && p.y > 197 && p.y <= handY);
+          assert.ok(p.scale >= .34 && p.scale <= 1 && p.face >= 0 && p.face <= 1);
+        }
+        dealCard(p, i, count, distance, dealDuration(count));
+        close(p.x, handX(i, count, distance)); close(p.y, handY);
+        close(p.angle, 0); close(p.scale, 1); close(p.face, 1);
+      }
+    }
+  }
+});
+
+test('opponents receive alternating card backs and their counts advance only on arrival', () => {
+  const p = pose();
+  assert.ok(dealStart(0) < dealStart(0, 0) && dealStart(0, 0) < dealStart(0, 1));
+  assert.ok(dealStart(0, 1) < dealStart(1));
+  for (const side of [0, 1]) {
+    assert.equal(dealtCount(0, 17, side), 0);
+    for (let i = 0; i < 17; i++) {
+      const arrival = dealStart(i, side) + dealTiming.flight;
+      assert.equal(dealtCount(arrival - .001, 17, side), i);
+      assert.equal(dealtCount(arrival, 17, side), i + 1);
+      dealSeat(p, side, i, arrival);
+      close(p.x, side === 0 ? 176 : 1104); close(p.y, 252);
+    }
+    assert.equal(dealtCount(50, 17, side), 17);
+  }
+});
+
+test('all three landlord cards travel from the kitty into their sorted positions', () => {
+  const p = pose();
+  for (let i = 0; i < 3; i++) {
+    const sourceX = 600 + 40 * i, targetX = handX(i * 7, 20, 54);
+    pickupCard(p, i, sourceX, targetX, 44, i * .06);
+    close(p.x, sourceX); close(p.y, 44);
+    pickupCard(p, i, sourceX, targetX, 44, pickupDuration);
+    close(p.x, targetX); close(p.y, handY); close(p.angle, 0); close(p.scale, 1);
+  }
+});
 
 for (const [round, exercise] of exercises.entries()) {
   const selections = new Set(exercise.hint);

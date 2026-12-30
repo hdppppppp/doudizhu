@@ -1,17 +1,14 @@
 package com.cocos.game
 
 import android.app.Activity
-import android.content.res.ColorStateList
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.graphics.Color
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.text.InputFilter
 import android.text.InputType
 import android.util.Log
@@ -25,7 +22,6 @@ import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import io.github.hdppppppp.doudizhu.R
@@ -58,7 +54,8 @@ class RoomActivity : Activity() {
     private var selectedTier = "casual"
     private var startRequest = java.util.UUID.randomUUID().toString()
     private val ledgerPages = LedgerPages<JSONObject>()
-    private var walletProgress: ProgressBar? = null
+    private lateinit var loading: UiLoading
+    private var requestLabel = "准备牌局"
     private val refresh = Runnable { if (active && room?.mine != null && !busy) send("refresh") }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -83,14 +80,17 @@ class RoomActivity : Activity() {
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         }, FrameLayout.LayoutParams(-1, -1))
         root.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        loading = UiLoading(this).apply { background = page.shape(0xf5f7fbff.toInt(), radius = 18f) }
+        root.addView(loading, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+            bottomMargin = (20 * resources.displayMetrics.density).toInt()
+        })
         fitWindow(root)
         setContentView(root)
         taps = TapFeedback(window.decorView)
         window.drawGameToEdges()
-        note = page.label(if (entry == QUICK) "正在进入牌桌…" else "正在恢复登录…",
-            390, 312, 500, 96, 30, page.ink, true).apply {
-            background = page.shape(0xf5f2fbff.toInt(), Color.WHITE)
-        }
+        page.heading(when (entry) { QUICK -> "经典斗地主"; WALLET -> "我的金豆"; ACCOUNT -> "账号管理"; else -> "好友房" })
+        page.back("返回") { finish() }
+        note = page.label("", 681, 224, 482, 92, 25, page.danger, true, 2)
         send("restore")
         Log.i("Rongxia", "Native waiting room ready")
     }
@@ -169,7 +169,7 @@ class RoomActivity : Activity() {
     override fun onResume() {
         super.onResume()
         active = true
-        walletProgress?.visibility = if (busy) View.VISIBLE else View.GONE
+        if (busy) loading.show(requestLabel)
         BackgroundMusic.scene(false)
         BackgroundMusic.resume(this)
         RoomApi.watch(this) { latest, error, _ -> main.post {
@@ -202,7 +202,7 @@ class RoomActivity : Activity() {
 
     override fun onPause() {
         active = false
-        walletProgress?.visibility = View.GONE
+        loading.hide()
         BackgroundMusic.pause()
         RoomApi.unwatch(this)
         if (::taps.isInitialized) taps.clear()
@@ -230,7 +230,6 @@ class RoomActivity : Activity() {
         if (enterGame()) return
         hideKeyboard()
         form = null
-        walletProgress = null
         page.reset()
         scroll.scrollTo(0, 0)
         val table = room
@@ -372,18 +371,6 @@ class RoomActivity : Activity() {
         page.label("金豆明细", 596, 201, 300, 49, 29, page.ink, true)
             .gravity = Gravity.LEFT or Gravity.CENTER_VERTICAL
         page.linkButton("刷新记录", 990, 198, 180, 57, 23) { send("wallet") }
-        walletProgress = page.place(ProgressBar(this, null, android.R.attr.progressBarStyleSmall).apply {
-            isIndeterminate = true
-            if (!UiMotion.allowed()) indeterminateDrawable = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.TRANSPARENT)
-                setStroke((2 * resources.displayMetrics.density).toInt().coerceAtLeast(1), page.link)
-            }
-            indeterminateTintList = ColorStateList.valueOf(page.link)
-            contentDescription = "正在刷新金豆明细"
-            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
-            visibility = if (busy && active) View.VISIBLE else View.GONE
-        }, 952, 212, 28, 28)
         val items = ledgerPages.items
         val names = mapOf("welcome" to "新手赠礼", "daily" to "每日赠豆", "relief" to "救济金豆",
             "reserve" to "对局占用", "normal" to "牌局结算", "forfeit" to "认输扣除", "void" to "对局取消")
@@ -592,17 +579,24 @@ class RoomActivity : Activity() {
         // actions in order and the newest foreground request owns the UI.
         if (action == "refresh") polling = true else busy = true
         val previous = room
-        val walletFeedback = entry == WALLET && walletProgress != null && action != "refresh"
-        val started = SystemClock.uptimeMillis()
         if (action != "refresh") {
             hideKeyboard()
-            if (walletFeedback) {
-                walletProgress?.visibility = if (active) View.VISIBLE else View.GONE
-                note.text = ""
-            } else form?.loading(true) ?: run {
-                note.setTextColor(page.muted)
-                note.text = "正在连接…"
+            form?.loading(true)
+            requestLabel = when (action) {
+                "restore" -> when (entry) { QUICK -> "准备牌局"; WALLET -> "读取金豆"; ACCOUNT -> "读取账号"; else -> "准备好友房" }
+                "login" -> "登录账号"
+                "register" -> "创建账号"
+                "logout" -> "退出账号"
+                "wallet", "entries" -> "读取金豆明细"
+                "daily", "relief" -> "领取金豆"
+                "quick", "start" -> "准备牌局"
+                "create" -> "创建好友房"
+                "preview" -> "查看房间"
+                "join" -> "加入房间"
+                "leave" -> "离开房间"
+                else -> "更新房间"
             }
+            loading.show(requestLabel)
         }
         val app = applicationContext
         val quick = entry == QUICK
@@ -625,11 +619,11 @@ class RoomActivity : Activity() {
             }
             val applyResult = Runnable {
                 if (isDestroyed || isFinishing) return@Runnable
-                if (walletFeedback) walletProgress?.visibility = View.GONE
                 if (action == "refresh") {
                     polling = false
                     if (busy) return@Runnable
                 } else {
+                    loading.hide()
                     busy = false
                     form?.loading(false)
                 }
@@ -672,9 +666,7 @@ class RoomActivity : Activity() {
                 }
                 scheduleRefresh()
             }
-            // Keep a fast local refresh from flashing a single progress frame.
-            val delay = if (walletFeedback) (140L - (SystemClock.uptimeMillis() - started)).coerceAtLeast(0L) else 0L
-            main.postDelayed(applyResult, delay)
+            main.post(applyResult)
         }
     }
 }

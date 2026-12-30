@@ -1,10 +1,10 @@
 import type { Combo } from './Practice';
 
-export type LiveAction = 'bid' | 'double' | 'play' | 'pass' | 'use-prop' | 'next' | 'leave';
+export type LiveAction = 'bid' | 'double' | 'play' | 'pass' | 'use-prop' | 'reveal' | 'next' | 'leave';
 type Action = LiveAction | 'refresh' | 'enter' | 'snapshot' | 'connection';
 export type Play = { seat: number, cards: string[], type: Combo };
 export type LiveEvent = {
-    version: number, deal: number, seat: number, action: 'bid' | 'double' | 'play' | 'pass' | 'use-prop',
+    version: number, deal: number, seat: number, action: 'bid' | 'double' | 'play' | 'pass' | 'use-prop' | 'reveal',
     remaining: number, auto: boolean, at: number, bid?: number, rob?: boolean, factor?: number, type?: Combo, cards?: string[],
     prop?: 'recorder' | 'superDouble',
 };
@@ -15,6 +15,7 @@ export type OnlineGame = {
     doubles?: (number | null)[],
     hand: string[], hint: string[], counts: number[], target: Play | null, deal: number,
     remainingHands?: string[][],
+    canReveal?: boolean, revealFactor?: 0 | 2 | 3, revealed?: boolean[], revealedHands?: (string[] | null)[],
     serverTime: number, deadline: number, bombs?: number, multiplier: number, winner: number | null,
     spring: 'spring' | 'reverse' | null, scores: number[], events: LiveEvent[],
     props?: { recorder: number, superDouble: number, recorderActive: boolean },
@@ -38,6 +39,14 @@ export function tableMusic({ game, mySeat }: TableView): 'table' | 'urgent' | 'w
 export function settlementHands({ game, mySeat }: TableView): { seat: number, cards: string[] }[] {
     if (game.phase !== 'settled' || game.remainingHands?.length !== 3) return [];
     return [(mySeat + 2) % 3, (mySeat + 1) % 3].map(seat => ({ seat, cards: [...game.remainingHands![seat]] }));
+}
+
+export function revealedHands({ game, mySeat }: TableView): { seat: number, side: number, cards: string[] }[] {
+    if (game.phase === 'settled') return [];
+    return [(mySeat + 2) % 3, (mySeat + 1) % 3].flatMap((seat, side) => {
+        const cards = game.revealedHands?.[seat];
+        return game.revealed?.[seat] && cards ? [{ seat, side, cards: [...cards] }] : [];
+    });
 }
 
 export const factors = [1, 2, 4];
@@ -92,16 +101,16 @@ export function liveTip(table: TableView, displayedScore?: number) {
             (g.scores[table.mySeat] > 0 ? '+' : '') + score + ' 分';
     }
     if (g.phase === 'double') {
-        return myTurn(table) ? '请选择倍数，超时默认不加倍' : '等待其他玩家选择倍数';
+        return myTurn(table) ? '请选择倍数' : '等待选择';
     }
     if (g.phase === 'bid' && usesCallAndRob(g)) {
-        if (g.finalRob) return myTurn(table) ? '你是首叫者，抢回就能当地主' : '等待首叫者做最后选择';
+        if (g.finalRob) return myTurn(table) ? '最后一次抢地主' : '等待抢地主';
         const action = g.highBid ? '抢地主' : '叫地主';
         return myTurn(table) ? '轮到你' + action : '等待' + player(table, g.turn) + action;
     }
-    if (g.turn !== table.mySeat) return '等待' + player(table, g.turn) + (g.phase === 'bid' ? '叫分' : '出牌');
-    if (g.phase === 'bid') return g.highBid ? '当前最高 ' + g.highBid + ' 分，请叫更高分或不叫' : '轮到你叫分，叫 3 分直接当地主';
-    return g.target ? g.hint.length ? '轮到你了，试试压过上家' : '没有更大的牌，可点「不出」' : '由你领出这一轮';
+    if (g.turn !== table.mySeat) return g.phase === 'bid' ? '等待叫分' : '等待出牌';
+    if (g.phase === 'bid') return g.highBid ? '当前最高 ' + g.highBid + ' 分' : '请选择叫分';
+    return g.target && !g.hint.length ? '要不起' : '请出牌';
 }
 
 export function liveError(code: string) {
@@ -115,6 +124,9 @@ export function liveError(code: string) {
         INVALID_PROP: '请选择当前可用的道具', PROP_EMPTY: '本局该道具的次数已用完',
         PROP_ALREADY_USED: '记牌器已启用，本局无需再次使用',
         PROP_UNAVAILABLE: '这局暂不支持道具，请在新对局中使用',
+        REVEAL_UNAVAILABLE: '这局暂不支持明牌，请在新对局中使用',
+        ALREADY_REVEALED: '你已经明牌，本局无需再次使用',
+        REVEAL_CLOSED: '明牌选择已锁定',
         NETWORK_ERROR: '连接中断，正在自动重连…',
         INTERNAL_ERROR: '服务暂时不可用，正在自动重连…',
         DATABASE_UNAVAILABLE: '服务暂时不可用，正在自动重连…',
@@ -171,7 +183,7 @@ export class LiveSession {
             // target used for swipe assistance. Request a snapshot immediately.
             this.offline = this.offline || retryLater ||
                 ['STALE_GAME', 'TURN_EXPIRED', 'NOT_YOUR_TURN', 'CARDS_NOT_OWNED', 'GAME_OVER', 'ALREADY_DOUBLED',
-                    'FORFEIT_QUOTE_CHANGED', 'PROP_EMPTY', 'PROP_ALREADY_USED'].includes(reply.error);
+                    'FORFEIT_QUOTE_CHANGED', 'PROP_EMPTY', 'PROP_ALREADY_USED', 'ALREADY_REVEALED', 'REVEAL_CLOSED'].includes(reply.error);
             this.nextRefresh = now + (retryLater ? this.retryDelay : 0);
             if (retryLater) this.retryDelay = Math.min(8000, this.retryDelay * 2);
         }
@@ -220,7 +232,9 @@ export class LiveSession {
         if (!this.table || !this.canInteract()) return null;
         const g = this.table.game;
         if (action === 'next' && g.phase !== 'settled') return null;
-        if (action === 'use-prop') {
+        if (action === 'reveal') {
+            if (!g.canReveal || g.revealed?.[this.table.mySeat]) return null;
+        } else if (action === 'use-prop') {
             if (g.phase === 'settled' || data.prop !== 'recorder' || !g.props ||
                 g.props.recorderActive || g.props.recorder < 1) return null;
         } else if (action !== 'next' && action !== 'leave') {

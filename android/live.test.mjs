@@ -398,14 +398,14 @@ test('on reconnect only the first caller can take the last rob, including after 
   for (const bid of [0, 1]) {
     const live = session(last);
     assert.equal(myTurn(live.table), true);
-    assert.match(liveTip(live.table), /首叫者/);
+    assert.equal(liveTip(live.table), '最后一次抢地主');
     assert.equal(live.command('double', { factor: 2 }), null);
     assert.equal(live.command('bid', { bid: 2 }), null);
     assert.deepEqual(JSON.parse(live.command('bid', { bid })), { gameId: 'round-one', version: 7, bid });
     assert.equal(live.command('bid', { bid }), null);
   }
   const waiting = session({ ...last, turn: 0 });
-  assert.match(liveTip(waiting.table), /等待首叫者/);
+  assert.equal(liveTip(waiting.table), '等待抢地主');
   assert.equal(waiting.command('bid', { bid: 1 }), null);
 });
 
@@ -414,7 +414,7 @@ test('the simultaneous factor choice is independent of turn, locked on submit an
   for (const factor of [1, 2, 4]) {
     const live = session(phase);
     assert.ok(myTurn(live.table));
-    assert.match(liveTip(live.table), /超时默认不加倍/);
+    assert.equal(liveTip(live.table), '请选择倍数');
     for (const invalid of [undefined, 0, 1.5, 3, 5, '2']) assert.equal(live.command('double', { factor: invalid }), null);
     assert.equal(live.command('bid', { bid: 1 }), null);
     assert.equal(live.command('play', { cards: ['AS'] }), null);
@@ -513,13 +513,13 @@ test('live tips describe the caller, available hints, errors and signed settleme
   assert.equal(player(table(), 1), '我');
   assert.equal(player(table(), 0), '小林');
   assert.equal(player(table(), 2), '白团');
-  assert.match(liveTip(table({ phase: 'bid', highBid: 0 })), /叫 3 分/);
+  assert.equal(liveTip(table({ phase: 'bid', highBid: 0 })), '请选择叫分');
   assert.match(liveTip(table({ phase: 'bid', highBid: 2 })), /最高 2 分/);
-  assert.match(liveTip(table({ phase: 'bid', turn: 0 })), /等待小林叫分/);
-  assert.match(liveTip(table({ turn: 2 })), /等待白团出牌/);
-  assert.match(liveTip(table()), /领出/);
-  assert.match(liveTip(table({ target })), /压过/);
-  assert.match(liveTip(table({ target, hint: [] })), /不出/);
+  assert.equal(liveTip(table({ phase: 'bid', turn: 0 })), '等待叫分');
+  assert.equal(liveTip(table({ turn: 2 })), '等待出牌');
+  assert.equal(liveTip(table()), '请出牌');
+  assert.equal(liveTip(table({ target })), '请出牌');
+  assert.equal(liveTip(table({ target, hint: [] })), '要不起');
   const end = { phase: 'settled', turn: -1, winner: 0, spring: 'spring', scores: [8, -4, -4] };
   assert.match(liveTip(table(end)), /地主胜.*春天.*-4 分/);
   assert.match(liveTip(table({ ...end, winner: 2, spring: 'reverse', scores: [-8, 4, 4] })), /农民胜.*反春.*\+4 分/);

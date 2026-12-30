@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { installAudio } from './audio.mjs';
 
-// Only a public HTTPS endpoint may override the loopback development default.
+// Only an HTTPS endpoint may override the default public API.
 // Validate the original characters before URL normalization or Kotlin interpolation.
 function apiBase(value) {
   if (!value) return null;
@@ -108,8 +108,11 @@ for (const file of readdirSync('client/android').filter(name => name.endsWith('.
   copyFileSync(join('client/android', file), join(app, 'src/com/cocos/game', file));
 }
 if (api) {
-  replace(join(app, 'src/com/cocos/game/ServerConfig.kt'),
-    'const val API_BASE = "http://127.0.0.1:8080/v1/"', 'const val API_BASE = ' + JSON.stringify(api));
+  const configPath = join(app, 'src/com/cocos/game/ServerConfig.kt');
+  const config = readFileSync(configPath, 'utf8');
+  const declaration = /^internal const val API_BASE = "[^"\r\n]*"/m;
+  assert.match(config, declaration, 'Missing Android API configuration');
+  writeFileSync(configPath, config.replace(declaration, 'internal const val API_BASE = ' + JSON.stringify(api)));
 }
 cpSync('client/android/res', join(app, 'res'), { recursive: true });
 mkdirSync(join(app, 'res/xml'), { recursive: true });

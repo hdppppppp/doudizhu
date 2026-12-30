@@ -3,7 +3,7 @@ import {
     native, Node, Sprite, SpriteFrame, sys, UITransform, UIOpacity, Vec3,
 } from 'cc';
 import { cardAt, cards, cardHeight, cardWidth, check, exercises, gap, handSpacing, handStart, HandStroke } from './Hand';
-import { kitty, kittyFace, kittyX, remainingPositions, remainingTray, trickFace, trickHeight, trickWidth } from './CardLayout';
+import { kitty, kittyFace, kittyX, remainingPositions, remainingTray, revealedPositions, revealedTray, trickFace, trickHeight, trickWidth } from './CardLayout';
 import { smartSwipe } from './SmartSwipe';
 import { finishingHand, freeHand, names, practiceHint, practicePlay } from './Practice';
 import type { Combo } from './Practice';
@@ -13,13 +13,13 @@ import { PlayFlare } from './Flare';
 import { TableArt } from './TableArt';
 import type { Marks } from './TableArt';
 import { Classic } from './Classic';
-import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, myTurn, playedKitty, player, settlementHands, tableMusic } from './Live';
+import { LiveSession, bidName, decisionVoice, factorName, liveError, liveTip, myTurn, playedKitty, player, revealedHands, settlementHands, tableMusic } from './Live';
 import type { Play, Reply, TableView, LiveEvent } from './Live';
 import { LiveHud } from './LiveHud';
 import { TableSettlement } from './TableSettlement';
 import { actionY } from './TablePresentation';
 import type { Control } from './LiveHud';
-import { captionDelay, center, flight, handX, handY, impact, mix, MotionClock, out, pose,
+import { captionDelay, center, dealCard, dealDuration, dealtCount, dealSeat, dealStart, dealTiming, flight, handX, handY, impact, mix, MotionClock, out, pickupCard, pickupDuration, pose,
     seatY, smooth, stagger, tableX, tableY, travel, unit } from './Motion';
 
 const { ccclass, property } = _decorator;
@@ -41,7 +41,7 @@ const activity = 'com/cocos/game/RongxiaActivity';
 const bridge = 'com/cocos/game/LiveBridge';
 const motionKey = 'rongxia.reduceMotion';
 type Hotspot = { x: number, y: number, width: number, node: Node, run: () => void, cue: 'uiClick' | 'uiBack' };
-type PlayingCard = Marks & { node: Node, paper: Node, highlight: Node };
+type PlayingCard = Marks & { node: Node, paper: Node, highlight: Node, back?: Node };
 
 @ccclass('Table')
 export class Table extends Component {
@@ -67,9 +67,13 @@ export class Table extends Component {
     private rightRemaining!: Label;
     private seatArt: { turn?: Node, landlord?: Node, farmer?: Node }[] = [];
     private handLayer!: Node;
+    private dealLayer!: Node;
+    private dealBacks: Node[] = [];
     private flightLayer!: Node;
     private remainingLayer!: Node;
     private remainingKey = '';
+    private revealedLayer!: Node;
+    private revealedKey = '';
     private leads: Node[] = [];
     private title!: Label;
     private shortcut!: Label;
@@ -188,6 +192,8 @@ export class Table extends Component {
             button: (...args) => this.button(...args, live),
         }, (action, value) => this.choose(action, value));
         const back = this.layer(this.board, 'Glow', 0, 0, 1280, 720);
+        this.dealLayer = this.layer(this.board, 'Deal', 0, 0, 1280, 720);
+        this.dealLayer.active = false;
         this.handLayer = this.layer(this.board, 'Hand', 0, 0, 1280, 720);
         this.handLayer.addComponent(UIOpacity);
         this.oldTrick = this.layer(this.board, 'Previous', 0, 360 - tableY, 800, 96);
@@ -197,6 +203,8 @@ export class Table extends Component {
         this.flare = new PlayFlare(back, front, this.flareAtlas!, this.burstAtlas!);
         this.remainingLayer = this.layer(this.board, 'RemainingHands', 0, 0, 1280, 720);
         this.remainingLayer.active = false;
+        this.revealedLayer = this.layer(this.board, 'RevealedHands', 0, 0, 1280, 720);
+        this.revealedLayer.active = false;
 
         this.badge(86, 690, 104, 35, '#FFD375', '#FFF0AA', '我  地主', 18, '#743805');
         this.count = this.text(this.board, '', 244, 690, 20, cream);
@@ -313,8 +321,11 @@ export class Table extends Component {
         this.syncMotion();
         this.pollIn = 0;
         if (this.classic || !this.live.resume()) return;
-        this.message.string = '正在同步牌桌…';
-        this.message.color = tint('#FFD39C');
+        this.tableLoading('恢复牌局');
+    }
+
+    private tableLoading(message: string) {
+        if (isAndroid()) native.reflection.callStaticMethod(activity, 'tableLoading', '(Ljava/lang/String;)V', message);
     }
 
     private publishSettings() {
@@ -417,10 +428,21 @@ export class Table extends Component {
             // Artwork and the label share this button's existing hit target.
         } else if (this.art) {
             const style = fill === '#FFCE5B' ? 'gold' : fill === '#9DEBD1' ? 'hint' : 'cool';
-            this.art.draw(node, style, 0, 0, width + 7, height + 8);
+            this.art.button(node, style, width, height);
             color = style === 'gold' ? '#6F3004' : style === 'hint' ? '#123E78' : '#FFFFFF';
         } else this.box(node, center, 360, width, height, height / 2, fill, edge);
-        return this.text(node, title, center, 360, 27, color);
+        const label = this.text(node, title, center, 360, 27, color);
+        if (fill !== 'none') {
+            label.horizontalAlign = Label.HorizontalAlign.CENTER;
+            label.verticalAlign = Label.VerticalAlign.CENTER;
+            label.overflow = Label.Overflow.SHRINK;
+            label.enableWrapText = false;
+            label.lineHeight = height;
+            label.node.getComponent(UITransform)!.setContentSize(width - 16, height);
+            // A small optical lift balances the CJK glyphs inside the face.
+            label.node.setPosition(0, 2, 0);
+        }
+        return label;
     }
 
     private press(node: Node, down: boolean) {
@@ -553,7 +575,7 @@ export class Table extends Component {
         this.count.node.setScale(1, 1, 1);
         this.message.string = current.tip;
         this.message.color = tint(cream);
-        this.message.node.setPosition(0, -20, 0);
+        this.message.node.setPosition(0, 0, 0);
         this.oldTrick.active = false;
         this.leads.forEach((group, i) => group.active = i === this.round && current.lead.length > 0);
         const lead = this.leads[this.round];
@@ -570,9 +592,27 @@ export class Table extends Component {
         console.log('[Rongxia] exercise ' + (this.round + 1) + ' hand ' + this.deck.length);
     }
 
-    private dealHand() {
+    private cardFront(card: PlayingCard, visible: boolean) {
+        card.paper.active = card.rank.active = card.suit.active = visible;
+        if (card.corner) card.corner.active = visible;
+        if (card.back) card.back.active = !visible;
+    }
+
+    private cardBack(parent: Node) {
+        const back = this.layer(parent, 'DealBack', 0, 0, cardWidth, cardHeight);
+        if (this.art) this.art.paper(back, cardWidth, cardHeight, true, true);
+        else {
+            this.box(back, center, 360, cardWidth, cardHeight, 8, '#AD4635', '#FFE4AC');
+            this.text(back, '◆', center, 360, 32, gold);
+        }
+        return back;
+    }
+
+    private dealHand(mode: 'deal' | 'pickup' | 'restore' = 'deal') {
         this.dealing = true;
         const fade = this.handLayer.getComponent(UIOpacity)!;
+        fade.opacity = 255;
+        const previous = new Map(this.hand.map(card => [card.node.name, { x: card.node.position.x, y: card.node.position.y }]));
         for (const card of this.pool.values()) card.node.active = false;
         this.hand = this.deck.map((id, i) => {
             let card = this.pool.get(id);
@@ -585,21 +625,69 @@ export class Table extends Component {
             card.node.active = true;
             card.highlight.active = false;
             this.face(card, 0);
+            if (mode === 'deal' && !card.back) card.back = this.cardBack(card.node);
+            this.cardFront(card, true);
             return card;
         });
-        this.clock.play(this.handLayer, .40, (t, elapsed) => {
-            fade.opacity = Math.round(255 * unit(elapsed / .13));
-            for (let i = 0; i < this.hand.length; i++) {
-                const f = unit((elapsed - i * .006) / .285);
-                const rest = (1 - f) ** 3;
-                const x = handX(i, this.hand.length, this.spacing) - center;
-                const node = this.hand[i].node;
-                node.setPosition(x * (1 - rest * .61), 360 - handY - 107 * rest + 5 * Math.sin(Math.PI * f), 0);
-                node.angle = -x * .017 * rest;
-                const scale = 1 - .18 * rest;
-                node.setScale(scale, scale, 1);
+        const hand = this.hand, p = pose();
+        const sides = mode === 'deal' && this.live.table?.game.phase === 'bid';
+        if (sides && !this.dealBacks.length) {
+            // Seven carriers per seat cover the overlapping flights; reuse them every round.
+            for (let i = 0; i < 14; i++) this.dealBacks.push(this.cardBack(this.dealLayer));
+        }
+        this.dealLayer.active = !!sides;
+        const additions = hand.filter(card => !previous.has(card.node.name));
+        const duration = mode === 'deal' ? dealDuration(hand.length) : mode === 'pickup' ? pickupDuration : 0;
+        this.clock.play(this.handLayer, duration, (t, elapsed) => {
+            hand.forEach((card, i) => {
+                const node = card.node, targetX = handX(i, hand.length, this.spacing);
+                node.active = t === 1 || mode !== 'deal' || elapsed >= dealStart(i);
+                if (!node.active) return;
+                if (mode === 'deal' && t < 1) {
+                    dealCard(p, i, hand.length, this.spacing, elapsed);
+                    this.cardFront(card, p.face >= .5);
+                    node.setPosition(p.x - center, 360 - p.y, 0);
+                    node.setScale(p.scale * Math.max(.04, Math.abs(1 - 2 * p.face)), p.scale, 1);
+                    node.angle = p.angle;
+                } else if (mode === 'pickup' && t < 1) {
+                    const old = previous.get(node.name);
+                    if (old) {
+                        node.setPosition(mix(old.x, targetX - center, out(t)), mix(old.y, 360 - handY, out(t)), 0);
+                        node.setScale(1, 1, 1);
+                        node.angle = 0;
+                    } else {
+                        const index = additions.indexOf(card);
+                        const kittyIndex = this.live.table?.game.kitty.indexOf(node.name) ?? index;
+                        pickupCard(p, index, kittyX(Math.max(0, kittyIndex)), targetX, kitty.y, elapsed);
+                        node.setPosition(p.x - center, 360 - p.y, 0);
+                        node.setScale(p.scale, p.scale, 1);
+                        node.angle = p.angle;
+                    }
+                } else {
+                    this.cardFront(card, true);
+                    node.setPosition(targetX - center, 360 - handY, 0);
+                    node.setScale(1, 1, 1);
+                    node.angle = 0;
+                }
+            });
+            if (sides) {
+                this.dealBacks.forEach((node, slot) => {
+                    const side = Math.floor(slot / 7), carrier = slot % 7;
+                    const cycle = Math.floor((elapsed - dealStart(carrier, side)) / (7 * dealTiming.interval));
+                    const index = carrier + Math.max(0, cycle) * 7;
+                    const time = elapsed - dealStart(index, side);
+                    node.active = t < 1 && index < 17 && time >= 0 && time < dealTiming.flight;
+                    if (!node.active) return;
+                    dealSeat(p, side, index, elapsed);
+                    node.setPosition(p.x - center, 360 - p.y, 0);
+                    node.setScale(p.scale, p.scale, 1);
+                    node.angle = p.angle;
+                });
+                [this.leftRemaining, this.rightRemaining].forEach((label, side) => {
+                    label.string = String(t === 1 ? 17 : dealtCount(elapsed, 17, side));
+                });
             }
-            if (t === 1) this.dealing = false;
+            if (t === 1) { this.dealing = false; this.dealLayer.active = false; }
         });
     }
 
@@ -791,6 +879,9 @@ export class Table extends Component {
         this.roundSounds.clear();
         this.remainingLayer.active = false;
         this.remainingKey = '';
+        this.revealedLayer.active = false;
+        this.revealedKey = '';
+        this.previous.node.setPosition(0, 360 - 198, 0);
         this.flightLayer.active = this.previous.node.active = true;
         this.round = mode === 'endgame' ? finish : mode === 'free' ? free : 0;
         this.hud.root.active = false;
@@ -819,6 +910,8 @@ export class Table extends Component {
     }
 
     private sendLive(action: string, payload: string) {
+        if (action !== 'refresh') this.tableLoading(action === 'next' ? '准备下一局' : action === 'leave' ? '离开牌局' : '提交操作');
+        else if (this.live.offline) this.tableLoading('恢复牌局');
         native.reflection.callStaticMethod(bridge, 'send', '(Ljava/lang/String;Ljava/lang/String;)V', action, payload);
     }
 
@@ -861,6 +954,7 @@ export class Table extends Component {
         else if (!this.live.table) return;
         const outcome = this.live.finishRequest(reply, now);
         if (outcome === 'ignore') return;
+        if (!this.live.sending) this.tableLoading('');
         if (outcome === 'done') {
             this.returnToLobby(!this.live.table?.quick && reply.action !== 'leave');
             return;
@@ -902,8 +996,9 @@ export class Table extends Component {
             native.reflection.callStaticMethod(activity, 'recordOffline', '(Ljava/lang/String;)V', JSON.stringify(record));
             this.savedOffline = g.gameId;
         }
-        if (change.event?.action === 'use-prop') {
+        if (change.event?.action === 'use-prop' || change.event?.action === 'reveal') {
             this.hud.show(table, !!this.classic);
+            this.showRevealed(table);
             this.tickHud(this.live.seconds(now));
             return;
         }
@@ -911,7 +1006,10 @@ export class Table extends Component {
         if (change.deal) this.roundFx.clear();
         this.musicScene(tableMusic(table));
         const first = change.deal || (change.previous?.phase === 'bid' && g.phase !== 'bid');
-        this.renderGame(table, first, change.event ?? null);
+        const handMotion = change.recovered ? 'restore' : change.deal && g.phase === 'bid' &&
+            !g.events.some(event => event.deal === g.deal && event.action === 'bid') ? 'deal' :
+            change.previous?.phase === 'bid' && g.phase !== 'bid' && g.landlord === table.mySeat ? 'pickup' : 'restore';
+        this.renderGame(table, first, change.event ?? null, handMotion);
         if (sounds.length) this.roundFx.play(sounds, this.voiceOn, !this.muted);
         if (sounds.some(cue => cue.name === 'score')) {
             this.clock.play(this.message, .54, t => {
@@ -931,9 +1029,13 @@ export class Table extends Component {
         if (this.live.table && !this.classic) native.reflection.callStaticMethod(bridge, 'detach', '()V');
         this.classic = undefined;
         this.live = new LiveSession(true);
+        this.dealing = false;
+        this.dealLayer.active = false;
         this.board.active = false;
         this.remainingLayer.active = false;
         this.remainingKey = '';
+        this.revealedLayer.active = false;
+        this.revealedKey = '';
         this.backPending = false;
         this.replayIn = 0;
         this.fx.clear();
@@ -972,7 +1074,7 @@ export class Table extends Component {
         if (action === 'reset') return this.select(new Set(), this.tip());
         if (action === 'hint') {
             const ids = table.game.hint.map(card => this.deck.indexOf(card));
-            if (!ids.length) return this.select(new Set(), '没有更大的牌，可以不出');
+            if (!ids.length) return this.select(new Set(), '要不起');
             return this.select(new Set(ids), '已选好，点「出牌」确认', true);
         }
         const cards = this.deck.filter((_, i) => this.selected.has(i));
@@ -994,12 +1096,13 @@ export class Table extends Component {
         if (this.live.table && this.roundSounds.countdown(this.live.table, seconds)) this.sound('alert');
     }
 
-    private renderGame(table: TableView, first: boolean, event: LiveEvent | null) {
+    private renderGame(table: TableView, first: boolean, event: LiveEvent | null, handMotion: 'deal' | 'pickup' | 'restore' = 'restore') {
         const g = table.game, mine = table.mySeat;
         // Another seat choosing a factor does not cancel our finger-down on
         // a still available button. A phase or deal change always cancels it.
         if (first || g.phase !== 'double' || !myTurn(table)) this.cancelInput();
-        this.clock.finish();
+        const keepDeal = this.dealing && !first && g.phase === 'bid' && this.deck.join('/') === g.hand.join('/');
+        if (!keepDeal) this.clock.finish();
         this.practice.active = this.controls.node.active = false;
         this.kittyPanel.setPosition(kitty.x - center, 360 - kitty.y, 0);
         this.guide.node.active = false;
@@ -1013,7 +1116,7 @@ export class Table extends Component {
         this.won = g.phase === 'settled';
         this.captions.opacity = 255;
         this.message.node.setPosition(0, 0, 0);
-        this.message.string = g.phase === 'double' && myTurn(table) ? '请选择倍数' : liveTip(table);
+        this.message.string = liveTip(table);
         this.message.color = tint(this.won ? gold : cream);
         this.guide.string = table.quick ?
             this.won ? '本局已结算，可以再来一局' : '暂离后可从大厅继续对局' :
@@ -1026,15 +1129,15 @@ export class Table extends Component {
         const other = (seat: number, name: Label, status: Label) => {
             const landlord = g.landlord === seat;
             const bid = g.events.find(e => e.deal === g.deal && e.seat === seat && e.action === 'bid');
-            const role = g.phase === 'bid' ? bid ? bidName(bid.bid!, bid.rob) : '待叫牌' : landlord ? '地主' : '农民';
             name.string = player(table, seat);
             name.color = tint(g.turn === seat ? gold : cream);
             const score = table.economy ? Math.sign(g.scores[seat]) * (landlord ? 2 : 1) *
                 table.economy.baseCoins * table.economy.effectiveMultiplier : g.scores[seat];
             const choice = g.doubles?.[seat];
-            status.string = role + '  ·  ' + (g.phase === 'double' ? choice ? factorName[choice] : '选择中' :
+            status.string = g.phase === 'bid' ? bid ? bidName(bid.bid!, bid.rob) : '' :
+                g.phase === 'double' ? choice ? factorName[choice] : '…' :
                 this.won ? (score > 0 ? '+' : '') + score + (table.economy ? ' 豆' : ' 分') :
-                table.seats[seat].computer ? '电脑' : '在线');
+                !this.art ? landlord ? '地主' : '农民' : '';
             status.color = tint(this.won ? score > 0 ? gold : '#C6EAD1' :
                 g.counts[seat] <= 2 || landlord ? gold : '#C6EAD1');
         };
@@ -1050,15 +1153,11 @@ export class Table extends Component {
             if (art.landlord) art.landlord.active = g.phase !== 'bid' && g.landlord === seat;
             if (art.farmer) art.farmer.active = g.phase !== 'bid' && g.landlord !== seat;
         });
-        const last = [...g.events].reverse().find(event => event.action !== 'use-prop');
+        const last = [...g.events].reverse().find(event => event.action !== 'use-prop' && event.action !== 'reveal');
         this.previous.color = tint(g.target?.seat === mine ? gold : cream);
-        this.previous.string = g.phase === 'double' ? player(table, g.landlord!) + '是地主' :
-            g.target ? player(table, g.target.seat) + '出牌  ·  ' + names[g.target.type] +
-            (last?.action === 'pass' ? '    ' + player(table, last.seat) + '不出' : '') :
-            g.landlord !== null ? player(table, g.turn) + '先出牌' :
-            last?.deal === g.deal ? player(table, last.seat) + '  ' + bidName(last.bid!, last.rob) : '每人 17 张';
+        this.previous.string = g.phase === 'play' && last?.action === 'pass' ? player(table, last.seat) + '不出' : '';
 
-        if (first || !event) {
+        if ((first || !event) && !keepDeal) {
             // Reconstruct a single server snapshot on a new deal or missed moves.
             this.fx.clear();
             this.flare.clear();
@@ -1066,10 +1165,9 @@ export class Table extends Component {
             this.selected.clear();
             this.stroke = this.pending = undefined;
             this.deck = g.hand;
-            this.dealHand();
-            if (!first || g.events.length > 3) this.clock.finish();
+            this.dealHand(handMotion);
             if (g.target) this.tablePlay(g.target, table, null);
-        } else {
+        } else if (event) {
             if (event.action === 'play' || !g.target) this.removeTrick();
             if (event.action === 'play' && g.target) this.tablePlay(g.target, table, event);
             if (event.action === 'pass') {
@@ -1081,7 +1179,7 @@ export class Table extends Component {
                 this.stroke = undefined;
                 this.deck = g.hand;
                 this.hand = this.deck.map(id => this.pool.get(id)!);
-                this.hand.forEach(({ node, highlight }, slot) => {
+                if (!keepDeal) this.hand.forEach(({ node, highlight }, slot) => {
                     highlight.active = false;
                     const x = node.position.x, y = node.position.y;
                     const end = handX(slot, this.hand.length, this.spacing) - center;
@@ -1097,7 +1195,34 @@ export class Table extends Component {
             '剩余 ' + g.hand.length + ' 张';
         this.count.color = tint(g.hand.length <= 2 ? gold : cream);
         this.showRemaining(table);
+        this.showRevealed(table);
         this.settlement.show(table, !!this.classic);
+    }
+
+    private showRevealed(table: TableView) {
+        const hands = revealedHands(table);
+        this.revealedLayer.active = hands.length > 0;
+        this.previous.node.setPosition(0, 360 - (hands.length ? 338 : 198), 0);
+        if (!hands.length) { this.revealedKey = ''; return; }
+        const key = table.game.gameId + ':' + table.game.deal + ':' + table.mySeat + ':' +
+            hands.map(hand => hand.seat + '=' + hand.cards.join('/')).join('|');
+        if (key === this.revealedKey) return;
+        this.revealedKey = key;
+        for (const child of [...this.revealedLayer.children]) child.destroy();
+        hands.forEach(({ seat, side, cards }) => {
+            const x = revealedTray.centers[side];
+            this.box(this.revealedLayer, x, revealedTray.y, revealedTray.width, revealedTray.height,
+                10, '#172F60', '#FFCE67');
+            this.text(this.revealedLayer, '明牌',
+                x, revealedTray.titleY, 18, gold);
+            const positions = revealedPositions(cards.length, side);
+            cards.forEach((id, i) => {
+                const holder = this.layer(this.revealedLayer, 'RevealedCard', positions[i].x - center,
+                    360 - positions[i].y, kitty.width, kitty.height);
+                holder.setScale(revealedTray.scale, revealedTray.scale, 1);
+                this.card(holder, id, center, 360, 'kitty');
+            });
+        });
     }
 
     private showRemaining(table: TableView) {

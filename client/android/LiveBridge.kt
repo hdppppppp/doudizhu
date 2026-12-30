@@ -11,7 +11,7 @@ internal object LiveBridge {
     private val messages = ArrayDeque<String>()
     private var generation = 0L
     private var roomId: String? = null
-    private val actions = setOf("refresh", "bid", "double", "play", "pass", "use-prop", "next", "leave")
+    private val actions = setOf("refresh", "bid", "double", "play", "pass", "use-prop", "reveal", "next", "leave")
 
     fun enter(table: WaitingRoom) {
         synchronized(lock) {

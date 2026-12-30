@@ -123,7 +123,7 @@ internal class LobbyView(
         beans.text = if (name == null) "登录后查看金豆" else wallet?.let {
             "金豆  " + String.format(java.util.Locale.US, "%,d", it.getLong("balance")) +
                 if (RoomApi.walletSynced) "" else " · 未同步"
-        } ?: "金豆 · 正在同步"
+        } ?: "我的金豆 ›"
         supply.text = when {
             wallet?.optBoolean("dailyAvailable") == true -> "每日赠豆 +2,000"
             wallet?.optBoolean("reliefAvailable") == true -> "救济金豆可领取"

@@ -34,6 +34,48 @@ export type Pose = { x: number, y: number, angle: number, scale: number, face: n
 export const pose = (): Pose => ({ x: 0, y: 0, angle: 0, scale: 1, face: 0 });
 export const seatY = 319;
 
+// One round deals to all three seats. The small lead-in lets the lobby fade clear.
+export const dealTiming = { start: .14, interval: .042, flight: .252, settle: .2 };
+export const dealStart = (index: number, side = -1) =>
+    dealTiming.start + index * dealTiming.interval + (side + 1) * dealTiming.interval / 3;
+export const dealDuration = (count: number) =>
+    dealStart(Math.max(0, count - 1)) + dealTiming.flight + dealTiming.settle;
+export const dealtCount = (elapsed: number, count: number, side = -1) =>
+    Math.max(0, Math.min(count, Math.floor((elapsed - dealStart(0, side) - dealTiming.flight + 1e-8) / dealTiming.interval) + 1));
+
+/** Reuse the caller's pose; no per-frame nodes, geometry or temporary vectors. */
+export function dealCard(p: Pose, index: number, count: number, distance: number, elapsed: number) {
+    const t = unit((elapsed - dealStart(index)) / dealTiming.flight);
+    const spread = out(unit((elapsed - dealStart(count - 1) - dealTiming.flight) / dealTiming.settle));
+    const x = handX(index, count, distance * mix(.9, 1, spread));
+    const move = out(t);
+    p.x = mix(center, x, move);
+    p.y = mix(tableY, handY, move) - 4 * t * (1 - t) * 32;
+    p.angle = (1 - move) * Math.sign(x - center) * 8;
+    p.scale = mix(.34, 1, move);
+    p.face = smooth(unit((t - .65) / .35));
+}
+
+export function dealSeat(p: Pose, side: number, index: number, elapsed: number) {
+    const t = unit((elapsed - dealStart(index, side)) / dealTiming.flight);
+    const move = out(t);
+    p.x = mix(center, side === 0 ? 176 : 1104, move);
+    p.y = mix(tableY, 252, move) - 4 * t * (1 - t) * 22;
+    p.angle = (side === 0 ? -1 : 1) * Math.sin(Math.PI * t) * 12;
+    p.scale = mix(.34, .30, move);
+    p.face = 0;
+}
+
+export const pickupDuration = .43;
+export function pickupCard(p: Pose, index: number, sourceX: number, targetX: number, sourceY: number, elapsed: number) {
+    const t = unit((elapsed - index * .06) / .31), move = smooth(t);
+    p.x = mix(sourceX, targetX, move);
+    p.y = mix(sourceY, handY, move) - 4 * t * (1 - t) * 24;
+    p.angle = Math.sin(Math.PI * t) * Math.sign(targetX - center) * 6;
+    p.scale = mix(.324, 1, move);
+    p.face = 1;
+}
+
 // Time is measured from the launch of this card. All paths converge on a single
 // readable table layout. The caller retains one Pose per card, including on JSB.
 export function flight(p: Pose, pattern: Animation, index: number, count: number,

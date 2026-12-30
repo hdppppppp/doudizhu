@@ -35,3 +35,12 @@ export function remainingPositions(count: number, side: number) {
         return { x: remainingTray.centers[side] + (i % 10 - (columns - 1) / 2) * 34, y: 224 + row * 70 };
     });
 }
+
+// Two compact rows leave the centre trick and action buttons visible during play.
+export const revealedTray = { centers: [410, 870], y: 179, width: 384, height: 110, titleY: 138, scale: .66 };
+export function revealedPositions(count: number, side: number) {
+    return Array.from({ length: count }, (_, i) => {
+        const row = Math.floor(i / 10), columns = Math.min(10, count - row * 10);
+        return { x: revealedTray.centers[side] + (i % 10 - (columns - 1) / 2) * 34, y: 171 + row * 41 };
+    });
+}

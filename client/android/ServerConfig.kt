@@ -1,4 +1,4 @@
 package com.cocos.game
 
-// Android debug builds use adb reverse. CI can supply the public HTTPS API instead.
-internal const val API_BASE = "http://127.0.0.1:8080/v1/"
+// HTTPS API for account and room requests; RoomSocket derives the WSS endpoint.
+internal const val API_BASE = "https://91.xydaigua.cn/v1/"

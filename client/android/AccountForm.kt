@@ -149,7 +149,7 @@ internal class AccountForm(
         pending = busy
         if (busy) { conceal(); clearError() }
         listOf(username, password, submit, toggle, switch).forEach { it.isEnabled = !busy }
-        submit.text = if (busy) (if (create) "正在创建…" else "正在登录…") else submitLabel
+        submit.text = submitLabel
         submit.alpha = if (busy) .78f else 1f
     }
 

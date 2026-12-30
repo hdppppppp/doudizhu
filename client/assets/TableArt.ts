@@ -100,6 +100,12 @@ export class TableArt {
         return node;
     }
 
+    button(parent: Node, style: 'cool' | 'hint' | 'gold', w: number, h: number) {
+        // All three 316 x 104 sprites have a 300 x 88 face at (8, 0).
+        // Centre that face on the touch target; the lower shadow stays outside.
+        return this.draw(parent, style, 0, -h * 8 / 88, w * 316 / 300, h * 104 / 88);
+    }
+
     paper(parent: Node, w: number, h: number, mini = false, hidden = false) {
         // The original files include soft shadows. Align the opaque area
         // to the hit box, not the transparent margins around the sheet.

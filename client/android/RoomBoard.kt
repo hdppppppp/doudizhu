@@ -39,17 +39,14 @@ internal class RoomBoard(context: Context, private val motion: Boolean) : FrameL
     }
 
     fun reset() {
+        UiMotion.reset(this)
         arrange.clear()
         removeAllViews()
         requestFocus()
     }
 
     fun reveal(enter: Boolean) {
-        if (!motion || !enter) return
-        animate().cancel()
-        alpha = .55f
-        translationY = resources.displayMetrics.density * 7f
-        animate().alpha(1f).translationY(0f).setDuration(165L).start()
+        if (enter) UiMotion.enter(this, motion) else UiMotion.reset(this)
     }
 
     fun <T : View> place(view: T, x: Int, y: Int, w: Int, h: Int, font: Int = 0,

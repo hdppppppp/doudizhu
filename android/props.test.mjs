@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { localRules } from '../ci/local-game.mjs';
-import { LiveSession, decisionVoice, liveError } from '../client/assets/Live.ts';
+import { LiveSession, decisionVoice, liveError, revealedHands } from '../client/assets/Live.ts';
 import { kitty, recorder as recorderLayout } from '../client/assets/CardLayout.ts';
 
 // Exercise the actual HUD callbacks and shared offline rules. The renderer
@@ -171,7 +171,7 @@ test('HUD enables the recorder once, updates all 15 ranks and toggles visibility
   assert.equal(ranks[0].string, '大');
   assert.equal(ranks[1].string, '小');
   assert.notEqual(ranks[0].color, ranks[1].color, 'kings retain both text and color cues');
-  assert.ok(labels.some(label => label.string === '本局底牌' && label.x === kitty.x));
+  assert.ok(labels.some(label => label.string === '底牌' && label.x === kitty.x && !label.node.active));
   assert.equal(frame.node.active, true);
   recorder.run();
   assert.equal(recorder.label.string, '记牌器 ›');
@@ -207,7 +207,7 @@ test('HUD disables exhausted cards and shows the super-double cost only while ch
   assert.deepEqual(calls, []);
   const cost = labels.find(label => label.y === 366);
   assert.equal(cost.node.active, true);
-  assert.equal(cost.string, '超级加倍卡已用完');
+  assert.equal(cost.string, '卡已用完');
   hud.show(table({ ...game, doubles: [4, null, null] }), true);
   assert.equal(cost.node.active, false);
   hud.show(table({ props: undefined }), true);
@@ -266,4 +266,84 @@ test('offline games support recorder use without taking a turn and start the nex
   assert.equal(active.game.recorder.reduce((a, b) => a + b), 37);
   assert.equal(game.move('use-prop', { prop: 'recorder' }), 'PROP_ALREADY_USED');
   assert.equal(new Classic().table().game.props.recorder, 1);
+});
+
+test('reveal button sends an independent off-turn command with the offered factor and closes after confirmation', () => {
+  const { hud, buttons, calls, labels } = screen();
+  const reveal = buttons.find(b => b.title === '明牌 ×2');
+  hud.show(table({ phase: 'bid', canReveal: false }), true);
+  assert.equal(reveal.label.node.parent.active, false);
+  reveal.run();
+  assert.deepEqual(calls, []);
+  const visible = table({ phase: 'bid', turn: 1, highBid: 0, landlord: null, bids: [null, null, null], canReveal: true, revealFactor: 3,
+    revealed: [false, false, false] });
+  hud.show(visible, true);
+  assert.equal(reveal.label.node.parent.active, true);
+  assert.equal(reveal.label.string, '明牌 ×3');
+  assert.equal(labels.some(l => l.string.includes('公开自己的手牌')), false);
+  reveal.run();
+  assert.deepEqual(calls, [['reveal']]);
+  const live = new LiveSession();
+  live.accept(visible, 100);
+  assert.deepEqual(JSON.parse(live.command('reveal')), { gameId: 'props-one', version: 7 });
+  assert.equal(live.command('reveal'), null);
+  const active = table({ ...visible.game, version: 8, canReveal: false, revealed: [true, false, false] });
+  live.finishRequest({ action: 'reveal', table: active }, 101);
+  live.accept(active, 101);
+  hud.show(active, true);
+  assert.equal(reveal.label.node.parent.active, false);
+  assert.ok(labels.some(l => l.string === '身份待定 · 明牌'));
+  reveal.run();
+  assert.deepEqual(calls, [['reveal']]);
+  assert.equal(live.command('reveal'), null);
+  assert.match(liveError('REVEAL_CLOSED'), /锁定/);
+  hud.show(table({ phase: 'double', doubles: [null, null, null], canReveal: true, revealFactor: 2 }), true);
+  assert.equal(reveal.label.string, '明牌 ×2');
+  hud.show(table({ phase: 'double', canReveal: false, revealFactor: 0 }), true);
+  assert.equal(reveal.label.node.parent.active, false);
+  hud.show(table({ ...active.game, phase: 'settled' }), true);
+  assert.equal(reveal.label.node.parent.active, false);
+});
+
+test('revealed opponent hands retain their left/right seats, copy snapshots and yield to settlement', () => {
+  const hands = [['3S'], ['4H'], ['5C']];
+  const snapshot = table({ revealed: [false, true, true], revealedHands: hands });
+  assert.deepEqual(revealedHands(snapshot), [
+    { seat: 2, side: 0, cards: ['5C'] }, { seat: 1, side: 1, cards: ['4H'] },
+  ]);
+  const right = { ...snapshot, game: { ...snapshot.game, revealed: [false, true, false] } };
+  assert.deepEqual(revealedHands(right), [{ seat: 1, side: 1, cards: ['4H'] }]);
+  const rotated = { ...snapshot, mySeat: 1, game: { ...snapshot.game, revealed: [true, true, false] } };
+  assert.deepEqual(revealedHands(rotated), [{ seat: 0, side: 0, cards: ['3S'] }]);
+  revealedHands(snapshot)[0].cards.pop();
+  assert.deepEqual(hands[2], ['5C']);
+  assert.deepEqual(revealedHands(table({ revealed: [true, true, true] })), []);
+  assert.deepEqual(revealedHands(table({ ...snapshot.game, phase: 'settled' })), []);
+});
+
+test('offline reveal uses shared validation and leaves the double choice and countdown intact', () => {
+  const early = new Classic(), before = early.table();
+  const earlyReveal = early.move('reveal', {});
+  assert.equal(earlyReveal.game.multiplier, 3);
+  assert.equal(earlyReveal.game.events.at(-1).factor, 3);
+  assert.equal(earlyReveal.game.deadline, before.game.deadline);
+  const match = new Classic();
+  assert.equal(match.table().game.revealFactor, 3);
+  let current = match.table();
+  while (current.game.phase === 'bid') {
+    current = current.game.turn === 0 ? match.move('bid', { bid: current.game.highBid ? 0 : 1 }) :
+      match.tick((current.game.deadline - match.now) / 1000);
+  }
+  assert.equal(current.game.phase, 'double');
+  const active = match.move('reveal', {});
+  assert.equal(active.game.multiplier, current.game.multiplier * 2);
+  assert.deepEqual(active.game.revealed, [true, false, false]);
+  assert.deepEqual(active.game.revealedHands, [active.game.hand, null, null]);
+  assert.deepEqual(active.game.doubles, current.game.doubles);
+  assert.equal(active.game.deadline, current.game.deadline);
+  assert.equal(match.move('reveal', {}), 'ALREADY_REVEALED');
+  const confirmed = match.move('double', { factor: 2 });
+  assert.equal(typeof confirmed, 'object');
+  assert.equal(confirmed.game.canReveal, false);
+  assert.deepEqual(new Classic().table().game.revealed, [false, false, false]);
 });
