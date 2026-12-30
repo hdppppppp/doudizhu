@@ -3,6 +3,7 @@ package com.cocos.game
 import android.content.Context
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.graphics.drawable.RippleDrawable
@@ -15,6 +16,9 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
 import io.github.hdppppppp.doudizhu.R
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.util.Locale
 import kotlin.math.roundToInt
 
 // Native controls remain accessible while Cocos owns the table underneath.
@@ -33,12 +37,14 @@ internal class LobbyView(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
     private val header = View(context).apply { setBackgroundColor(0x94255399.toInt()) }
+    private val footer = View(context).apply { setBackgroundColor(0x75255399) }
     private val account: FrameLayout
     private val avatar: ImageView
     private val username: TextView
     private val accountAction: TextView
+    private val balance: FrameLayout
     private val beans: TextView
-    private val supply: TextView
+    private val syncStatus: TextView
     private var sideInset = 0
     private var topInset = 0
     private var bottomInset = 0
@@ -47,6 +53,7 @@ internal class LobbyView(
         isClickable = true
         addView(sky, LayoutParams(-1, -1))
         addView(header, LayoutParams(-1, 1))
+        addView(footer, LayoutParams(-1, 1))
         setOnApplyWindowInsetsListener { _, insets ->
             if (Build.VERSION.SDK_INT >= 28) {
                 val cut = insets.displayCutout
@@ -64,47 +71,49 @@ internal class LobbyView(
             }
             insets
         }
-        account = button("登录或注册", 40, 0, 344, 96) { onMode(RoomActivity.ACCOUNT) }
-        avatar = art(account, R.drawable.lobby_user, 6, 9, 78, 78)
-        username = label(account, "游客", 96, 4, 234, 48, 29, Gravity.START)
-        accountAction = label(account, "", 96, 50, 146, 34, 20)
+        account = button("登录或注册", 40, 0, 230, 106) { onMode(RoomActivity.ACCOUNT) }
+        avatar = art(account, R.drawable.lobby_user, 6, 12, 82, 82)
+        username = label(account, "游客", 98, 9, 128, 45, 28, Gravity.START)
+        accountAction = label(account, "", 98, 56, 128, 34, 19)
         accountAction.setTextColor(0xffffedaf.toInt())
         accountAction.background = round(0xac1a446e.toInt())
-        art(this, R.drawable.lobby_brand, 450, 0, 380, 100).apply {
+
+        balance = button("金豆余额", 275, 0, 186, 106) { onMode(RoomActivity.WALLET) }
+        place(balance, View(context).apply {
+            background = round(0xc7133967.toInt()).apply { setStroke(2, 0x778dc1eb) }
+        }, 19, 25, 166, 56)
+        art(balance, R.drawable.shop_bean, 5, 27, 52, 52)
+        beans = label(balance, "", 57, 24, 116, 58, 26, fitWidth = true)
+        beans.setTextColor(0xffffedaf.toInt())
+        syncStatus = label(balance, "未同步", 57, 81, 116, 24, 18)
+
+        art(this, R.drawable.lobby_brand, 462, 6, 356, 94).apply {
             contentDescription = "榕下牌局"
             importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_YES
         }
-        val rules = button("玩法说明", 873, 0, 218, 96, onRules)
+        val rules = button("玩法说明", 873, 0, 218, 106, onRules)
         val pill = View(context).apply { background = GameSettings.entryBackground() }
-        place(rules, pill, 4, 17, 208, 62)
-        art(rules, R.drawable.lobby_rules, 16, 23, 51, 51)
-        label(rules, "玩法说明", 69, 13, 126, 69, 26)
+        place(rules, pill, 4, 22, 208, 62)
+        art(rules, R.drawable.lobby_rules, 16, 28, 51, 51)
+        label(rules, "玩法说明", 69, 18, 126, 69, 26)
 
-        val gear = button("设置", 1096, 0, 146, 96, onSettings)
-        place(gear, View(context).apply { background = GameSettings.entryBackground() }, 3, 17, 138, 62)
-        art(gear, R.drawable.room_gear, 12, 21, 52, 52)
-        label(gear, "设置", 64, 12, 64, 70, 26)
+        val gear = button("设置", 1096, 0, 146, 106, onSettings)
+        place(gear, View(context).apply { background = GameSettings.entryBackground() }, 3, 22, 138, 62)
+        art(gear, R.drawable.room_gear, 12, 27, 52, 52)
+        label(gear, "设置", 64, 18, 64, 70, 26)
 
-        val balance = button("金豆余额", 47, 108, 300, 54) { onMode(RoomActivity.WALLET) }
-        balance.background = round(0xc71a446e.toInt(), 18f)
-        beans = label(balance, "登录后查看金豆", 12, 0, 276, 54, 24)
-        beans.setTextColor(0xffffe8a0.toInt())
-        val bonus = button("每日补给", 366, 108, 268, 54) { onMode(RoomActivity.WALLET) }
-        bonus.background = round(0xc71a446e.toInt(), 18f)
-        supply = label(bonus, "每日补给", 8, 0, 252, 54, 23)
-        val shop = button("商城", 648, 96, 100, 76) { onMode(RoomActivity.SHOP) }
-        art(shop, R.drawable.shop_icon, 6, 7, 88, 61)
+        mode("经典斗地主", R.drawable.lobby_classic, 47, 138, 530, 462) { onMode(RoomActivity.QUICK) }
+        mode("单机斗地主", R.drawable.lobby_offline, 595, 138, 310, 244) { onMode("classic") }
+        mode("好友房", R.drawable.lobby_friends, 923, 138, 310, 244) { onMode(RoomActivity.FRIENDS) }
+        mode("残局挑战", R.drawable.lobby_endgame, 595, 400, 202, 200) { onMode("endgame") }
+        mode("牌型练习", R.drawable.lobby_practice, 813, 400, 202, 200) { onMode("practice") }
+        mode("自由出牌", R.drawable.lobby_free, 1031, 400, 202, 200) { onMode("free") }
 
-        val history = button("战绩", 1084, 640, 150, 66, onHistory)
-        place(history, View(context).apply { background = GameSettings.entryBackground() }, 0, 0, 150, 62)
-        label(history, "战绩 ›", 8, 0, 134, 62, 27)
-
-        mode("经典斗地主", R.drawable.lobby_classic, 47, 173, 530, 462) { onMode(RoomActivity.QUICK) }
-        mode("单机斗地主", R.drawable.lobby_offline, 595, 173, 310, 244) { onMode("classic") }
-        mode("好友房", R.drawable.lobby_friends, 923, 173, 310, 244) { onMode(RoomActivity.FRIENDS) }
-        mode("残局挑战", R.drawable.lobby_endgame, 595, 435, 202, 200) { onMode("endgame") }
-        mode("牌型练习", R.drawable.lobby_practice, 813, 435, 202, 200) { onMode("practice") }
-        mode("自由出牌", R.drawable.lobby_free, 1031, 435, 202, 200) { onMode("free") }
+        val shop = button("商城", 948, 620, 132, 96) { onMode(RoomActivity.SHOP) }
+        art(shop, R.drawable.shop_icon, 9, 7, 114, 79)
+        val history = button("战绩", 1084, 620, 150, 96, onHistory)
+        place(history, View(context).apply { background = GameSettings.entryBackground() }, 0, 17, 150, 62)
+        label(history, "战绩 ›", 8, 17, 134, 62, 27)
         refresh()
         // Restore an existing account off the UI thread. A missing or unreachable
         // friend server must never delay entry to the offline game.
@@ -124,14 +133,28 @@ internal class LobbyView(
         account.contentDescription = if (name == null) "登录或注册" else "$name，管理账号"
         val wallet = RoomApi.wallet
         avatar.setImageResource(shopAvatar(wallet))
-        beans.text = if (name == null) "登录后查看金豆" else wallet?.let {
-            "金豆  " + String.format(java.util.Locale.US, "%,d", it.getLong("balance")) +
-                if (RoomApi.walletSynced) "" else " · 未同步"
-        } ?: "我的金豆 ›"
-        supply.text = when {
-            wallet?.optBoolean("dailyAvailable") == true -> "每日赠豆 +2,000"
-            wallet?.optBoolean("reliefAvailable") == true -> "救济金豆可领取"
-            else -> "金豆福利与明细 ›"
+        val amount = if (name == null) null else wallet?.getLong("balance")
+        val stale = name != null && (amount == null || !RoomApi.walletSynced)
+        val display = when {
+            name == null -> "登录查看"
+            amount == null -> "—"
+            amount < 100_000_000L -> String.format(Locale.US, "%,d", amount)
+            else -> {
+                val large = amount >= 1_000_000_000_000L
+                val value = BigDecimal.valueOf(amount, if (large) 12 else 8)
+                    .setScale(2, RoundingMode.DOWN).stripTrailingZeros().toPlainString()
+                value + if (large) "万亿" else "亿"
+            }
+        }
+        if (beans.text != display) {
+            beans.text = display
+            // Fixed-size labels can redraw without remeasuring after a wallet push.
+            beans.requestLayout()
+        }
+        syncStatus.visibility = if (stale) VISIBLE else GONE
+        if (Build.VERSION.SDK_INT >= 30) {
+            val value = amount?.toString() ?: display
+            balance.stateDescription = if (stale) "$value，未同步" else value
         }
     }
 
@@ -184,7 +207,7 @@ internal class LobbyView(
         }
 
     private fun label(parent: FrameLayout, title: String, x: Int, y: Int, w: Int, h: Int,
-                      size: Int, align: Int = Gravity.CENTER) = TextView(context).apply {
+                      size: Int, align: Int = Gravity.CENTER, fitWidth: Boolean = false) = TextView(context).apply {
         text = title
         setTextColor(Color.WHITE)
         setTypeface(Typeface.DEFAULT, Typeface.BOLD)
@@ -195,8 +218,10 @@ internal class LobbyView(
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         setShadowLayer(2f, 0f, 1f, 0x66102e60)
         place(parent, this, x, y, w, h)
+        val gauge = if (fitWidth) Paint(paint).apply { textSize = size.toFloat() } else null
         arrange.add { scale, _, _ ->
-            val px = size * scale
+            val span = gauge?.measureText(text.toString()) ?: 0f
+            val px = size * scale * (if (span > w - 6) (w - 6) / span else 1f)
             if (textSize != px) setTextSize(TypedValue.COMPLEX_UNIT_PX, px)
         }
     }
@@ -229,7 +254,9 @@ internal class LobbyView(
             params.height = h
         }
         band(sky, 0, height)
-        band(header, 0, top + (94 * scale).roundToInt())
+        band(header, 0, top + (106 * scale).roundToInt())
+        val footerTop = top + (620 * scale).roundToInt()
+        band(footer, footerTop, height - footerTop)
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 }

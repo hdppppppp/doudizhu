@@ -98,7 +98,7 @@ internal class ShopView(private val page: RoomBoard, private val wallet: JSONObj
             opening -> ""
             pending -> "上次购买结果待确认，重试不会重复扣豆"
             !synced || selected == null -> "商城暂未同步，请刷新重试"
-            selected.goods == Goods.DAILY -> "与大厅的每日赠豆共用领取次数"
+            selected.goods == Goods.DAILY -> "商城和「我的金豆」每天合计可领取一次"
             selected.goods == Goods.ROUND || selected.goods == Goods.DAY -> "开局自动启用记牌器，全天卡有效时不扣局数"
             else -> "已拥有的头像框可随时免费切换或卸下"
         }
