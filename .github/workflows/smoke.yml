@@ -21,5 +21,10 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.17.0
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+      - name: Install TypeScript for the Cocos rendering fixture
+        working-directory: backend
+        run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Test hand input, exercises and motion paths without an emulator
         run: node --experimental-strip-types --test android/*.test.mjs
