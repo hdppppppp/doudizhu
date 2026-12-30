@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { cards, cardAt, cardHeight, cardWidth, check, drag, exercises, gap, handSpacing, handStart, HandStroke, start } from '../client/assets/Hand.ts';
-import { handFace, kitty, kittyFace, kittyX, remainingPositions, remainingTray, trickFace, trickWidth } from '../client/assets/CardLayout.ts';
+import { handFace, kitty, kittyFace, kittyX, recorder, remainingPositions, remainingTray, trickFace, trickWidth } from '../client/assets/CardLayout.ts';
 import { handX, handY, tableSpacing } from '../client/assets/Motion.ts';
 import { actionY } from '../client/assets/TablePresentation.ts';
 
@@ -52,7 +52,8 @@ test('every exposed rank stays tappable from one to twenty cards across landscap
 test('compact kitty sits above the trick and shows each index even on overlapping cards', () => {
   assert.ok(kitty.y - kitty.panelHeight / 2 >= 8);
   assert.ok(kitty.y + kitty.panelHeight / 2 <= 80);
-  assert.ok(kitty.x - kitty.panelWidth / 2 > 808, 'kitty clears the expanded recorder');
+  assert.equal(kitty.x, 1280 / 2, 'landlord cards stay at the center of the screen');
+  assert.ok(kitty.x - kitty.panelWidth / 2 - (recorder.x + recorder.width / 2) >= 24, 'expanded recorder leaves breathing room beside the centered kitty');
   assert.ok(kitty.x + kitty.panelWidth / 2 < 982, 'kitty clears the exit buttons');
   assert.equal(kittyX(0) + kittyX(2), 1280);
   for (const [face, w, exposed] of [[kittyFace, kitty.width, kitty.spacing], [trickFace, trickWidth, tableSpacing(20)]]) {
@@ -61,6 +62,18 @@ test('compact kitty sits above the trick and shows each index even on overlappin
       assert.ok(center - width / 2 > 0 && center + width / 2 <= exposed);
     }
     assert.ok(face.joker[3] > face.joker[2] * 5);
+  }
+});
+
+test('compact recorder retains 15 readable columns and a separate touch target on the left', () => {
+  const left = recorder.x - recorder.width / 2, right = recorder.x + recorder.width / 2;
+  assert.ok(recorder.width <= 400, 'recorder occupies less than one third of the table');
+  assert.ok(left - (recorder.buttonX + recorder.buttonWidth / 2) >= 12);
+  assert.ok(recorder.buttonWidth * .75 >= 48, 'toggle remains easy to tap at 960 × 540');
+  assert.ok(recorder.step * .75 >= 18, 'each rank retains a readable column at device size');
+  for (let i = 0; i < 15; i++) {
+    const x = recorder.firstX + i * recorder.step;
+    assert.ok(x - 11 >= left + 4 && x + 11 <= right - 4, 'two-digit rank and bold count fit inside the recorder');
   }
 });
 

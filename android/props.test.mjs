@@ -4,6 +4,7 @@ import { registerHooks, stripTypeScriptTypes } from 'node:module';
 import test from 'node:test';
 import { localRules } from '../ci/local-game.mjs';
 import { LiveSession, decisionVoice, liveError } from '../client/assets/Live.ts';
+import { kitty, recorder as recorderLayout } from '../client/assets/CardLayout.ts';
 
 // Exercise the actual HUD callbacks and shared offline rules. The renderer
 // stub supplies only Cocos node/colour primitives, without a native runtime.
@@ -160,11 +161,17 @@ test('HUD enables the recorder once, updates all 15 ranks and toggles visibility
     recorder: [0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2] });
   hud.show(active, false);
   assert.equal(recorder.label.string, '记牌器 ‹');
-  const counts = labels.filter(label => label.y === 57);
+  const counts = labels.filter(label => label.y === recorderLayout.countY);
   assert.deepEqual(counts.map(label => label.string), active.game.recorder.map(String));
   assert.equal(counts[0].color.hex, '#8EA6C3');
   assert.ok(counts.every(label => label.node.active));
-  const frame = boxes.find(box => box.width === 616);
+  const frame = boxes.find(box => box.width === recorderLayout.width);
+  const ranks = labels.filter(label => label.y === recorderLayout.rankY);
+  assert.equal(ranks.length, 15);
+  assert.equal(ranks[0].string, '大');
+  assert.equal(ranks[1].string, '小');
+  assert.notEqual(ranks[0].color, ranks[1].color, 'kings retain both text and color cues');
+  assert.ok(labels.some(label => label.string === '本局底牌' && label.x === kitty.x));
   assert.equal(frame.node.active, true);
   recorder.run();
   assert.equal(recorder.label.string, '记牌器 ›');

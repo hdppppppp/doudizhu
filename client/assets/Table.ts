@@ -136,7 +136,7 @@ export class Table extends Component {
                 farmer: this.picture(this.board, 'farmerHat', side ? 1136 : 144, 184, 30, 34),
             });
         });
-        this.kittyPanel = this.box(this.board, kitty.x, kitty.y, kitty.panelWidth, kitty.panelHeight, 10, '#E7F1FD', '#FFFFFF');
+        this.kittyPanel = this.box(this.board, kitty.x, kitty.y, kitty.panelWidth, kitty.panelHeight, 10, '#23497E', '#83A8D8');
         this.practice = this.layer(this.board, 'Practice', 0, 0, 1280, 720);
         this.button(124, 51, 154, '‹ 大厅', '#123633', '#D5B47C', cream, () => this.returnToLobby());
         this.badge(270, 49, 70, 36, '#AA372A', '#EFA55F', '练习', 20, cream);

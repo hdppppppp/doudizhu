@@ -1,6 +1,7 @@
 import { Color, Label, Node, UIOpacity } from 'cc';
 import { bidName, factorName, factors, myTurn, usesCallAndRob } from './Live';
 import { actionY, amount } from './TablePresentation';
+import { kitty, recorder } from './CardLayout';
 import type { LiveAction, TableView } from './Live';
 
 const cream = '#F1F7FF', gold = '#FFCE67', mint = '#9DEBD1';
@@ -59,22 +60,22 @@ export class LiveHud {
     constructor(root: Node, draw: Draw, run: (action: Control, value?: number) => void) {
         this.root = root;
         root.active = false;
-        this.recorderIcon = draw.image?.('recorder', 66, 42, 68, 68);
-        this.recorderButton = draw.button(104, 44, 160, '记牌器', this.recorderIcon ? 'none' : '#19564D', '#9EC1A8', cream, () => {
+        this.recorderIcon = draw.image?.('recorder', 42, 42, 52, 52);
+        this.recorderButton = draw.button(recorder.buttonX, recorder.y, recorder.buttonWidth, '记牌器', this.recorderIcon ? 'none' : '#19564D', '#9EC1A8', cream, () => {
             if (this.table?.game.props?.recorderActive) {
                 this.recorderOpen = !this.recorderOpen;
                 this.showRecorder(this.table);
             } else if (this.table?.game.props?.recorder) run('use-prop');
         });
-        this.recorderButton.fontSize = this.recorderIcon ? 20 : 23;
-        if (this.recorderIcon) this.recorderButton.node.setPosition(38, 0, 0);
+        this.recorderButton.fontSize = 18;
+        if (this.recorderIcon) this.recorderButton.node.setPosition(32, 0, 0);
         this.recorderOpacity = this.recorderButton.node.parent!.addComponent(UIOpacity);
-        this.recorderHelp = draw.text('', 104, 92, 16, '#C7DCF6');
-        this.recorderFrame = draw.box(500, 44, 616, 72, 10, '#E7F1FD', '#FFFFFF');
-        this.recorderCells = ['大王', '小王', '2', 'A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3']
-            .map((rank, i) => ({ rank: draw.text(rank, 216 + i * 40.5, 27, 18, '#24456E'),
-                count: draw.text('', 216 + i * 40.5, 57, 23, '#B04424') }));
-        this.status = draw.text('', 894, 91, 16, '#C7DCF6');
+        this.recorderHelp = draw.text('', 104, 92, 14, '#D7E7FC');
+        this.recorderFrame = draw.box(recorder.x, recorder.y, recorder.width, recorder.height, 8, '#E2ECFA', '#B4CDEE');
+        this.recorderCells = ['大', '小', '2', 'A', 'K', 'Q', 'J', '10', '9', '8', '7', '6', '5', '4', '3']
+            .map((rank, i) => ({ rank: draw.text(rank, recorder.firstX + i * recorder.step, recorder.rankY, 18, i === 0 ? '#B53330' : '#24456E'),
+                count: draw.text('', recorder.firstX + i * recorder.step, recorder.countY, 22, '#B04424') }));
+        this.status = draw.text('', kitty.x, 94, 16, '#D7E7FC');
         this.back = draw.button(1038, 44, 112, '暂离', '#123633', '#84ACD5', cream, () => run('temp'));
         this.back.fontSize = 23;
         this.leave = draw.button(1176, 44, 160, '离开房间', '#123633', '#84ACD5', cream, () => {

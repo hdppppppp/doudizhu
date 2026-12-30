@@ -18,8 +18,15 @@ export const kittyFace: Face = {
     joker: [-13, 1, 9, 49], portrait: [0, 0, 44, 58],
 };
 export const trickWidth = 70, trickHeight = 94;
-export const kitty = { x: 894, y: 44, practiceY: 119, width: 46, height: 60, spacing: 40, panelWidth: 164, panelHeight: 72 };
+export const kitty = { x: 640, y: 44, practiceY: 119, width: 46, height: 60, spacing: 40, panelWidth: 164, panelHeight: 72 };
 export const kittyX = (i: number) => 640 + (i - 1) * kitty.spacing;
+
+// Reserve the middle of the table for the three landlord cards.
+// One-character king labels keep all 15 recorder columns legible at 960 × 540.
+export const recorder = {
+    x: 336, y: 44, width: 384, height: 64,
+    buttonX: 72, buttonWidth: 112, firstX: 160, step: 25, rankY: 28, countY: 56,
+};
 
 export const remainingTray = { centers: [410, 870], y: 254, width: 384, height: 178 };
 export function remainingPositions(count: number, side: number) {
